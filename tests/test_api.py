@@ -394,3 +394,34 @@ def test_ctrl_c_in_a_download_aborts_it_and_the_next_run_finds_the_unit(
     assert api.run('ver').ok is True
     assert rt4k.rate == session.RUN_BAUD
     _no_lock()
+
+
+def test_status_asks_four_things_in_one_session(rt4k: FakeRT4K) -> None:
+    """`ver`, `profile`, `input` and `output` are one conversation, keyed by those names."""
+    result = api.status()
+    assert (result.command, result.ok, result.error) == ('status', True, None)
+    assert list(result.data) == ['ver', 'profile', 'input', 'output']
+    assert result.data['ver']['firmware'] == '1.99.21'
+    assert result.data['profile']['file'] == 'DV1/MENU.rt4'
+    assert result.data['input']['input'] == '0'
+    assert result.data['output']['sel'] == '0'
+    assert result.raw[:2] == ['RT4KPRO, FW Version: 1.99.21', 'Build tag: b1123h']
+    assert len(result.raw) == 5
+    assert rt4k.lines == ['ver', 'ver', 'prof get', 'input', 'output']
+    assert json.loads(result.to_json())['data'] == result.data
+    _no_lock()
+
+
+def test_status_fails_as_one_result(rt4k: FakeRT4K) -> None:
+    """A refusal part-way is the status's refusal, with the lock released."""
+    rt4k.replies['input'] = ['[COM] Bad Command: input']
+    result = api.status()
+    assert (result.command, _code(result), result.raw) == ('status', api.REFUSED, ['Bad Command: input'])
+    _no_lock()
+
+
+def test_status_of_a_port_in_use_is_busy(rt4k: FakeRT4K) -> None:
+    """The wait is the caller's."""
+    _hold_lock(os.getppid())
+    assert _code(api.status(wait_s=0)) == api.BUSY
+    assert rt4k.written == b''
