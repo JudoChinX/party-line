@@ -22,7 +22,6 @@ SYS_TTY = '/sys/class/tty'
 USB_ID = ('0403', '6001')
 
 _BAUDS = {
-    115200: termios.B115200,
     500000: termios.B500000,
     1000000: termios.B1000000,
     2000000: termios.B2000000,
@@ -45,10 +44,16 @@ def _age(path: str) -> float:
         return 0.0
 
 
+def _aside(kind: str) -> str:
+    """A name beside the lock, unique to this process and moment, for a lock directory about to be deleted."""
+    return f'{LOCK}.{os.getpid()}.{time.monotonic_ns()}.{kind}'
+
+
 def _claim(stage: str) -> bool:
     """One attempt to rename the staged lock into place, stealing a stale lock first."""
-    if os.path.lexists(LOCK) and _is_stale():
-        _steal()
+    observed = _read_pid(LOCK)
+    if os.path.lexists(LOCK) and _is_stale(observed):
+        _steal(observed)
     claimed = False
     # rename(2) replaces an empty target directory without complaint, so the target must be looked at first.
     # What happens between that look and the rename is a known limit: two tools can still both rename.
@@ -66,9 +71,11 @@ def _is_alive(pid: int) -> bool:
     return os.path.isdir(os.path.join(PROC, str(pid)))
 
 
-def _is_stale() -> bool:
-    """Whether the lock's holder is gone: its pid is not in /proc, or it has no pid and has had time to write one."""
-    pid = _read_pid(LOCK)
+def _is_stale(pid: Optional[int]) -> bool:
+    """Whether the lock's holder, whose pid was read from it, is gone.
+
+    That is: the pid is not in /proc, or there is no pid and the directory has had time to get one.
+    """
     if pid is None:
         return _age(LOCK) > LOCK_EMPTY_GRACE_S
     return not _is_alive(pid)
@@ -127,22 +134,45 @@ def _remove(directory: str) -> None:
 
 
 def _stage() -> str:
-    """Build this process's lock directory, pid written, beside the lock where it can be renamed into place."""
+    """Build this process's lock directory, pid written, beside the lock where it can be renamed into place.
+
+    Raises:
+        OSError: If it cannot be built; whatever was made is removed first.
+    """
     stage = f'{LOCK}.{os.getpid()}.new'
     _remove(stage)
-    os.mkdir(stage)
-    with open(os.path.join(stage, 'pid'), 'w', encoding='ascii') as handle:
-        handle.write(str(os.getpid()))
+    try:
+        os.mkdir(stage)
+        with open(os.path.join(stage, 'pid'), 'w', encoding='ascii') as handle:
+            handle.write(str(os.getpid()))
+    except OSError:
+        _remove(stage)
+        raise
     return stage
 
 
-def _steal() -> None:
-    """Move a stale lock aside, then delete the copy; a lock already gone is the same result."""
-    aside = f'{LOCK}.{os.getpid()}.stale'
-    _remove(aside)
+def _steal(observed: Optional[int]) -> None:
+    """Move a stale lock aside and delete the copy, unless the copy turns out not to be the stale one.
+
+    Another tool may have stolen the same stale lock and claimed the port between the caller's check and
+    this rename, in which case a live lock is what moved. It is renamed back; if the lock path has been
+    taken again meanwhile it is left where it is, not deleted. A lock already gone is the same result.
+    The instant between that check of the copy and the rename back is a known limit.
+
+    Args:
+        observed: The pid the caller read from the stale lock, None if it had none.
+    """
+    aside = _aside('stale')
     try:
         os.rename(LOCK, aside)
     except OSError:
+        return
+    moved = _read_pid(aside)
+    if moved != observed or (moved is not None and _is_alive(moved)):
+        try:
+            os.rename(aside, LOCK)
+        except OSError:
+            pass
         return
     _remove(aside)
 
@@ -162,7 +192,14 @@ def _usb_tty(name: str) -> Optional[tuple[int, int]]:
 def drop_lock() -> None:
     """Release the port, if this process holds it; another process's lock is never touched."""
     if _read_pid(LOCK) == os.getpid():
-        _remove(LOCK)
+        # Renamed away first: an empty directory left at the lock path would count as another tool's
+        # half-made lock, and be replaced by its own, which the deletion would then remove.
+        aside = _aside('drop')
+        try:
+            os.rename(LOCK, aside)
+        except OSError:
+            return
+        _remove(aside)
 
 
 def find_tty() -> tuple[Optional[str], Optional[str]]:
@@ -188,7 +225,12 @@ def find_tty() -> tuple[Optional[str], Optional[str]]:
 
 
 def lock_holder() -> Optional[int]:
-    """The pid of the process holding the lock, or None when nobody does or the holder is gone."""
+    """The pid of the process holding the lock.
+
+    Returns:
+        The pid, or None when nobody holds the lock, the holder is gone, or the lock has no readable pid
+        yet (held, owner unknown: take_lock still treats it as held for LOCK_EMPTY_GRACE_S).
+    """
     pid = _read_pid(LOCK)
     return pid if pid is not None and _is_alive(pid) else None
 
@@ -211,11 +253,12 @@ def open_tty(path: str) -> int:
 def set_baud(fd: int, rate: int) -> None:
     """Put the line at rate: 8N1, hardware flow control, raw, and reads that return at once.
 
-    HUPCL is left off so closing the port does not drop the unit's modem lines.
+    HUPCL is left off so closing the port does not drop the unit's modem lines. Only unread input is
+    discarded: a command written just before the switch is still sent, at the old speed.
 
     Args:
         fd: A descriptor from open_tty.
-        rate: One of 115200, 500000, 1000000 or 2000000.
+        rate: One of 500000, 1000000 or 2000000.
 
     Raises:
         PortError: If the rate is not one the package uses or the line refuses the settings.
@@ -228,7 +271,7 @@ def set_baud(fd: int, rate: int) -> None:
         control[termios.VTIME] = 0
         cflag = termios.CS8 | termios.CLOCAL | termios.CREAD | termios.CRTSCTS
         termios.tcsetattr(fd, termios.TCSANOW, [0, 0, cflag, 0, _BAUDS[rate], _BAUDS[rate], control])
-        termios.tcflush(fd, termios.TCIOFLUSH)
+        termios.tcflush(fd, termios.TCIFLUSH)
     except termios.error as error:
         raise PortError(f'cannot set {rate} baud: {error}') from error
 
@@ -255,11 +298,16 @@ def take_lock(
         True if this process now holds the lock.
     """
     deadline = _now() + wait_s
-    stage = _stage()
+    try:
+        stage = _stage()
+    except OSError:
+        return False
     claimed = _claim(stage)
-    while not claimed and _now() < deadline:
-        _sleep(min(LOCK_POLL_S, deadline - _now()))
+    remaining = deadline - _now()
+    while not claimed and remaining > 0:
+        _sleep(min(LOCK_POLL_S, remaining))
         claimed = _claim(stage)
+        remaining = deadline - _now()
     if not claimed:
         _remove(stage)
     return claimed

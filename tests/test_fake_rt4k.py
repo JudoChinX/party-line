@@ -170,7 +170,7 @@ def test_a_frame_that_claims_a_huge_payload_is_noise(rt4k: FakeRT4K, client: int
 
 def test_baud_is_the_speed_the_client_set(rt4k: FakeRT4K, client: int) -> None:
     """The fake reads the line speed back from the pty."""
-    for rate in (2000000, 1000000, 500000, 115200):
+    for rate in (2000000, 1000000, 500000):
         port.set_baud(client, rate)
         assert rt4k.baud == rate
 

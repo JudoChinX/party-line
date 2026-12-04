@@ -119,7 +119,6 @@ _baud_cases = {
     'run': {'rate': 2000000, 'speed': termios.B2000000},
     'transfer': {'rate': 1000000, 'speed': termios.B1000000},
     'fallback': {'rate': 500000, 'speed': termios.B500000},
-    'initial': {'rate': 115200, 'speed': termios.B115200},
 }
 
 
@@ -141,10 +140,19 @@ def test_set_baud_sets_the_speed_and_8n1_with_hardware_flow_control(tty: int, ca
     assert (cc[termios.VMIN], cc[termios.VTIME]) == (0, 0)
 
 
-def test_set_baud_refuses_a_rate_it_has_no_constant_for(tty: int) -> None:
+@pytest.mark.parametrize('rate', [123456, 115200])
+def test_set_baud_refuses_a_rate_the_package_does_not_use(tty: int, rate: int) -> None:
     """An unsupported rate is a PortError, not a KeyError."""
-    with pytest.raises(port.PortError, match='123456'):
-        port.set_baud(tty, 123456)
+    with pytest.raises(port.PortError, match=str(rate)):
+        port.set_baud(tty, rate)
+
+
+def test_set_baud_discards_input_but_not_output(tty: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A command written just before the switch must still go out at the old speed."""
+    flushed = []
+    monkeypatch.setattr(port.termios, 'tcflush', lambda fd, queue: flushed.append(queue))
+    port.set_baud(tty, 1000000)
+    assert flushed == [termios.TCIFLUSH]
 
 
 def test_set_baud_turns_a_termios_error_into_a_port_error() -> None:
@@ -234,12 +242,11 @@ def test_take_lock_steals_the_lock_of_a_pid_that_is_gone(locks: Path) -> None:
 
 
 def test_take_lock_clears_the_leftovers_of_an_earlier_steal(locks: Path) -> None:
-    """A stale copy and a staging directory left by an earlier crash of this pid do not block the steal."""
+    """A staging directory left by an earlier crash of this pid does not block the claim."""
     _hold(locks, 4242, alive=False)
-    for suffix in ('stale', 'new'):
-        leftover = locks / f'rt4k-serial.lock.{os.getpid()}.{suffix}'
-        leftover.mkdir()
-        (leftover / 'pid').write_text('1')
+    leftover = locks / f'rt4k-serial.lock.{os.getpid()}.new'
+    leftover.mkdir()
+    (leftover / 'pid').write_text('1')
     assert port.take_lock(0) is True
     assert _leftovers(locks) == []
 
@@ -250,7 +257,65 @@ def test_take_lock_survives_junk_inside_a_stale_lock(locks: Path) -> None:
     (lock / 'junk').write_text('x')
     assert port.take_lock(0) is True
     assert port.lock_holder() == os.getpid()
-    assert _leftovers(locks) == [f'rt4k-serial.lock.{os.getpid()}.stale']
+    assert len(_leftovers(locks)) == 1
+    assert _leftovers(locks)[0].endswith('.stale')
+
+
+def test_take_lock_steals_twice_though_the_first_copy_could_not_be_deleted(locks: Path) -> None:
+    """Each steal moves the lock to a name of its own, so an undeletable copy never blocks the next one."""
+    lock = _hold(locks, 4242, alive=False)
+    (lock / 'junk').write_text('x')
+    assert port.take_lock(0) is True
+    port.drop_lock()
+    _hold(locks, 4343, alive=False)
+    assert port.take_lock(0) is True
+    assert port.lock_holder() == os.getpid()
+    assert len(_leftovers(locks)) == 1
+
+
+def test_take_lock_puts_back_a_live_lock_it_moved_by_mistake(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another tool replaced the stale lock between the check and the steal: its live lock goes back."""
+    lock = _hold(locks, 4242, alive=False)
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append((source, target))
+        if len(calls) == 1:
+            (lock / 'pid').unlink()
+            lock.rmdir()
+            _hold(locks, 4343)
+        real_rename(source, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    assert port.lock_holder() == 4343
+    assert calls[1] == (calls[0][1], calls[0][0])
+    assert _leftovers(locks) == []
+
+
+def test_take_lock_leaves_a_live_lock_it_cannot_put_back(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If the lock path was taken again meanwhile, the moved live lock is kept, never deleted."""
+    lock = _hold(locks, 4242, alive=False)
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append(source)
+        if len(calls) == 1:
+            (lock / 'pid').unlink()
+            lock.rmdir()
+            _hold(locks, 4343)
+            real_rename(source, target)
+            _hold(locks, 4444)
+        else:
+            real_rename(source, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    assert port.lock_holder() == 4444
+    (kept,) = _leftovers(locks)
+    assert (locks / kept / 'pid').read_text() == '4343'
 
 
 _empty_cases = {
@@ -321,6 +386,27 @@ def test_take_lock_claims_after_losing_the_steal(locks: Path, monkeypatch: pytes
     assert port.lock_holder() == os.getpid()
 
 
+def test_take_lock_survives_a_clock_that_crosses_the_deadline_between_reads(locks: Path) -> None:
+    """The time left is read once per turn, so sleep never gets a negative value."""
+    _hold(locks, 4242)
+    ticks = iter(x / 10 for x in range(100))
+
+    def sleep(seconds: float) -> None:
+        assert seconds > 0
+
+    assert port.take_lock(0.15, _sleep=sleep, _now=lambda: next(ticks)) is False
+    assert _leftovers(locks) == []
+
+
+def test_take_lock_reports_busy_when_it_cannot_stage_its_directory(locks: Path) -> None:
+    """A leftover staging directory that cannot be cleared makes take_lock return False, not raise."""
+    stage = locks / f'rt4k-serial.lock.{os.getpid()}.new'
+    stage.mkdir()
+    (stage / 'junk').write_text('x')
+    assert port.take_lock(0) is False
+    assert not os.path.lexists(port.LOCK)
+
+
 def test_take_lock_waits_no_longer_than_asked(locks: Path, clock: Clock) -> None:
     """With a live holder the wait ends at wait_s, to within one poll."""
     _hold(locks, 4242)
@@ -352,7 +438,45 @@ def test_drop_lock_never_removes_another_processs_lock(locks: Path) -> None:
 
 
 @pytest.mark.usefixtures('locks')
+def test_drop_lock_frees_the_path_before_deleting(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lock is renamed away first, so no empty lock directory is ever visible at the lock path."""
+    assert port.take_lock(0) is True
+    real_remove = os.remove
+    seen = []
+
+    def remove(path: str) -> None:
+        seen.append(os.path.lexists(port.LOCK))
+        real_remove(path)
+
+    monkeypatch.setattr(port.os, 'remove', remove)
+    port.drop_lock()
+    assert seen == [False]
+    assert _leftovers(locks) == []
+
+
+@pytest.mark.usefixtures('locks')
+def test_lock_holder_is_none_for_a_lock_whose_owner_is_unknown() -> None:
+    """A fresh directory with no pid is held (take_lock refuses it) but has no pid to report."""
+    Path(port.LOCK).mkdir()
+    assert port.lock_holder() is None
+    assert port.take_lock(0) is False
+
+
+@pytest.mark.usefixtures('locks')
 def test_drop_lock_without_a_lock_does_nothing() -> None:
     """Dropping a lock that was never taken is not an error."""
     port.drop_lock()
     assert not os.path.lexists(port.LOCK)
+
+
+def test_drop_lock_leaves_the_lock_when_it_cannot_move_it(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed rename leaves the lock where it was, and drop_lock does not raise."""
+    assert port.take_lock(0) is True
+
+    def rename(source: str, target: str) -> None:
+        raise OSError(errno.EACCES, 'Permission denied', source, None, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    port.drop_lock()
+    assert port.lock_holder() == os.getpid()
+    assert _leftovers(locks) == []
