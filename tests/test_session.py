@@ -631,6 +631,7 @@ def test_a_total_that_is_not_a_number_is_an_error(rt4k: FakeRT4K, link: session.
     rt4k.faults.claim_total = -1
     with pytest.raises(session.SessionError, match='no usable total'):
         link.fetch(GET, '/a.bin')
+    _wait(lambda: len(_aborts(rt4k)) == 1)
 
 
 def _aborts(rt4k: FakeRT4K) -> list[rtl1.Frame]:
@@ -749,7 +750,8 @@ def test_a_nonce_that_cannot_be_used_is_a_session_error(
     with pytest.raises(session.SessionError, match='nonce') as caught:
         link.fetch(GET, '/a.bin')
     assert not isinstance(caught.value, OverflowError)
-    assert not _aborts(rt4k)
+    _wait(lambda: len(_aborts(rt4k)) == 1)
+    assert [frame.nonce for frame in _aborts(rt4k)] == [0x5B16]
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
@@ -892,3 +894,30 @@ def test_no_breath_is_taken_after_a_ready_line(link: session.Session, sleeps: li
     """The unit follows a ready line at once with a frame to acknowledge, so the only pauses are the speed switches'."""
     link.download(OSD)
     assert sleeps.count(session.PACING_S) == 4
+
+
+def test_a_total_too_long_to_be_a_number_of_bytes_is_a_refusal_with_an_abort(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ten digits is over the cap, not a garbled number: refused, and the unit is told to stop."""
+    _quicker(monkeypatch)
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.claim_total = 10**10
+    with pytest.raises(session.RefusedError, match='over the'):
+        link.fetch(GET, '/a.bin')
+    _wait(lambda: len(_aborts(rt4k)) == 1)
+    assert not _acks(rt4k)
+
+
+def test_a_nonce_nobody_can_use_and_no_frame_sends_no_abort(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no frame to take a nonce from, the session waits out the unit's own timeout and sends nothing."""
+    _quicker(monkeypatch)
+    monkeypatch.setattr(session, '_SESSION_TIMEOUT_S', 0.3)
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.bad_nonce = '0x10000'
+    rt4k.faults.trickle = True
+    with pytest.raises(session.SessionError, match='nonce'):
+        link.fetch(GET, '/a.bin')
+    assert not _aborts(rt4k)

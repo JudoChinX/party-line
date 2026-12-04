@@ -54,6 +54,7 @@ _READ_BYTES = 65536
 _READY = re.compile(r'(\w+) ready .*')
 _READY_S = 2.0
 _RESYNC_S = 0.02
+_SESSION_TIMEOUT_S = 5.0
 _SETTLE_S = 0.12
 _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
@@ -269,8 +270,14 @@ def _stop(ready: dict[str, str], end: Optional[int]) -> int:
 
 
 def _too_big(ready: dict[str, str]) -> Optional[str]:
-    """A reason to refuse a file the ready line says is larger than the package will take."""
-    size = _size(ready, 'total')
+    """A reason to refuse a file the ready line says is larger than the package will take.
+
+    Raises:
+        SessionError: If the size is missing or is not a plain decimal number.
+    """
+    value = ready.get('total', '')
+    huge = value.isascii() and value.isdecimal() and len(value) > commands.MAX_NUMBER_DIGITS
+    size = int(value) if huge else _size(ready, 'total')
     return f'the file is {size} bytes, over the {MAX_FILE} the package reads' if size > MAX_FILE else None
 
 
@@ -331,22 +338,42 @@ class Session:
         except OSError:
             pass
 
+    def _abort_unnamed(self) -> None:
+        """Abort a transfer whose ready line gave no usable nonce, using the nonce of the first frame it sends.
+
+        Nothing is sent if no frame arrives within _SESSION_TIMEOUT_S; by then the unit has given up itself.
+        """
+        decoder = rtl1.Decoder()
+        pending, self._buffer, self._pos = self._buffer[self._pos :], b'', 0
+        end = _now() + _SESSION_TIMEOUT_S
+        frames = decoder.feed(pending)
+        while not frames and _now() < end:
+            frames = decoder.feed(self._read(min(_POLL_S, end - _now())))
+        if frames:
+            self._abort_quietly(frames[0].nonce, 0)
+
     def _admit(self, ready: dict[str, str], screen: Optional[Callable[[dict[str, str]], Optional[str]]]) -> int:
         """The nonce of a transfer the unit has announced, if the transfer is one to take.
 
-        A transfer that is refused or has no usable nonce is not taken; what the unit sends of it is let run
-        out, after an abort frame if the nonce allows one.
+        A transfer that is refused, or whose screening fails, is aborted with the nonce. One with no usable
+        nonce is aborted with the nonce its first frame carries, if one arrives within the unit's own
+        session timeout.
 
         Raises:
             RefusedError: If the screen finds a reason against the transfer.
-            SessionError: If the nonce is missing or does not fit in 16 bits.
+            SessionError: If the nonce is missing or does not fit in 16 bits, or the screen cannot read the
+                ready line.
         """
         try:
             nonce = _nonce(ready)
         except SessionError:
-            self._drain(_ABORT_DRAIN_S)
+            self._abort_unnamed()
             raise
-        reason = screen(ready) if screen is not None else None
+        try:
+            reason = screen(ready) if screen is not None else None
+        except SessionError:
+            self._abort_quietly(nonce, 0)
+            raise
         if reason is not None:
             self._abort(nonce, 0)
             raise RefusedError(reason, [])
