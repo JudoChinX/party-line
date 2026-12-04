@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import select
@@ -15,8 +16,10 @@ from typing import Optional
 from party_line import rtl1
 
 BUILD_TAG = 'b1123h'
+FRAME_BYTES = 2048
 FIXTURES = Path(__file__).parent / 'fixtures'
 POLL_S = 0.02
+NONCE = 0x5B16
 PREFIX = '[COM] '
 
 # Each capture holds only what the unit sent, so each is named by the wire line that drew it out: the `sent`
@@ -44,6 +47,7 @@ _CAPTURES = {
     'stat-spaced': ('stat /screenshots/snap 0.png', 2),
 }
 _BAUD = re.compile(r'baud (\d+)')
+_GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
 _SPEEDS = {
     termios.B38400: 38400,
     termios.B115200: 115200,
@@ -62,11 +66,15 @@ class Faults:
             when the confirmation does not come in time.
         silent: When true the unit answers nothing.
         babble: When true the unit answers any line with an endless stream of lines.
+        claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer).
+        window_offset: When set, a ranged `get`'s ready line says the window starts here.
     """
 
     confirm: bool = True
     silent: bool = False
     babble: bool = False
+    claim_total: Optional[int] = None
+    window_offset: Optional[int] = None
 
 
 @dataclass
@@ -84,6 +92,14 @@ def _capture(stem: str, skip: int) -> list[str]:
     if lines[-1] == '':
         lines.pop()
     return lines[skip:]
+
+
+def _window_frames(data: bytes) -> list[rtl1.Frame]:
+    """The data frames and the response frame the unit sends for one window of a file."""
+    chunks = [data[start : start + FRAME_BYTES] for start in range(0, len(data), FRAME_BYTES)]
+    frames = [rtl1.Frame(NONCE, rtl1.TYPE_DATA, seq & 0xFF, chunk, True) for seq, chunk in enumerate(chunks)]
+    digest = hashlib.sha256(data).digest()
+    return [*frames, rtl1.Frame(NONCE, rtl1.TYPE_RESPONSE, len(chunks) & 0xFF, digest, True)]
 
 
 def _osd_capture() -> tuple[str, list[rtl1.Frame]]:
@@ -257,12 +273,27 @@ class FakeRT4K:
                 else:
                     self._buffer = b''  # the line is at another speed: only noise reaches the unit
 
+    def _serve_get(self, offset: int, length: int, path: str) -> None:
+        """Answer a ranged `get` from the files: one window, or the unit's error for a file that is not there."""
+        if path in self.files:
+            content = self.files[path]
+            data = content[offset : offset + length]
+            said = offset if self.faults.window_offset is None else self.faults.window_offset
+            total = len(content) if self.faults.claim_total is None else self.faults.claim_total
+            ready = f'{PREFIX}get ready off={said} len={len(data)} total={total} nonce=0x{NONCE:04X}'
+            self._begin(ready, NONCE, _window_frames(data))
+        else:
+            self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
+
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
-        started = line == 'osd -a' and line not in self.replies
-        if started:
+        found = _GET.fullmatch(line)
+        started = line not in self.replies and (line == 'osd -a' or found is not None)
+        if started and found is None:
             ready, frames = self.osd
             self._begin(ready, frames[0].nonce, frames)
+        elif started and found is not None:
+            self._serve_get(int(found.group(1)), int(found.group(2)), found.group(3))
         return started
 
     def attach(self, dev: str, sys_tty: str) -> None:

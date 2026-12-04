@@ -502,3 +502,132 @@ def test_a_unit_that_stops_sending_is_an_error(
     _faster(monkeypatch, 20)
     with pytest.raises(session.SessionError, match='stopped sending'):
         link.download(OSD)
+
+
+GET = commands.BY_NAME['get']
+MENU = '/profile/DV1/MENU.rt4'
+
+
+def _wire(path: str, offset: int = 0, length: int = session.WINDOW) -> str:
+    """The line the session sends for one window of a file."""
+    return f'get -a -o {offset} -l {length} -- {path}'
+
+
+def _profile() -> bytes:
+    """The recorded profile, put back together from the frames the unit sent."""
+    recorded = (Path(__file__).parent / 'fixtures' / 'get-profile.raw').read_bytes()
+    frames = rtl1.Decoder().feed(recorded[recorded.index(rtl1.MAGIC) :])
+    return b''.join(frame.payload for frame in frames if frame.kind == rtl1.TYPE_DATA)
+
+
+def _bytes(size: int) -> bytes:
+    """Content that differs from one window to the next."""
+    return bytes((index * 31 + index // 251) % 256 for index in range(size))
+
+
+def _gets(rt4k: FakeRT4K) -> list[str]:
+    """The `get` lines the unit was sent."""
+    return [line for line in rt4k.lines if line.startswith('get ')]
+
+
+def test_a_file_that_fits_one_window_is_one_window(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The recorded profile is 23,004 bytes: one request, and `total` comes back."""
+    rt4k.files[MENU] = _profile()
+    reply = link.fetch(GET, MENU)
+    assert len(reply.content) == 23004
+    assert reply.content == rt4k.files[MENU]
+    assert reply.ready == {'total': '23004'}
+    assert commands.parse_file(reply.content, reply.ready)['size'] == 23004
+    assert rt4k.lines == ['baud 1000000', 'baud ok', _wire(MENU), 'baud 2000000', 'baud ok']
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_larger_file_is_read_in_windows(rt4k: FakeRT4K, link: session.Session) -> None:
+    """600,000 bytes is three windows, each asked for at its own offset."""
+    rt4k.files['/big.bin'] = _bytes(600000)
+    reply = link.fetch(GET, '/big.bin')
+    assert reply.content == rt4k.files['/big.bin']
+    assert reply.ready == {'total': '600000'}
+    assert _gets(rt4k) == [_wire('/big.bin', offset) for offset in (0, 262144, 524288)]
+
+
+def test_a_file_of_whole_windows_costs_no_extra_request(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Two exact windows are two requests, not three."""
+    rt4k.files['/even.bin'] = _bytes(2 * session.WINDOW)
+    assert link.fetch(GET, '/even.bin').content == rt4k.files['/even.bin']
+    assert _gets(rt4k) == [_wire('/even.bin', 0), _wire('/even.bin', session.WINDOW)]
+
+
+def test_an_empty_file_is_valid(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Nothing to read is one request and empty content."""
+    rt4k.files['/empty.bin'] = b''
+    reply = link.fetch(GET, '/empty.bin')
+    assert (reply.content, reply.ready) == (b'', {'total': '0'})
+    assert _gets(rt4k) == [_wire('/empty.bin')]
+
+
+_slice_cases = {
+    'inside_one_window': {'offset': 300000, 'length': 1000, 'wires': [(300000, 1000)]},
+    'across_windows': {'offset': 100, 'length': 300000, 'wires': [(100, 262144), (262244, 37856)]},
+    'past_the_end': {'offset': 599000, 'length': 5000, 'wires': [(599000, 5000)]},
+    'from_the_offset_to_the_end': {'offset': 400000, 'length': None, 'wires': [(400000, 262144)]},
+}
+
+
+@pytest.mark.parametrize('case', _slice_cases.values(), ids=_slice_cases.keys())
+def test_a_slice_asks_only_for_what_it_needs(rt4k: FakeRT4K, link: session.Session, case: dict) -> None:
+    """Offset and length bound the windows and the bytes returned."""
+    rt4k.files['/big.bin'] = _bytes(600000)
+    reply = link.fetch(GET, '/big.bin', case['offset'], case['length'])
+    end = len(rt4k.files['/big.bin']) if case['length'] is None else case['offset'] + case['length']
+    assert reply.content == rt4k.files['/big.bin'][case['offset'] : end]
+    assert _gets(rt4k) == [_wire('/big.bin', offset, length) for offset, length in case['wires']]
+
+
+def test_a_screenshot_path_with_a_space_goes_out_as_it_is(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The one place a path may hold a space; the unit takes the rest of the line."""
+    rt4k.files['/screenshots/snap 0.png'] = b'png'
+    assert link.fetch(GET, '/screenshots/snap 0.png').content == b'png'
+    assert _gets(rt4k) == [_wire('/screenshots/snap 0.png')]
+
+
+def test_a_file_the_unit_cannot_open_is_missing(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`get err: cannot open` is MissingError, and the line is back at run speed."""
+    with pytest.raises(session.MissingError, match='cannot open /nope.bin'):
+        link.fetch(GET, '/nope.bin')
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_bad_path_or_range_is_refused_before_anything_is_sent(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Validation runs first, for the path and for the numbers."""
+    with pytest.raises(commands.ValidationError):
+        link.fetch(GET, '/a/../b')
+    with pytest.raises(commands.ValidationError):
+        link.fetch(GET, '/a', offset=-1)
+    with pytest.raises(ValueError, match='not a ranged read'):
+        link.fetch(commands.BY_NAME['stat'], '/a')
+    assert rt4k.written == b''
+
+
+def test_a_window_that_is_not_the_one_asked_for_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """A ready line at another offset does not get stitched into the file."""
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.window_offset = 1
+    with pytest.raises(session.SessionError, match='not the one asked for'):
+        link.fetch(GET, '/a.bin')
+
+
+def test_a_window_that_comes_back_empty_before_the_end_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """A unit that says the file is longer than it sends does not keep the loop spinning."""
+    rt4k.files['/a.bin'] = b'abc' * 10
+    rt4k.faults.claim_total = 100
+    with pytest.raises(session.SessionError, match='came back empty'):
+        link.fetch(GET, '/a.bin')
+
+
+def test_a_total_that_is_not_a_number_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The size comes from the unit and is read as a plain decimal or not at all."""
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.claim_total = -1
+    with pytest.raises(session.SessionError, match='no usable total'):
+        link.fetch(GET, '/a.bin')
