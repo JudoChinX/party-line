@@ -65,9 +65,18 @@ def test_every_argument_row_has_a_validator() -> None:
 
 
 def test_remote_keys_are_documented_buttons() -> None:
-    """Test the key set is the 52 documented buttons."""
-    assert len(commands.REMOTE_KEYS) == 52
+    """Test the key set is the 50 documented buttons, without the two that start a capture."""
+    assert len(commands.REMOTE_KEYS) == 50
     assert {'menu', 'pwr', 'prof12', 'aux8', 'res4'} <= commands.REMOTE_KEYS
+
+
+@pytest.mark.parametrize('key', ['aux5', 'aux6'])
+def test_capture_keys_are_not_remote_keys(key: str) -> None:
+    """Test the buttons that start a screenshot are refused, and their neighbours are not."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_remote_key(key)
+    commands.validate_remote_key('aux4')
+    commands.validate_remote_key('aux7')
 
 
 _parse_cases = {
