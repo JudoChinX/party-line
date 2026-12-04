@@ -122,13 +122,13 @@ class _Receiver:
             raise SessionError('a frame failed its checksum or belongs to another transfer')
         if frame.kind not in (rtl1.TYPE_DATA, rtl1.TYPE_RESPONSE) or frame.seq != self.seq & 0xFF:
             raise SessionError(f'unexpected frame: type {frame.kind}, sequence {frame.seq}, wanted {self.seq & 0xFF}')
-        self.size += len(frame.payload)
-        if self.size > WINDOW:
-            raise SessionError(f'the unit sent more than {WINDOW} bytes in one window')
         if frame.kind == rtl1.TYPE_DATA:
             self.chunks.append(frame.payload)
+            self.size += len(frame.payload)
         else:
             self.digest = frame.payload
+        if self.size > WINDOW:
+            raise SessionError(f'the unit sent more than {WINDOW} bytes in one window')
         self.seq += 1
         return rtl1.encode_frame(self.nonce, rtl1.TYPE_ACK, frame.seq)
 
@@ -217,6 +217,18 @@ def _nonce(ready: dict[str, str]) -> int:
 def _now() -> float:
     """The monotonic clock every deadline reads; replaced in tests."""
     return time.monotonic()
+
+
+def _size(ready: dict[str, str], key: str) -> int:
+    """A ready-line field as a number of bytes.
+
+    Raises:
+        SessionError: If it is missing or is not a plain decimal number.
+    """
+    value = ready.get(key, '')
+    if not value.isascii() or not value.isdecimal() or len(value) > commands.MAX_NUMBER_DIGITS:
+        raise SessionError(f'the ready line has no usable {key}: {value!r}')
+    return int(value)
 
 
 def _says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
@@ -400,6 +412,37 @@ class Session:
                 text = None if text is not None and _is_abort_echo(text) else text
         return text
 
+    def _ranged(
+        self, command: commands.Command, path: str, offset: int, length: Optional[int]
+    ) -> tuple[dict[str, str], bytes]:
+        """Read a file window by window; the first window says how long the file is.
+
+        Returns:
+            The first window's `total` field, and the bytes from offset to the end of the range or file.
+
+        Raises:
+            SessionError: If a window comes back empty before the range ends, or says something the request
+                does not account for.
+        """
+        chunks: list[bytes] = []
+        position = offset
+        stop: Optional[int] = None
+        total = ''
+        while stop is None or position < stop:
+            want = WINDOW if length is None else min(WINDOW, offset + length - position)
+            _, ready, data = self._window(command.render(path, offset=position, length=want))
+            total = total or ready.get('total', '')
+            size = _size(ready, 'total')
+            stop = size if length is None else min(size, offset + length)
+            if ready.get('off') != str(position) or _size(ready, 'len') != len(data):
+                raise SessionError(f'the window at {position} is not the one asked for: {ready}')
+            data = data[: max(0, stop - position)]
+            if not data and position < stop:
+                raise SessionError(f'the window at {position} came back empty')
+            chunks.append(data)
+            position += len(data)
+        return {'total': total}, b''.join(chunks)
+
     def _read(self, timeout: float) -> bytes:
         """Whatever the port has within timeout seconds; empty if nothing came."""
         data = b''
@@ -487,6 +530,35 @@ class Session:
             raise ValueError(f'{command.name} is not an acknowledged download')
         line, ready, data = self.transfer(lambda: self._window(wire))
         return Reply([line], data, ready)
+
+    def fetch(self, command: commands.Command, path: str, offset: int = 0, length: Optional[int] = None) -> Reply:
+        """Read a file from the card, or a part of it, in windows of WINDOW bytes at TRANSFER_BAUD.
+
+        Each window is its own acknowledged transfer. The first says how long the file is, and the read goes on
+        until the end of the range or of the file; a size that is an exact number of windows costs no extra one.
+
+        Args:
+            command: The row to send; its kind must be KIND_RANGED.
+            path: The file, as the row's validation accepts it.
+            offset: Where to start reading.
+            length: How many bytes to read at most; None reads to the end of the file.
+
+        Returns:
+            The bytes, and `total` (the file's size, as the unit wrote it) in `ready`.
+
+        Raises:
+            commands.ValidationError: If the path or range is not safe to send; nothing is sent.
+            ValueError: If the command is not a ranged read.
+            MissingError: If the unit says the file is not there.
+            NoReplyError: If the unit says nothing.
+            RefusedError: If the unit refuses.
+            SessionError: If a transfer fails.
+        """
+        command.render(path, offset=offset, length=WINDOW if length is None else length)
+        if command.kind != commands.KIND_RANGED:
+            raise ValueError(f'{command.name} is not a ranged read')
+        ready, data = self.transfer(lambda: self._ranged(command, path, offset, length))
+        return Reply([], data, ready)
 
     def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
         """Send one text or listing command and return what the unit answered.
