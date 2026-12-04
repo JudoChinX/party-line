@@ -324,6 +324,7 @@ class Session:
         self.notes: list[str] = []
         self._buffer = b''
         self._fd = fd
+        self._owed = 0
         self._pos = 0
 
     def _abort(self, nonce: int, seq: int) -> None:
@@ -332,10 +333,10 @@ class Session:
         self._drain(_ABORT_DRAIN_S)
 
     def _abort_quietly(self, nonce: int, seq: int) -> None:
-        """Abort, and let go of a port that has broken meanwhile; the error that got us here is the one to report."""
+        """Abort, and let go of a port that has broken or will not take a write meanwhile; the error that got us here is the one to report."""
         try:
             self._abort(nonce, seq)
-        except OSError:
+        except (OSError, SessionError):
             pass
 
     def _abort_unnamed(self) -> None:
@@ -386,6 +387,7 @@ class Session:
             self._read(end - _now())
         self._buffer = b''
         self._pos = 0
+        self._owed = 0
 
     def _exchange(
         self,
@@ -510,6 +512,7 @@ class Session:
         text = None
         more = True
         while text is None and more:
+            self._skip_owed()
             end = self._buffer.find(b'\n', self._pos)
             raw = self._buffer[self._pos : end if end >= 0 else len(self._buffer)]
             if len(raw) > _MAX_LINE_BYTES:
@@ -518,7 +521,10 @@ class Session:
             if more:
                 self._pos = end + 1
                 text = _clean(raw) or None
-                text = None if text is not None and _is_abort_echo(text) else text
+                if text is not None and _is_abort_echo(text):
+                    # A line feed inside the echoed frame cut it short; the rest of the frame follows.
+                    self._owed = max(0, rtl1.HEADER_LENGTH + rtl1.CRC_LENGTH - (len(raw) - raw.find(rtl1.MAGIC) + 1))
+                    text = None
         return text
 
     def _ranged(
@@ -595,6 +601,12 @@ class Session:
             self._negotiate(RUN_BAUD)
         except (OSError, port.PortError, SessionError) as error:
             self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
+
+    def _skip_owed(self) -> None:
+        """Drop the bytes still due of an abort frame the unit echoed, which a line feed in the frame split."""
+        taken = min(self._owed, len(self._buffer) - self._pos)
+        self._pos += taken
+        self._owed -= taken
 
     def _ver(self) -> dict[str, str]:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
