@@ -1,0 +1,186 @@
+"""Tests for the programmatic interface: one Result for every command, and what becomes of every failure."""
+
+from __future__ import annotations
+
+import json
+import os
+from typing import Any
+
+import pytest
+
+from party_line import api
+from party_line import port
+from party_line import session
+from tests.fake_rt4k import FakeRT4K
+
+MENU = '/profile/DV1/MENU.rt4'
+STRUCT = '[COM] struct size=22876 poke_limit=22504 pad0=9696 ver=109'
+
+
+def _hold_lock(pid: int) -> None:
+    """Make the lock look held by the process with this pid, or by one that has not yet said who it is."""
+    os.mkdir(port.LOCK)
+    if pid:
+        with open(os.path.join(port.LOCK, 'pid'), 'w', encoding='ascii') as handle:
+            handle.write(str(pid))
+
+
+def _quiet(rt4k: FakeRT4K, wire: str) -> list[str]:
+    """The captured reply to a wire line without the baud handshake lines the capture happened to include."""
+    return [line for line in rt4k.replies[wire] if 'baud' not in line]
+
+
+_data_cases: dict[str, dict[str, Any]] = {
+    'ver': {'args': ['ver'], 'types': {'model': str, 'firmware': str, 'build': str}},
+    'profile': {'args': ['profile'], 'types': {'loaded': str, 'dir': str, 'file': str}},
+    'input': {'args': ['input'], 'types': {'input': str, 'name': str, 'ic': str, 'model': str}},
+    'output': {'args': ['output'], 'types': {'sel': str, 'live': str, 'model': str}},
+    'ls': {'args': ['ls', '/'], 'types': {'entries': list, 'count': int, 'truncated': bool}},
+    'stat': {'args': ['stat', MENU], 'types': {'t': str, 'sz': str, 'mt': str, 'at': str, 'nm': str}},
+    'struct': {
+        'args': ['struct'],
+        'types': {'size': str, 'poke_limit': str, 'pad0': str, 'ver': str, 'known_layout': bool},
+    },
+    'remote': {'args': ['remote', 'menu'], 'types': {'key': str}},
+    'load': {'args': ['load', 'DV1/MENU.rt4'], 'types': {'profile': str}},
+    'wake': {'args': ['wake'], 'types': {}},
+    'osd': {'args': ['osd'], 'types': {'rows': list}},
+    'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str, 'content_base64': str}},
+}
+
+
+@pytest.mark.parametrize(
+    'args, types', [(case['args'], case['types']) for case in _data_cases.values()], ids=list(_data_cases)
+)
+def test_every_command_gives_data_of_its_documented_types(
+    rt4k: FakeRT4K, args: list[str], types: dict[str, type]
+) -> None:
+    """The keys of `data` and the JSON type of each value are fixed per command, and the lock is gone afterwards."""
+    rt4k.replies['ls /'] = _quiet(rt4k, 'ls /')
+    rt4k.replies['remote menu'] = ['[COM] Serial Remote: menu']
+    rt4k.replies['prof load DV1/MENU.rt4'] = ['[COM] prof load ok']
+    rt4k.replies['pwr on'] = ['[COM] Bad Command: pwr on']
+    rt4k.files[MENU] = b'profile bytes'
+    result = api.run(*args)
+    assert (result.ok, result.error) == (True, None)
+    assert {key: type(value) for key, value in result.data.items()} == types
+    assert json.loads(result.to_json())['data'] == result.data
+    assert port.lock_holder() is None
+    assert not os.path.exists(port.LOCK)
+
+
+def test_to_json_is_one_line_of_the_documented_fields_in_order(rt4k: FakeRT4K) -> None:
+    """The JSON holds schema, command, ok, data, raw and error, and not the Python-only warning or content."""
+    rt4k.files[MENU] = b'abc'
+    result = api.run('get', MENU)
+    text = result.to_json()
+    assert '\n' not in text
+    parsed = json.loads(text)
+    assert list(parsed) == ['schema', 'command', 'ok', 'data', 'raw', 'error']
+    assert (parsed['schema'], parsed['command'], parsed['ok'], parsed['error']) == (api.SCHEMA, 'get', True, None)
+    assert parsed['data']['size'] == 3
+    assert result.content == b'abc'
+    assert 'warning' not in parsed
+
+
+def test_a_listing_keeps_the_end_line_in_raw(rt4k: FakeRT4K) -> None:
+    """The reply lines are what the unit said, prefixes stripped."""
+    rt4k.replies['ls /'] = _quiet(rt4k, 'ls /')
+    result = api.run('ls', '/')
+    assert result.raw[-1] == 'ls end 53'
+    assert result.data['count'] == 53
+
+
+def test_a_profile_load_repeats_the_argument_back(rt4k: FakeRT4K) -> None:
+    """The unit's reply does not name the profile, so the Result does."""
+    rt4k.replies['prof load DV1/MENU.rt4'] = ['[COM] prof load ok']
+    result = api.run('load', 'DV1/MENU.rt4')
+    assert (result.data, result.raw) == ({'profile': 'DV1/MENU.rt4'}, ['prof load ok'])
+
+
+def test_a_read_takes_a_range(rt4k: FakeRT4K) -> None:
+    """Offset and length reach the unit's read, and the size is that of the part."""
+    rt4k.files[MENU] = bytes(range(100))
+    result = api.run('get', MENU, offset=10, length=5)
+    assert result.content == bytes(range(10, 15))
+    assert result.data['size'] == 5
+    assert any(line.startswith('get -a -o 10 -l 5 ') for line in rt4k.lines)
+
+
+def test_the_screen_comes_back_as_rows(rt4k: FakeRT4K) -> None:
+    """The recorded menu is text rows, and the ready line is the raw reply."""
+    result = api.run('osd')
+    assert result.data['rows'] and all(isinstance(row, str) for row in result.data['rows'])
+    assert len(result.raw) == 1 and result.raw[0].startswith('osd ready ')
+    assert rt4k.lines
+
+
+_struct_cases = {
+    'the_measured_layout': {'line': STRUCT, 'known': True},
+    'another_padding': {'line': STRUCT.replace('pad0=9696', 'pad0=9692'), 'known': False},
+}
+
+
+@pytest.mark.parametrize('case', _struct_cases.values(), ids=list(_struct_cases))
+def test_struct_says_whether_the_line_is_a_known_layout(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """`known_layout` is whether this firmware and this exact line are a measured row."""
+    rt4k.replies['struct'] = [case['line']]
+    result = api.run('struct')
+    assert result.data['known_layout'] is case['known']
+    assert result.raw == [case['line'][len('[COM] ') :]]
+
+
+@pytest.mark.parametrize('name', ['nothing', 'peek', 'poke', 'apply', 'snap-status', 'snap-take', 'rm'])
+def test_a_name_that_is_not_a_command_is_a_programmer_error(name: str) -> None:
+    """The one thing `run` raises: a name that argv and the unit can never produce."""
+    with pytest.raises(KeyError):
+        api.run(name)
+    assert port.lock_holder() is None
+
+
+_busy_cases = {
+    'a_live_holder': {'pid': os.getppid(), 'says': f'process {os.getppid()}'},
+    'a_holder_that_has_not_said_who': {'pid': 0, 'says': 'another tool'},
+}
+
+
+@pytest.mark.parametrize('case', _busy_cases.values(), ids=list(_busy_cases))
+def test_a_port_in_use_is_busy_and_is_left_alone(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """The lock is not waited for past wait_s, nothing is sent, and the holder's lock is not touched."""
+    _hold_lock(case['pid'])
+    result = api.run('ver', wait_s=0)
+    assert (result.ok, result.error is not None and result.error['code']) == (False, api.BUSY)
+    assert result.error is not None and case['says'] in result.error['message']
+    assert rt4k.written == b''
+    assert os.path.isdir(port.LOCK)
+
+
+def test_the_ports_warning_is_kept_out_of_the_json(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A port found under its kernel name is worth saying, and is not part of the contract."""
+    path, _ = port.find_tty()
+    assert rt4k.running
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'the udev rule is not active'))
+    result = api.run('ver')
+    assert result.warning == 'the udev rule is not active'
+    assert 'udev' not in result.to_json()
+
+
+def test_the_sessions_notes_join_the_warning(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What went wrong without failing the call, such as a failed climb back to run speed, reaches the caller."""
+    path, _ = port.find_tty()
+    assert rt4k.running
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'kernel name'))
+
+    def act(link: session.Session) -> api.Result:
+        link.notes.append('could not return to 2000000 baud')
+        return api.Result('custom', True)
+
+    result = api.with_session('custom', 0, act)
+    assert result.warning == 'kernel name; could not return to 2000000 baud'
+    assert port.lock_holder() is None
+
+
+def test_a_session_without_a_warning_has_none(rt4k: FakeRT4K) -> None:
+    """No warning and no notes leave the field unset."""
+    assert rt4k.running
+    assert api.with_session('custom', 0, lambda _link: api.Result('custom', True)).warning is None
