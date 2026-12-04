@@ -34,7 +34,10 @@ RUN_BAUD = 2000000
 STALL_S = 2.0
 TRANSFER_BAUD = 1000000
 WINDOW = 262144
+WINDOW_ATTEMPTS = 4
+WINDOW_MAX_S = 30.0
 
+_ABORT_DRAIN_S = 1.5
 _BAD_COMMAND = 'Bad Command'
 _ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
@@ -81,6 +84,10 @@ class RefusedError(SessionError):
         self.lines = lines
 
 
+class _Retry(SessionError):
+    """One attempt at a window failed in a way another attempt may not."""
+
+
 class UnsupportedError(SessionError):
     """The unit's firmware is too old to talk to, or did not say what it is."""
 
@@ -115,20 +122,20 @@ class _Receiver:
         """Check one frame and return the acknowledgement for it.
 
         Raises:
-            SessionError: If the frame is damaged, belongs to another transfer, is out of sequence, is not a
+            _Retry: If the frame is damaged, belongs to another transfer, is out of sequence, is not a
                 data or response frame, or takes the window past WINDOW bytes.
         """
         if not frame.crc_ok or frame.nonce != self.nonce:
-            raise SessionError('a frame failed its checksum or belongs to another transfer')
+            raise _Retry('a frame failed its checksum or belongs to another transfer')
         if frame.kind not in (rtl1.TYPE_DATA, rtl1.TYPE_RESPONSE) or frame.seq != self.seq & 0xFF:
-            raise SessionError(f'unexpected frame: type {frame.kind}, sequence {frame.seq}, wanted {self.seq & 0xFF}')
+            raise _Retry(f'unexpected frame: type {frame.kind}, sequence {frame.seq}, wanted {self.seq & 0xFF}')
         if frame.kind == rtl1.TYPE_DATA:
             self.chunks.append(frame.payload)
             self.size += len(frame.payload)
         else:
             self.digest = frame.payload
         if self.size > WINDOW:
-            raise SessionError(f'the unit sent more than {WINDOW} bytes in one window')
+            raise _Retry(f'the unit sent more than {WINDOW} bytes in one window')
         self.seq += 1
         return rtl1.encode_frame(self.nonce, rtl1.TYPE_ACK, frame.seq)
 
@@ -172,6 +179,18 @@ def _ends(command: commands.Command) -> Callable[[str], bool]:
         )
 
     return ends
+
+
+def _expecting(position: int, end: Optional[int]) -> Callable[[dict[str, str], bytes], None]:
+    """What a window of a file must be: at this position, as long as it says, and not empty before the end."""
+
+    def check(ready: dict[str, str], data: bytes) -> None:
+        if ready.get('off') != str(position) or _size(ready, 'len') != len(data):
+            raise _Retry(f'the window is not the one asked for at {position}: {ready}')
+        if not data and position < _stop(ready, end):
+            raise _Retry(f'the window at {position} came back empty')
+
+    return check
 
 
 def _is_abort_echo(text: str) -> bool:
@@ -219,6 +238,12 @@ def _now() -> float:
     return time.monotonic()
 
 
+def _says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
+    """Whether the last of the lines matches the pattern and names this rate."""
+    found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
+    return found is not None and int(found.group(1)) == rate
+
+
 def _size(ready: dict[str, str], key: str) -> int:
     """A ready-line field as a number of bytes.
 
@@ -231,15 +256,15 @@ def _size(ready: dict[str, str], key: str) -> int:
     return int(value)
 
 
-def _says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
-    """Whether the last of the lines matches the pattern and names this rate."""
-    found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
-    return found is not None and int(found.group(1)) == rate
-
-
 def _sleep(seconds: float) -> None:
     """Wait; replaced in tests."""
     time.sleep(seconds)
+
+
+def _stop(ready: dict[str, str], end: Optional[int]) -> int:
+    """Where a read of a file ends: the end of the range, or of the file if that comes first."""
+    size = _size(ready, 'total')
+    return size if end is None else min(size, end)
 
 
 def connect() -> tuple[Session, Optional[str]]:
@@ -286,6 +311,11 @@ class Session:
         self._buffer = b''
         self._fd = fd
         self._pos = 0
+
+    def _abort(self, nonce: int, seq: int) -> None:
+        """Tell the unit to give up the transfer, then let what it already sent run out."""
+        self._write(rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
+        self._drain(_ABORT_DRAIN_S)
 
     def _drain(self, timeout: float) -> None:
         """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
@@ -344,30 +374,39 @@ class Session:
     def _frames(self, nonce: int) -> bytes:
         """Receive one window's frames, acknowledging each, and return its bytes once the SHA-256 agrees.
 
+        A window that stalls for STALL_S, takes longer than WINDOW_MAX_S or brings a bad frame is aborted: one
+        abort frame, and what the unit still sends is drained.
+
         Args:
             nonce: The transfer's session number from the ready line.
 
         Raises:
-            SessionError: If the unit stalls, sends a bad frame or its digest does not match the data.
+            _Retry: If the window failed; the unit has been told to stop.
         """
         receiver = _Receiver(nonce)
         decoder = rtl1.Decoder()
         pending, self._buffer, self._pos = self._buffer[self._pos :], b'', 0
-        last = _now()
-        while receiver.digest is None:
-            if not pending:
-                pending = self._read(_POLL_S)
-            if pending:
-                last = _now()
-            elif _now() - last > STALL_S:
-                raise SessionError(f'the unit stopped sending after {receiver.size} bytes')
-            for frame in decoder.feed(pending):
-                if receiver.digest is None:
-                    self._write(receiver.accept(frame))
-            pending = b''
+        started = last = _now()
+        try:
+            while receiver.digest is None:
+                if _now() - started > WINDOW_MAX_S:
+                    raise _Retry(f'the window took longer than {WINDOW_MAX_S:g} s')
+                if not pending:
+                    pending = self._read(_POLL_S)
+                if pending:
+                    last = _now()
+                elif _now() - last > STALL_S:
+                    raise _Retry(f'the unit stopped sending after {receiver.size} bytes')
+                for frame in decoder.feed(pending):
+                    if receiver.digest is None:
+                        self._write(receiver.accept(frame))
+                pending = b''
+        except _Retry:
+            self._abort(nonce, receiver.seq)
+            raise
         data = b''.join(receiver.chunks)
         if hashlib.sha256(data).digest() != receiver.digest:
-            raise SessionError('the data does not match the SHA-256 the unit sent')
+            raise _Retry('the data does not match the SHA-256 the unit sent')
         return data
 
     def _negotiate(self, rate: int) -> None:
@@ -426,19 +465,15 @@ class Session:
         """
         chunks: list[bytes] = []
         position = offset
+        end = None if length is None else offset + length
         stop: Optional[int] = None
         total = ''
         while stop is None or position < stop:
-            want = WINDOW if length is None else min(WINDOW, offset + length - position)
-            _, ready, data = self._window(command.render(path, offset=position, length=want))
+            want = WINDOW if end is None else min(WINDOW, end - position)
+            _, ready, data = self._window(command.render(path, offset=position, length=want), _expecting(position, end))
             total = total or ready.get('total', '')
-            size = _size(ready, 'total')
-            stop = size if length is None else min(size, offset + length)
-            if ready.get('off') != str(position) or _size(ready, 'len') != len(data):
-                raise SessionError(f'the window at {position} is not the one asked for: {ready}')
+            stop = _stop(ready, end)
             data = data[: max(0, stop - position)]
-            if not data and position < stop:
-                raise SessionError(f'the window at {position} came back empty')
             chunks.append(data)
             position += len(data)
         return {'total': total}, b''.join(chunks)
@@ -487,10 +522,32 @@ class Session:
         lines = self._exchange('ver', until=lambda text: text.startswith(('Build tag', 'Bad Command')))
         return commands.parse_ver(lines)
 
-    def _window(self, wire: str) -> tuple[str, dict[str, str], bytes]:
-        """One acknowledged window: the command, its ready line and its checked bytes."""
-        line, ready = self._ready(wire)
-        return line, ready, self._frames(_nonce(ready))
+    def _window(
+        self, wire: str, check: Optional[Callable[[dict[str, str], bytes], None]] = None
+    ) -> tuple[str, dict[str, str], bytes]:
+        """One acknowledged window: the command, its ready line and its checked bytes.
+
+        A window that fails is asked for again, up to WINDOW_ATTEMPTS times in all.
+
+        Args:
+            wire: The command to send.
+            check: Looks at the ready line and the bytes of a window that arrived whole and raises _Retry if
+                they are not what was asked for.
+
+        Raises:
+            SessionError: If every attempt failed.
+        """
+        failure = ''
+        for _ in range(WINDOW_ATTEMPTS):
+            try:
+                line, ready = self._ready(wire)
+                data = self._frames(_nonce(ready))
+                if check is not None:
+                    check(ready, data)
+                return line, ready, data
+            except _Retry as error:
+                failure = str(error)
+        raise SessionError(f'{wire.split()[0]} failed {WINDOW_ATTEMPTS} times: {failure}')
 
     def _write(self, data: bytes) -> None:
         """Write every byte, waiting only while the kernel's buffer is full."""
