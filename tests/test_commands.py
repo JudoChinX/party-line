@@ -28,6 +28,7 @@ _render_cases = {
     'ls': {'name': 'ls', 'value': '/profile', 'expected': 'ls /profile'},
     'remote': {'name': 'remote', 'value': 'menu', 'expected': 'remote menu'},
     'remote_aux8': {'name': 'remote', 'value': 'aux8', 'expected': 'remote aux8'},
+    'struct': {'name': 'struct', 'value': None, 'expected': 'struct'},
     'wake': {'name': 'wake', 'value': None, 'expected': 'pwr on'},
 }
 
@@ -304,6 +305,11 @@ _parse_cases = {
         'name': 'ls',
         'lines': ['ent t=F sz=9 mt=2 nm=A.rt4', 'ls truncated at 512', 'ls end 512'],
         'expected': {'entries': [{'t': 'F', 'sz': '9', 'mt': '2', 'nm': 'A.rt4'}], 'count': 1, 'truncated': True},
+    },
+    'struct': {
+        'name': 'struct',
+        'lines': ['struct size=22876 poke_limit=22504 pad0=9696 ver=109'],
+        'expected': {'size': '22876', 'poke_limit': '22504', 'pad0': '9696', 'ver': '109'},
     },
     'remote': {'name': 'remote', 'lines': ['Serial Remote: menu'], 'expected': {'key': 'menu'}},
     'load': {'name': 'load', 'lines': ['prof load ok'], 'expected': {}},
