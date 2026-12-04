@@ -65,12 +65,6 @@ _replay_cases = {
     'peek_two_rows': {'line': 'peek 0x100 64', 'fixture': 'text16-peek.raw', 'skip': 0},
     'listing': {'line': 'ls /screenshots', 'fixture': 'ls-screenshots.raw', 'skip': 0},
     'listing_root': {'line': 'ls /', 'fixture': 'ls-root.raw', 'skip': 0},
-    'osd': {'line': 'osd -a', 'fixture': 'osd-acked-1M.raw', 'skip': 0},
-    'get': {
-        'line': 'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4',
-        'fixture': 'get-profile.raw',
-        'skip': 0,
-    },
 }
 
 
@@ -103,8 +97,6 @@ def test_every_captured_text_step_is_named_by_its_wire_line(rt4k: FakeRT4K) -> N
         'peek 0x100 64',
         'ls /',
         'ls /screenshots',
-        'osd -a',
-        'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4',
         'stat /screenshots/snap 0.png',
     ]
 
@@ -198,8 +190,9 @@ def test_stop_releases_the_thread_and_the_descriptors() -> None:
 
 
 def test_stop_ends_a_reply_nobody_is_reading(client: int, rt4k: FakeRT4K) -> None:
-    """A large reply the client never reads does not keep the thread alive."""
-    os.write(client, b'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4\r')
+    """A reply the client never reads does not keep the thread alive."""
+    rt4k.faults.babble = True
+    os.write(client, b'ver\r')
     _wait(lambda: len(rt4k.lines) == 1)
     rt4k.stop()
     assert not rt4k.running
@@ -232,7 +225,7 @@ def test_the_baud_handshake_moves_the_unit(rt4k: FakeRT4K, client: int) -> None:
 
 def test_an_unconfirmed_switch_falls_back_to_the_earlier_speed(rt4k: FakeRT4K, client: int) -> None:
     """With confirm off the unit says nothing to `baud ok` and is back where it was."""
-    rt4k.confirm = False
+    rt4k.faults.confirm = False
     os.write(client, b'baud 500000\r')
     _read(client, len(b"[COM] baud switching to 500000 -- send 'baud ok' within 5000 ms\n"))
     port.set_baud(client, 500000)
@@ -250,10 +243,44 @@ def test_baud_ok_with_no_switch_pending_is_refused(client: int) -> None:
 
 def test_a_silent_unit_answers_nothing(rt4k: FakeRT4K, client: int) -> None:
     """With silent on, a line is recorded and nothing comes back."""
-    rt4k.silent = True
+    rt4k.faults.silent = True
     os.write(client, b'ver\r')
     _wait(lambda: rt4k.lines == ['ver'])
-    rt4k.silent = False
+    rt4k.faults.silent = False
     os.write(client, b'ver\r')
     expected = _recorded('text00-ver.raw')
     assert _read(client, len(expected)) == expected
+
+
+def _nothing_else_was_sent(client: int) -> None:
+    """The unit answers lines in order, so a `ver` reply that arrives first proves nothing was sent before it."""
+    os.write(client, b'ver\r')
+    expected = _recorded('text00-ver.raw')
+    assert _read(client, len(expected)) == expected
+
+
+def test_osd_is_sent_one_frame_at_a_time_each_waiting_for_its_ack(rt4k: FakeRT4K, client: int) -> None:
+    """The recorded ready line comes first, then one frame per ACK, the response frame last."""
+    os.write(client, b'osd -a\r')
+    ready = rt4k.osd[0].encode('latin-1') + b'\n'
+    assert _read(client, len(ready)) == ready
+    decoder = rtl1.Decoder()
+    seen = []
+    for _ in range(3):
+        frames: list[rtl1.Frame] = []
+        while not frames:
+            frames = decoder.feed(_read(client, 1))
+        assert len(frames) == 1
+        seen.append((frames[0].kind, frames[0].seq))
+        _nothing_else_was_sent(client)
+        os.write(client, rtl1.encode_frame(frames[0].nonce, rtl1.TYPE_ACK, frames[0].seq))
+    assert seen == [(rtl1.TYPE_DATA, 0), (rtl1.TYPE_DATA, 1), (rtl1.TYPE_RESPONSE, 2)]
+    _nothing_else_was_sent(client)
+
+
+def test_an_ack_for_another_frame_releases_nothing(rt4k: FakeRT4K, client: int) -> None:
+    """Only the ACK of the frame just sent moves the transfer on."""
+    os.write(client, b'osd -a\r')
+    _read(client, len(rt4k.osd[0]) + 1 + rtl1.HEADER_LENGTH + 2048 + rtl1.CRC_LENGTH)
+    os.write(client, rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ACK, 9))
+    _nothing_else_was_sent(client)
