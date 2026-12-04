@@ -289,6 +289,7 @@ def connect() -> tuple[Session, Optional[str]]:
 
     Raises:
         port.NotFoundError: If the unit's port is not there.
+        port.PortError: If the line refuses a speed.
         NoReplyError: If the unit answers at no speed.
         UnsupportedError: If its firmware is too old.
         SessionError: If the conversation fails.
@@ -682,7 +683,7 @@ class Session:
         wire = command.render()
         if command.kind != commands.KIND_ACKED:
             raise ValueError(f'{command.name} is not an acknowledged download')
-        line, ready, data = self.transfer(lambda: self._window(wire))
+        line, ready, data = self._transfer(lambda: self._window(wire))
         return Reply([line], data, ready)
 
     def fetch(self, command: commands.Command, path: str, offset: int = 0, length: Optional[int] = None) -> Reply:
@@ -717,7 +718,7 @@ class Session:
             raise ValueError(f'{command.name} is not a ranged read')
         if length == 0:
             return Reply([])
-        ready, data = self.transfer(lambda: self._ranged(command, path, offset, length))
+        ready, data = self._transfer(lambda: self._ranged(command, path, offset, length))
         return Reply([], data, ready)
 
     def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
@@ -749,7 +750,7 @@ class Session:
             raise ValueError(f'{command.name} is not a text or listing command')
         return Reply(
             _listed(
-                self.transfer(
+                self._transfer(
                     lambda: self._exchange(
                         wire,
                         until=lambda text: text.startswith(('ls end', 'ls err', _BAD_COMMAND)),
@@ -762,6 +763,8 @@ class Session:
 
     def start(self) -> None:
         """Find the speed the unit is at and what it is, and bring it to RUN_BAUD.
+
+        Public only because `connect`, a function outside the class, runs it; nothing else should.
 
         A run that died mid-transfer leaves the unit below RUN_BAUD, so the ladder is walked, not assumed.
 
@@ -789,8 +792,10 @@ class Session:
             raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.75.0 or not a version')
         self._negotiate(RUN_BAUD)
 
-    def transfer(self, work: Callable[[], _T]) -> _T:
+    def _transfer(self, work: Callable[[], _T]) -> _T:
         """Run work at TRANSFER_BAUD, the speed binary transfers need, and come back to RUN_BAUD after it.
+
+        Not re-entrant: work must not itself call a method that runs at the transfer speed.
 
         The return happens however work ends. If it fails, the failure is added to `notes` and the unit stays
         where it is for the next connect to find; it never replaces what work raised or returned.
