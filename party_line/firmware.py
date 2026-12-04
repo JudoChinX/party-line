@@ -7,6 +7,7 @@ measured on.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Optional
 
 MAX_PART_DIGITS = 9
@@ -16,12 +17,37 @@ MIN_READ = (1, 75, 0)
 MIN_SHOT = (1, 99, 9)
 
 
+@dataclass(frozen=True)
+class Layout:
+    """A settings layout measured on one firmware.
+
+    Attributes:
+        firmware: The firmware version it was measured on.
+        struct: The unit's `struct` reply line on that firmware, verbatim.
+        size: The settings block size in bytes, as the struct line states it.
+        poke_limit: The first offset a poke may not reach, as the struct line states it.
+    """
+
+    firmware: str
+    struct: str
+    size: int
+    poke_limit: int
+
+
+LAYOUTS = (Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),)
+
+
 def _at_least(firmware: str, minimum: tuple[int, ...]) -> bool:
     """Whether a version string parses and is not older than the minimum; a missing part counts as zero."""
     version = parse_version(firmware)
     if version is None:
         return False
     return version + (0,) * (MAX_PARTS - len(version)) >= minimum + (0,) * (MAX_PARTS - len(minimum))
+
+
+def layout_for(firmware: str, struct_line: str) -> Optional[Layout]:
+    """The measured layout for this firmware, or None unless the firmware and struct line both equal a row exactly."""
+    return next((row for row in LAYOUTS if row.firmware == firmware and row.struct == struct_line), None)
 
 
 def parse_version(text: str) -> Optional[tuple[int, ...]]:
