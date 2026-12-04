@@ -8,6 +8,7 @@ import json
 import os
 import runpy
 import sys
+from pathlib import Path
 from typing import Any
 from typing import Callable
 
@@ -273,3 +274,110 @@ def test_python_dash_m_runs_the_command_line(
         runpy.run_module('party_line', run_name='__main__')
     assert stopped.value.code == 2
     assert 'not_found' in capsys.readouterr().err
+
+
+@pytest.fixture(name='folder')
+def _folder(tmp_path: Path) -> Path:
+    """An empty folder to write output into."""
+    path = tmp_path / 'files'
+    path.mkdir()
+    return path
+
+
+def _out(folder: Path, content: bytes = b'precious') -> str:
+    """An output file that already holds something."""
+    target = folder / 'out.bin'
+    target.write_bytes(content)
+    return str(target)
+
+
+def test_get_writes_the_file_and_prints_nothing(
+    rt4k: FakeRT4K, folder: Path, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    """With -o the bytes go to the file, replacing what was there, and not to stdout."""
+    rt4k.files[MENU] = bytes(range(200)) * 5
+    target = _out(folder)
+    assert cli.main(['get', MENU, '-o', target]) == 0
+    seen = capsysbinary.readouterr()
+    assert (seen.out, seen.err) == (b'', b'')
+    assert Path(target).read_bytes() == bytes(range(200)) * 5
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_get_to_a_file_in_json_has_the_size_but_not_the_bytes(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The file is the content; the JSON says what it was."""
+    rt4k.files[MENU] = b'hello'
+    target = str(folder / 'out.bin')
+    assert cli.main(['--json', 'get', MENU, '--output', target]) == 0
+    data = json.loads(capsys.readouterr().out)['data']
+    assert (data['size'], 'content_base64' in data) == (5, False)
+    assert Path(target).read_bytes() == b'hello'
+
+
+def test_get_into_a_missing_folder_never_opens_the_port(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The folder is checked before the unit is asked for anything."""
+    rt4k.files[MENU] = b'hello'
+    assert cli.main(['get', MENU, '-o', str(folder / 'no' / 'out.bin')]) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b''
+
+
+def test_get_with_the_temporary_name_taken_never_opens_the_port(rt4k: FakeRT4K, folder: Path) -> None:
+    """A file already in the temporary file's place is refused, and left as it is."""
+    target = _out(folder)
+    taken = Path(f'{target}.{os.getpid()}.part')
+    taken.write_bytes(b'someone else')
+    assert cli.main(['get', MENU, '-o', target]) == 2
+    assert (rt4k.written, taken.read_bytes(), Path(target).read_bytes()) == (b'', b'someone else', b'precious')
+
+
+_failed_transfers = {
+    'a_file_that_is_not_there': {'setup': _nothing, 'path': '/gone', 'code': 1},
+    'a_transfer_that_never_checks_out': {
+        'setup': lambda rt4k: setattr(rt4k.faults, 'corrupt_sha', 4),
+        'path': MENU,
+        'code': 1,
+    },
+    'a_unit_that_goes_away': {'setup': _fault('eio'), 'path': MENU, 'code': 2},
+}
+
+
+@pytest.mark.parametrize('case', _failed_transfers.values(), ids=list(_failed_transfers))
+def test_a_failed_transfer_leaves_the_old_file_and_no_partial_one(
+    rt4k: FakeRT4K, folder: Path, case: dict[str, Any]
+) -> None:
+    """The target is byte-identical afterwards and nothing else is in the folder."""
+    rt4k.files[MENU] = b'x' * 5000
+    case['setup'](rt4k)
+    target = _out(folder)
+    assert cli.main(['get', case['path'], '-o', target]) == case['code']
+    assert Path(target).read_bytes() == b'precious'
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_a_save_that_fails_is_io_and_leaves_the_old_file(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The transfer worked and the disk did not: exit 2, the old file, no temporary file."""
+    rt4k.files[MENU] = b'hello'
+    target = _out(folder)
+
+    def full(_source: str, _target: str) -> None:
+        raise OSError('no space left on device')
+
+    monkeypatch.setattr(os, 'replace', full)
+    assert cli.main(['get', MENU, '-o', target]) == 2
+    assert capsys.readouterr().err.startswith('rt4k: io: cannot write ')
+    assert Path(target).read_bytes() == b'precious'
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Other commands have nothing to save."""
+    assert cli.main(['ver', '-o', 'x']) == 2
+    assert 'usage: rt4k' in capsys.readouterr().err
+    assert rt4k.written == b''
