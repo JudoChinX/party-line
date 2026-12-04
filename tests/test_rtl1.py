@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from party_line import rtl1
@@ -77,3 +79,46 @@ def test_decoder_keeps_a_trailing_half_magic() -> None:
     frame = rtl1.encode_frame(3, rtl1.TYPE_DATA, 0, b'z')
     assert not decoder.feed(b'noise' + frame[:1])
     assert [found.payload for found in decoder.feed(frame[1:])] == [b'z']
+
+
+def test_decoder_is_linear_on_a_long_run_of_magic_bytes() -> None:
+    """Test a megabyte of A5 5A, each pair a header with an impossible length, is skipped in well under a second."""
+    decoder = rtl1.Decoder()
+    start = time.perf_counter()
+    assert not decoder.feed(rtl1.MAGIC * (512 * 1024))
+    assert time.perf_counter() - start < 1.0
+    frame = rtl1.encode_frame(4, rtl1.TYPE_DATA, 0, b'after')
+    frames = decoder.feed(bytes(16) + frame)
+    assert (frames[-1].payload, frames[-1].crc_ok) == (b'after', True)
+
+
+def test_decoder_is_linear_on_many_frames_in_one_read() -> None:
+    """Test a megabyte of small frames in one read is decoded in well under a second."""
+    frame = rtl1.encode_frame(5, rtl1.TYPE_DATA, 1, b'x' * 16)
+    start = time.perf_counter()
+    frames = rtl1.Decoder().feed(frame * (1024 * 1024 // len(frame)))
+    assert time.perf_counter() - start < 1.0
+    assert len(frames) == 1024 * 1024 // len(frame)
+    assert all(found.crc_ok for found in frames)
+
+
+def test_decoder_drops_a_trailing_byte_that_was_part_of_a_frame() -> None:
+    """Test a frame whose last byte is 0xA5 does not leave that byte behind as the start of a magic."""
+    frame = next(
+        encode
+        for encode in (
+            rtl1.encode_frame(6, rtl1.TYPE_DATA, 0, bytes([low, high])) for low in range(256) for high in range(256)
+        )
+        if encode[-1] == 0xA5
+    )
+    follower = rtl1.encode_frame(6, rtl1.TYPE_DATA, 1, b'next')
+    decoder = rtl1.Decoder()
+    assert len(decoder.feed(frame)) == 1
+    assert not decoder.feed(follower[1:])
+
+
+def test_decoder_resyncs_past_a_length_one_over_the_limit() -> None:
+    """Test 2049, the smallest length that cannot be a frame's, is noise too."""
+    bogus = rtl1.MAGIC + b'\x00\x00\x01\x08\x03\x00'
+    frames = rtl1.Decoder().feed(bogus + rtl1.encode_frame(2, rtl1.TYPE_DATA, 0, b'ok'))
+    assert [frame.payload for frame in frames] == [b'ok']
