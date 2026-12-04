@@ -52,8 +52,9 @@ def _aside(kind: str) -> str:
 def _claim(stage: str) -> bool:
     """One attempt to rename the staged lock into place, stealing a stale lock first."""
     observed = _read_pid(LOCK)
+    identity = _identity(LOCK)
     if os.path.lexists(LOCK) and _is_stale(observed):
-        _steal(observed)
+        _steal(observed, identity)
     claimed = False
     # rename(2) replaces an empty target directory without complaint, so the target must be looked at first.
     # What happens between that look and the rename is a known limit: two tools can still both rename.
@@ -64,6 +65,15 @@ def _claim(stage: str) -> bool:
         except OSError:
             pass
     return claimed
+
+
+def _identity(path: str) -> Optional[tuple[int, int]]:
+    """Which directory path is: its device and inode, which a rename keeps. None if it cannot be examined."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_dev, info.st_ino
 
 
 def _is_alive(pid: int) -> bool:
@@ -151,16 +161,25 @@ def _stage() -> str:
     return stage
 
 
-def _steal(observed: Optional[int]) -> None:
-    """Move a stale lock aside and delete the copy, unless the copy turns out not to be the stale one.
+def _steal(observed: Optional[int], identity: Optional[tuple[int, int]]) -> None:
+    """Move a stale lock aside and delete the copy, unless the copy is not the lock that was judged stale.
 
     Another tool may have stolen the same stale lock and claimed the port between the caller's check and
-    this rename, in which case a live lock is what moved. It is renamed back; if the lock path has been
-    taken again meanwhile it is left where it is, not deleted. A lock already gone is the same result.
-    The instant between that check of the copy and the rename back is a known limit.
+    this rename, in which case a live lock is what moved. The copy is the one judged stale only if it has
+    the same device and inode (a rename keeps them) and still holds the observed pid, which is not alive.
+    If it is not, it is renamed back, unless the lock path has been taken meanwhile, even by an empty
+    directory that rename(2) would silently replace: then the copy is left under its aside name, never
+    deleted. A lock already gone is the same result.
+
+    Known limit: from moving the lock aside until it is moved back the lock path is free, so another
+    process can claim it and two holders can then coexist, and a crash in that span leaves a live lock
+    stranded at its aside name. It takes a holder that died, a second stealer or claimant, and an
+    interleaving within a few system calls. A directory lock shared with a mkdir-style claimant has no
+    atomic compare-and-swap, which is why the window is narrowed and not closed.
 
     Args:
         observed: The pid the caller read from the stale lock, None if it had none.
+        identity: The device and inode the caller saw at the lock path.
     """
     aside = _aside('stale')
     try:
@@ -168,13 +187,14 @@ def _steal(observed: Optional[int]) -> None:
     except OSError:
         return
     moved = _read_pid(aside)
-    if moved != observed or (moved is not None and _is_alive(moved)):
-        try:
-            os.rename(aside, LOCK)
-        except OSError:
-            pass
-        return
-    _remove(aside)
+    if _identity(aside) != identity or moved != observed or (moved is not None and _is_alive(moved)):
+        if not os.path.lexists(LOCK):
+            try:
+                os.rename(aside, LOCK)
+            except OSError:
+                pass
+    else:
+        _remove(aside)
 
 
 def _usb_tty(name: str) -> Optional[tuple[int, int]]:
@@ -287,7 +307,8 @@ def take_lock(
     The lock is a directory holding the owner's pid. It is built under a private name and renamed into
     place, so a lock never exists without its pid. A holder whose pid is not in /proc is stale and is
     replaced. A directory with no readable pid is another tool part-way through claiming it, and counts
-    as held for LOCK_EMPTY_GRACE_S.
+    as held for LOCK_EMPTY_GRACE_S. Anything at the lock path that cannot be examined (a dangling symlink,
+    say) is never judged old, so it is held until someone removes it by hand.
 
     Args:
         wait_s: How long to keep trying; 0 tries once.
