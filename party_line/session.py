@@ -40,9 +40,9 @@ WINDOW_MAX_S = 30.0
 
 _ABORT_DRAIN_S = 1.5
 _BAD_COMMAND = 'Bad Command'
-_ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DRAIN_S = 0.1
+_ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _LISTING_FIRST_S = 3.0
 _LISTING_IDLE_S = 2.0
 _MAX_LINE_BYTES = 4096
@@ -366,6 +366,7 @@ class Session:
         until: Optional[Callable[[str], bool]] = None,
         first: float = REPLY_FIRST_S,
         idle: float = REPLY_IDLE_S,
+        pace: bool = True,
     ) -> list[str]:
         """Send one line, if there is one, and collect the reply lines.
 
@@ -374,6 +375,8 @@ class Session:
             until: Ends the reply early at the first line it accepts.
             first: How long to wait for the first line.
             idle: How long to wait after each line for another.
+            pace: Whether to give the unit a breath before the next command; not after a ready line, which
+                the unit follows at once with data it is waiting to have acknowledged.
 
         Returns:
             The lines, prefix stripped.
@@ -403,7 +406,8 @@ class Session:
                 raise SessionError(f'reply ran past {MAX_REPLY_LINES} lines')
         if not done and _now() >= limit:
             raise SessionError(f'reply did not end within {MAX_REPLY_S:g} s')
-        _sleep(PACING_S)
+        if pace:
+            _sleep(PACING_S)
         return lines
 
     def _frames(self, nonce: int) -> bytes:
@@ -548,7 +552,7 @@ class Session:
             NoReplyError: If it says nothing.
             SessionError: If it says something that is neither.
         """
-        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S)
+        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S, pace=False)
         last = lines[-1] if lines else ''
         if not lines:
             raise NoReplyError(f'no reply to {wire.split()[0]}')
