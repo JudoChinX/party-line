@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from party_line import commands
@@ -352,6 +354,13 @@ def test_osd_with_a_garbled_ready_line_has_no_rows(ready: dict[str, str]) -> Non
 def test_osd_never_has_more_rows_than_the_data() -> None:
     """Test a row count beyond the data is cut to the rows the data holds."""
     assert commands.parse_osd(b'ABCDE', {'rows': '9', 'width': '2', 'stride': '2'}) == {'rows': ['AB', 'CD', 'E']}
+
+
+def test_parse_fields_is_linear_on_a_long_line() -> None:
+    """Test a long line with no key=value pair is scanned once, not once per character."""
+    start = time.perf_counter()
+    assert not commands.parse_fields(['a' * 200000])
+    assert time.perf_counter() - start < 1
 
 
 def test_osd_has_at_most_256_rows() -> None:
