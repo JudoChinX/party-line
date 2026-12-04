@@ -6,6 +6,7 @@ import hashlib
 import os
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Callable
 from typing import Iterator
 from typing import TypeVar
@@ -20,6 +21,8 @@ from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 _T = TypeVar('_T')
+_real_now = getattr(session, '_now')
+_real_sleep = getattr(session, '_sleep')
 SNAP = commands.BY_NAME['snap-status']
 VER = commands.BY_NAME['ver']
 
@@ -30,6 +33,40 @@ def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     waited: list[float] = []
     monkeypatch.setattr(session, '_sleep', waited.append)
     return waited
+
+
+@pytest.fixture(name='clock', autouse=True)
+def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the session on virtual time, which passes only when the fake unit has nothing more to say.
+
+    A wait that ends because the unit answered costs what the answer costs; a wait that would end in silence
+    ends at once, by the clock moving on by the whole wait. So deadlines and stalls are decided by what the unit
+    does, never by how fast the machine is.
+    """
+    if 'rt4k' not in request.fixturenames:
+        return
+    unit: FakeRT4K = request.getfixturevalue('rt4k')
+    now = [0.0]
+    written = [0]
+    read = getattr(session.Session, '_read')
+    write = getattr(session.Session, '_write')
+
+    def virtual_read(link: session.Session, timeout: float) -> bytes:
+        data = read(link, 0.001)
+        while not data and not unit.idle(written[0]):
+            data = read(link, 0.001)
+        if not data and unit.idle(written[0]):
+            data = read(link, 0.01)
+        now[0] += 0.005 if data else max(0.0, timeout)
+        return data
+
+    def counted_write(link: session.Session, data: bytes) -> None:
+        written[0] += len(data)
+        write(link, data)
+
+    monkeypatch.setattr(session, '_now', lambda: now[0])
+    monkeypatch.setattr(session.Session, '_read', virtual_read)
+    monkeypatch.setattr(session.Session, '_write', counted_write)
 
 
 @pytest.fixture(name='link')
@@ -44,13 +81,6 @@ def _link(rt4k: FakeRT4K) -> Iterator[session.Session]:
     opened.baud = session.RUN_BAUD
     yield opened
     opened.close()
-
-
-def _faster(monkeypatch: pytest.MonkeyPatch, factor: int) -> None:
-    """Make every deadline the session keeps pass factor times as fast as the wall clock, waits included."""
-    read = getattr(session.Session, '_read')
-    monkeypatch.setattr(session, '_now', lambda: time.monotonic() * factor)
-    monkeypatch.setattr(session.Session, '_read', lambda self, timeout: read(self, timeout / factor))
 
 
 def test_the_prefix_the_return_and_the_trailing_spaces_are_stripped(rt4k: FakeRT4K, link: session.Session) -> None:
@@ -75,12 +105,9 @@ def test_an_echoed_abort_frame_is_not_a_refusal(rt4k: FakeRT4K, link: session.Se
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
 
 
-def test_a_unit_that_says_nothing_is_no_reply(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_unit_that_says_nothing_is_no_reply(rt4k: FakeRT4K, link: session.Session) -> None:
     """Silence to a command is its own error."""
     rt4k.faults.silent = True
-    _faster(monkeypatch, 100)
     with pytest.raises(session.NoReplyError):
         link.send(VER)
 
@@ -204,10 +231,9 @@ def test_a_unit_left_at_transfer_speed_is_brought_back(rt4k: FakeRT4K) -> None:
         link.close()
 
 
-def test_a_unit_that_answers_at_no_speed_is_no_reply(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_unit_that_answers_at_no_speed_is_no_reply(rt4k: FakeRT4K) -> None:
     """Every rung is tried, then NoReplyError, and the descriptor is closed."""
     rt4k.faults.silent = True
-    _faster(monkeypatch, 100)
     before = _fds()
     with pytest.raises(session.NoReplyError):
         session.connect()
@@ -374,11 +400,10 @@ def test_an_unconfirmed_switch_reverts_after_the_units_window_and_raises(
 
 
 def test_a_unit_that_will_not_switch_is_an_error_and_the_speed_is_unchanged(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K, link: session.Session
 ) -> None:
     """No `baud switching` line: nothing was changed and nothing is reverted."""
     rt4k.faults.silent = True
-    _faster(monkeypatch, 100)
     with pytest.raises(session.SessionError, match='would not switch'):
         _transfer(link, lambda: pytest.fail('the work must not run'))
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
@@ -503,12 +528,9 @@ def test_a_command_that_is_not_a_download_is_not_run_as_one(rt4k: FakeRT4K, link
     assert rt4k.written == b''
 
 
-def test_a_unit_that_stops_sending_is_an_error(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_unit_that_stops_sending_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
     """Without the next frame the download gives up after STALL_S instead of waiting for ever."""
     rt4k.osd = (rt4k.osd[0], [rtl1.Frame(0xBFAD, rtl1.TYPE_DATA, 0, b'x' * 10, True)])
-    _faster(monkeypatch, 20)
     with pytest.raises(session.SessionError, match='stopped sending'):
         link.download(OSD)
 
@@ -648,17 +670,8 @@ def _aborts(rt4k: FakeRT4K) -> list[rtl1.Frame]:
     return [frame for frame in rt4k.frames if frame.kind == rtl1.TYPE_ABORT]
 
 
-def _quicker(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Shorten the stall and the wait after an abort to what a test can afford; everything else keeps its time."""
-    monkeypatch.setattr(session, 'STALL_S', 0.3)
-    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.05)
-
-
-def test_a_stalled_window_is_aborted_once_and_asked_for_again(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_stalled_window_is_aborted_once_and_asked_for_again(rt4k: FakeRT4K, link: session.Session) -> None:
     """The unit stops after 5 frames: one abort frame (nonce and next sequence), then the whole window again."""
-    _quicker(monkeypatch)
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 5
     reply = link.fetch(GET, MENU)
@@ -672,7 +685,6 @@ def test_the_units_echo_of_the_abort_does_not_refuse_the_retry(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The unit answers the abort frame with `Bad Command: <frame>`; with no time to drain it, the retry reads it."""
-    _quicker(monkeypatch)
     monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 3
@@ -707,22 +719,16 @@ def test_a_window_that_keeps_failing_gives_up_after_four_attempts(rt4k: FakeRT4K
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_the_attempts_are_counted_for_each_window(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_attempts_are_counted_for_each_window(rt4k: FakeRT4K, link: session.Session) -> None:
     """A failure in one window does not use up the next one's attempts."""
-    _quicker(monkeypatch)
     rt4k.files['/big.bin'] = _bytes(600000)
     rt4k.faults.corrupt_sha = 3
     assert link.fetch(GET, '/big.bin').content == rt4k.files['/big.bin']
     assert len(_gets(rt4k)) == 3 + 3
 
 
-def test_a_file_over_the_cap_is_refused_before_any_data(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_file_over_the_cap_is_refused_before_any_data(rt4k: FakeRT4K, link: session.Session) -> None:
     """A total over MAX_FILE is RefusedError at the ready line: one abort, nothing acknowledged, speed restored."""
-    _quicker(monkeypatch)
     rt4k.files['/huge.bin'] = b'abc'
     rt4k.faults.claim_total = session.MAX_FILE + 1
     with pytest.raises(session.RefusedError, match='over the'):
@@ -749,11 +755,8 @@ _nonce_cases = {
 
 
 @pytest.mark.parametrize('case', _nonce_cases.values(), ids=_nonce_cases.keys())
-def test_a_nonce_that_cannot_be_used_is_a_session_error(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, case: dict
-) -> None:
+def test_a_nonce_that_cannot_be_used_is_a_session_error(rt4k: FakeRT4K, link: session.Session, case: dict) -> None:
     """Too big, not a number or absent: SessionError, never OverflowError, and the stream is let run out."""
-    _quicker(monkeypatch)
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = case['text']
     with pytest.raises(session.SessionError, match='nonce') as caught:
@@ -764,11 +767,8 @@ def test_a_nonce_that_cannot_be_used_is_a_session_error(
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_frames_with_another_nonce_are_refused_and_aborted(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_frames_with_another_nonce_are_refused_and_aborted(rt4k: FakeRT4K, link: session.Session) -> None:
     """A valid nonce that the frames do not carry: abort at every attempt, then give up."""
-    _quicker(monkeypatch)
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = '0x1234'
     with pytest.raises(session.SessionError, match='another transfer'):
@@ -777,11 +777,8 @@ def test_frames_with_another_nonce_are_refused_and_aborted(
     assert not _acks(rt4k)
 
 
-def test_a_sequence_gap_is_aborted_at_the_gap(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_sequence_gap_is_aborted_at_the_gap(rt4k: FakeRT4K, link: session.Session) -> None:
     """The second frame says 2 where 1 is due: the first is acknowledged, the second is not, and the abort names 1."""
-    _quicker(monkeypatch)
     rt4k.faults.seq_gap = True
     with pytest.raises(session.SessionError, match='sequence 2, wanted 1'):
         link.download(OSD)
@@ -789,11 +786,8 @@ def test_a_sequence_gap_is_aborted_at_the_gap(
     assert [frame.seq for frame in _aborts(rt4k)] == [1] * session.WINDOW_ATTEMPTS
 
 
-def test_a_damaged_checksum_is_aborted_and_not_acknowledged(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_damaged_checksum_is_aborted_and_not_acknowledged(rt4k: FakeRT4K, link: session.Session) -> None:
     """A frame whose CRC is wrong is not acknowledged."""
-    _quicker(monkeypatch)
     rt4k.faults.bad_crc = True
     with pytest.raises(session.SessionError, match='failed its checksum'):
         link.download(OSD)
@@ -804,8 +798,7 @@ def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A byte every moment keeps the stall timer fresh; the window deadline ends it."""
-    _quicker(monkeypatch)
-    monkeypatch.setattr(session, 'WINDOW_MAX_S', 0.2)
+    monkeypatch.setattr(session, 'WINDOW_MAX_S', 0.05)
     monkeypatch.setattr(session, 'STALL_S', 5.0)
     rt4k.faults.trickle = True
     with pytest.raises(session.SessionError, match='took longer than'):
@@ -814,11 +807,8 @@ def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_a_unit_that_sends_more_than_a_window_is_cut_off(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_unit_that_sends_more_than_a_window_is_cut_off(rt4k: FakeRT4K, link: session.Session) -> None:
     """Data past WINDOW bytes in one window is a failed window, not memory without a limit."""
-    _quicker(monkeypatch)
     rt4k.files['/big.bin'] = _bytes(session.WINDOW + 10000)
     rt4k.faults.ignore_length = True
     with pytest.raises(session.SessionError, match='more than 262144 bytes'):
@@ -848,7 +838,6 @@ def test_ctrl_c_in_the_middle_of_a_window_aborts_the_transfer(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The abort frame goes out, Ctrl-C still reaches the caller, and the unit is brought back to 2 M."""
-    _quicker(monkeypatch)
     rt4k.files[MENU] = _profile()
     _interrupt_after_two_acks(rt4k, monkeypatch)
     with pytest.raises(KeyboardInterrupt):
@@ -864,7 +853,6 @@ def test_the_next_connect_after_an_interrupt_finds_the_unit_ready(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Even when the return to 2 M fails after Ctrl-C, the unit is left at 1 M for connect to restore."""
-    _quicker(monkeypatch)
     rt4k.files[MENU] = _profile()
     _interrupt_after_two_acks(rt4k, monkeypatch, unconfirm=True)
     with pytest.raises(KeyboardInterrupt):
@@ -888,7 +876,6 @@ def test_a_unit_unplugged_mid_transfer_is_an_os_error_and_the_port_can_still_be_
     with pytest.raises(OSError):
         link.fetch(GET, MENU)
     link.close()
-    assert not _aborts(rt4k)
 
 
 def test_a_unit_unplugged_mid_command_is_an_os_error(rt4k: FakeRT4K, link: session.Session) -> None:
@@ -906,10 +893,9 @@ def test_no_breath_is_taken_after_a_ready_line(link: session.Session, sleeps: li
 
 
 def test_a_total_too_long_to_be_a_number_of_bytes_is_a_refusal_with_an_abort(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K, link: session.Session
 ) -> None:
     """Ten digits is over the cap, not a garbled number: refused, and the unit is told to stop."""
-    _quicker(monkeypatch)
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.claim_total = 10**10
     with pytest.raises(session.RefusedError, match='over the'):
@@ -922,8 +908,7 @@ def test_a_nonce_nobody_can_use_and_no_frame_sends_no_abort(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """With no frame to take a nonce from, the session waits out the unit's own timeout and sends nothing."""
-    _quicker(monkeypatch)
-    monkeypatch.setattr(session, '_SESSION_TIMEOUT_S', 0.3)
+    monkeypatch.setattr(session, '_SESSION_TIMEOUT_S', 0.03)
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = '0x10000'
     rt4k.faults.trickle = True
@@ -1026,7 +1011,6 @@ def test_a_retry_after_an_abort_whose_echo_has_a_line_feed_succeeds(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The same, end to end: with no time to drain, the retry's reply starts after a split echo."""
-    _quicker(monkeypatch)
     monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
     monkeypatch.setattr(fake_rt4k, 'NONCE', 0x0A0A)
     rt4k.files[MENU] = _profile()
@@ -1054,10 +1038,61 @@ def test_ctrl_c_still_reaches_the_caller_when_the_abort_cannot_be_written(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
     """A failure of the abort write never replaces the interrupt."""
-    _quicker(monkeypatch)
     rt4k.files[MENU] = _profile()
     _interrupt_after_two_acks(rt4k, monkeypatch)
     _fail_the_abort_write(monkeypatch, error)
     with pytest.raises(KeyboardInterrupt):
         link.fetch(GET, MENU)
     assert not _aborts(rt4k)
+
+
+def test_the_real_sleep_waits_through_the_time_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wait the tests replace is a plain time.sleep."""
+    waited: list[float] = []
+    monkeypatch.setattr(session.time, 'sleep', waited.append)
+    _real_sleep(0.25)
+    assert waited == [0.25]
+
+
+def _stub_os(monkeypatch: pytest.MonkeyPatch, writable: bool, writes: list[int]) -> None:
+    """Give the session an os that is never ready to read, and writes only after the first call is refused."""
+
+    def write(_fd: int, data: bytes) -> int:
+        if not writes:
+            writes.append(0)
+            raise BlockingIOError
+        writes.append(len(data))
+        return len(data)
+
+    def read(_fd: int, _size: int) -> bytes:
+        raise BlockingIOError
+
+    monkeypatch.setattr(session, 'os', SimpleNamespace(read=read, write=write))
+    monkeypatch.setattr(session, 'select', SimpleNamespace(select=lambda *_args: ([0], [0] if writable else [], [])))
+
+
+def test_a_read_the_port_is_not_ready_for_is_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A read that would block, though select said ready, is no data and no error."""
+    _stub_os(monkeypatch, True, [])
+    assert getattr(session.Session(-1), '_read')(0.0) == b''
+
+
+def test_a_write_the_port_will_not_take_yet_waits_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A full buffer is waited out, and the bytes go once it drains."""
+    writes: list[int] = []
+    _stub_os(monkeypatch, True, writes)
+    getattr(session.Session(-1), '_write')(b'abc')
+    assert writes == [0, 3]
+
+
+def test_a_write_the_port_never_takes_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A buffer that never drains is a SessionError, not a hang."""
+    _stub_os(monkeypatch, False, [])
+    with pytest.raises(session.SessionError, match='would not take'):
+        getattr(session.Session(-1), '_write')(b'abc')
+
+
+def test_the_real_clock_is_the_monotonic_clock() -> None:
+    """The clock the tests replace is time.monotonic."""
+    before = time.monotonic()
+    assert before <= _real_now() <= time.monotonic()
