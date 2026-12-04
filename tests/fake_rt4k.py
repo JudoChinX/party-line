@@ -68,6 +68,8 @@ class FakeRT4K:
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
         firmware: The version `ver` reports.
+        silent: When true the unit answers nothing.
+        babble: When true the unit answers any line with an endless stream of lines.
         written: Every byte received.
         lines: The text lines received, in order, without their terminator.
         frames: The RTL1 frames received, in order.
@@ -78,6 +80,8 @@ class FakeRT4K:
         self.replies = {line: _capture(stem, skip) for stem, (line, skip) in _CAPTURES.items()}
         self.files: dict[str, bytes] = {}
         self.firmware = '1.99.21'
+        self.silent = False
+        self.babble = False
         self.written = b''
         self.lines: list[str] = []
         self.frames: list[rtl1.Frame] = []
@@ -97,6 +101,14 @@ class FakeRT4K:
     def running(self) -> bool:
         """Whether the responder thread is alive."""
         return self._thread is not None and self._thread.is_alive()
+
+    def _answer(self, line: str) -> None:
+        """Send what the unit sends for a line, unless it is set to be silent or to babble."""
+        if self.babble:
+            while not self._stop.is_set():
+                self._send((f'{PREFIX}babble\n' * 64).encode('latin-1'))
+        elif not self.silent:
+            self._send(self._reply(line))
 
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
@@ -132,7 +144,7 @@ class FakeRT4K:
             self._buffer = self._buffer[end + 1 :]
             if line:
                 self.lines.append(line)
-                self._send(self._reply(line))
+                self._answer(line)
         return progress
 
     def _reply(self, line: str) -> bytes:
