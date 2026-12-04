@@ -38,6 +38,69 @@ _refuse_cases = {
 }
 
 
+_screenshot_accept_cases = {
+    'plain': '/screenshots/snap0.png',
+    'with_space': '/screenshots/snap 0.png',
+    'upper_suffix': '/screenshots/snap 12.PNG',
+}
+
+_screenshot_refuse_cases = {
+    'subfolder': '/screenshots/a/b.png',
+    'backslash': '/screenshots/a\\b.png',
+    'dotdot_name': '/screenshots/..png',
+    'dotdot_inside': '/screenshots/a..b.png',
+    'hidden': '/screenshots/.x.png',
+    'empty_name': '/screenshots/.png',
+    'wrong_suffix': '/screenshots/x.bmp',
+    'other_folder': '/profile/a b.rt4',
+    'carriage_return': '/screenshots/snap\r0.png',
+    'non_ascii': '/screenshots/é.png',
+    'too_long': '/screenshots/' + 'a' * 184 + '.png',
+}
+
+
+@pytest.mark.parametrize('path', list(_screenshot_accept_cases.values()), ids=list(_screenshot_accept_cases))
+def test_screenshot_paths_accepted(path: str) -> None:
+    """Test a screenshot path may hold spaces and any case of the suffix, and is readable too."""
+    commands.validate_screenshot_path(path)
+    commands.validate_readable_path(path)
+
+
+@pytest.mark.parametrize('path', list(_screenshot_refuse_cases.values()), ids=list(_screenshot_refuse_cases))
+def test_screenshot_paths_refused(path: str) -> None:
+    """Test only a flat, visible .png name under /screenshots passes."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_screenshot_path(path)
+
+
+_readable_refuse_cases = {
+    'space_outside_screenshots': '/profile/a b.rt4',
+    'space_in_a_subfolder': '/screenshots/a b/c.png',
+    'carriage_return': '/screenshots/snap\r0.png',
+    'non_ascii': '/screenshots/é.png',
+    'dotdot': '/screenshots/../x.png',
+    'relative': 'screenshots/snap0.png',
+}
+
+
+@pytest.mark.parametrize('path', list(_readable_refuse_cases.values()), ids=list(_readable_refuse_cases))
+def test_readable_path_refuses_what_neither_validator_accepts(path: str) -> None:
+    """Test a readable path must be a card path or a screenshot path."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_readable_path(path)
+
+
+def test_readable_path_still_takes_a_card_path() -> None:
+    """Test the wider validator keeps accepting what the card validator accepts."""
+    commands.validate_readable_path('/profile/DV1/MENU.rt4')
+
+
+def test_card_paths_still_refuse_spaces() -> None:
+    """Test the space allowance stays with screenshots."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_card_path('/screenshots/snap 0.png')
+
+
 @pytest.mark.parametrize(
     'name, value, expected',
     [(case['name'], case['value'], case['expected']) for case in _render_cases.values()],
