@@ -11,7 +11,20 @@ _render_cases = {
     'profile': {'name': 'profile', 'value': None, 'expected': 'prof get'},
     'load_with_spaces': {'name': 'load', 'value': '_CRT/JVC D200.rt4', 'expected': 'prof load _CRT/JVC D200.rt4'},
     'load_upper_suffix': {'name': 'load', 'value': 'DV1/SNES.RT4', 'expected': 'prof load DV1/SNES.RT4'},
-    'get': {'name': 'get', 'value': '/profile/DV1/MENU.rt4', 'expected': 'get -- /profile/DV1/MENU.rt4'},
+    'osd': {'name': 'osd', 'value': None, 'expected': 'osd -a'},
+    'get': {
+        'name': 'get',
+        'value': '/profile/DV1/MENU.rt4',
+        'fields': {'offset': 0, 'length': 262144},
+        'expected': 'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4',
+    },
+    'get_screenshot': {
+        'name': 'get',
+        'value': '/screenshots/snap 0.png',
+        'fields': {'offset': 262144, 'length': 262144},
+        'expected': 'get -a -o 262144 -l 262144 -- /screenshots/snap 0.png',
+    },
+    'stat_screenshot': {'name': 'stat', 'value': '/screenshots/snap 0.png', 'expected': 'stat /screenshots/snap 0.png'},
     'ls': {'name': 'ls', 'value': '/profile', 'expected': 'ls /profile'},
     'remote': {'name': 'remote', 'value': 'menu', 'expected': 'remote menu'},
     'remote_aux8': {'name': 'remote', 'value': 'aux8', 'expected': 'remote aux8'},
@@ -102,13 +115,13 @@ def test_card_paths_still_refuse_spaces() -> None:
 
 
 @pytest.mark.parametrize(
-    'name, value, expected',
-    [(case['name'], case['value'], case['expected']) for case in _render_cases.values()],
+    'name, value, fields, expected',
+    [(case['name'], case['value'], case.get('fields', {}), case['expected']) for case in _render_cases.values()],
     ids=list(_render_cases.keys()),
 )
-def test_render(name: str, value: str, expected: str) -> None:
+def test_render(name: str, value: str, fields: dict[str, int], expected: str) -> None:
     """Test each row renders its exact wire text."""
-    assert commands.BY_NAME[name].render(value) == expected
+    assert commands.BY_NAME[name].render(value, **fields) == expected
 
 
 @pytest.mark.parametrize(
@@ -196,6 +209,21 @@ def test_render_refuses_unsafe_data(data: object) -> None:
 def test_render_takes_the_longest_data() -> None:
     """Test 64 bytes of hex pass."""
     assert _data_row.render(data='ab' * 64) == 'x ' + 'ab' * 64
+
+
+def test_a_ranged_read_needs_its_range() -> None:
+    """Test get refuses to render without an offset and a length."""
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['get'].render('/profile/DV1/MENU.rt4')
+
+
+def test_downloads_are_acknowledged_or_ranged() -> None:
+    """Test the menu is one acknowledged download and a file read goes window by window."""
+    assert [
+        (command.name, command.kind)
+        for command in commands.COMMANDS
+        if command.parse in {commands.parse_osd, commands.parse_file}
+    ] == [('osd', commands.KIND_ACKED), ('get', commands.KIND_RANGED)]
 
 
 def test_every_argument_row_has_a_validator() -> None:
