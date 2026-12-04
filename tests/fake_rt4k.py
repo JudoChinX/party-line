@@ -68,6 +68,8 @@ class Faults:
         babble: When true the unit answers any line with an endless stream of lines.
         claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer).
         window_offset: When set, a ranged `get`'s ready line says the window starts here.
+        stall_after: When set, the next transfer stops sending after this many frames, once.
+        corrupt_sha: How many of the next transfers end with a digest that does not match their data.
     """
 
     confirm: bool = True
@@ -75,6 +77,8 @@ class Faults:
     babble: bool = False
     claim_total: Optional[int] = None
     window_offset: Optional[int] = None
+    stall_after: Optional[int] = None
+    corrupt_sha: int = 0
 
 
 @dataclass
@@ -184,6 +188,10 @@ class FakeRT4K:
 
     def _begin(self, ready: str, nonce: int, frames: list[rtl1.Frame]) -> None:
         """Send a ready line and the first frame of an acknowledged transfer; each later one waits for an ACK."""
+        if self.faults.corrupt_sha > 0:
+            self.faults.corrupt_sha -= 1
+            last = frames[-1]
+            frames = [*frames[:-1], rtl1.Frame(last.nonce, last.kind, last.seq, bytes(len(last.payload)), True)]
         self._send_state = _Send(nonce, frames)
         self._send(f'{ready}\n'.encode('latin-1'))
         self._next_frame()
@@ -234,11 +242,17 @@ class FakeRT4K:
         if state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
             if frame.seq == state.frames[state.sent - 1].seq:
                 self._next_frame()
+        elif state is not None and frame.kind == rtl1.TYPE_ABORT:
+            self._send_state = None
+            echo = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
+            self._send(f'{PREFIX}Bad Command: '.encode('latin-1') + echo + b'\n')
 
     def _next_frame(self) -> None:
         """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
         state = self._send_state
-        if state is not None and state.sent < len(state.frames):
+        if state is not None and state.sent == self.faults.stall_after:
+            self.faults.stall_after = None
+        elif state is not None and state.sent < len(state.frames):
             frame = state.frames[state.sent]
             state.sent += 1
             self._send(rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload))
