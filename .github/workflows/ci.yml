@@ -48,7 +48,8 @@ jobs:
         run: shellcheck -s sh install.sh mister/*.sh utils/pre-push.sh
 
   tests:
-    runs-on: ubuntu-latest
+    # Pinned: setup-python has no Python 3.9 build for Ubuntu 26.04, and 3.9 is what stock MiSTer Linux ships.
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     strategy:
