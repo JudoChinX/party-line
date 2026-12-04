@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import time
 from pathlib import Path
@@ -12,6 +13,7 @@ import pytest
 
 from party_line import commands
 from party_line import port
+from party_line import rtl1
 from party_line import session
 from tests.fake_rt4k import FakeRT4K
 
@@ -73,7 +75,7 @@ def test_a_unit_that_says_nothing_is_no_reply(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Silence to a command is its own error."""
-    rt4k.silent = True
+    rt4k.faults.silent = True
     _faster(monkeypatch, 100)
     with pytest.raises(session.NoReplyError):
         link.send(VER)
@@ -101,7 +103,7 @@ def test_a_command_that_is_not_text_is_not_sent_as_text(rt4k: FakeRT4K, link: se
 
 def test_a_babbling_unit_is_cut_off_by_the_line_cap(rt4k: FakeRT4K, link: session.Session) -> None:
     """More than MAX_REPLY_LINES lines is an error, not a hang."""
-    rt4k.babble = True
+    rt4k.faults.babble = True
     with pytest.raises(session.SessionError, match='lines'):
         link.send(VER)
 
@@ -110,7 +112,7 @@ def test_a_babbling_unit_is_cut_off_by_the_clock(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A reply that never goes quiet ends at MAX_REPLY_S."""
-    rt4k.babble = True
+    rt4k.faults.babble = True
     monkeypatch.setattr(session, 'MAX_REPLY_LINES', 10**9)
     monkeypatch.setattr(session, 'MAX_REPLY_S', 0.2)
     with pytest.raises(session.SessionError, match='did not end'):
@@ -195,7 +197,7 @@ def test_a_unit_left_at_transfer_speed_is_brought_back(rt4k: FakeRT4K) -> None:
 
 def test_a_unit_that_answers_at_no_speed_is_no_reply(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
     """Every rung is tried, then NoReplyError, and the descriptor is closed."""
-    rt4k.silent = True
+    rt4k.faults.silent = True
     _faster(monkeypatch, 100)
     before = _fds()
     with pytest.raises(session.NoReplyError):
@@ -226,7 +228,7 @@ def test_firmware_that_cannot_be_read_is_unsupported(rt4k: FakeRT4K, case: dict)
 def test_a_unit_that_will_not_switch_back_is_an_error_and_closed(rt4k: FakeRT4K) -> None:
     """If the climb to 2 M is refused, connect fails and closes the port."""
     rt4k.rate = session.TRANSFER_BAUD
-    rt4k.confirm = False
+    rt4k.faults.confirm = False
     before = _fds()
     with pytest.raises(session.SessionError, match='did not confirm'):
         session.connect()
@@ -329,7 +331,7 @@ def test_a_failed_return_is_noted_and_does_not_replace_the_result(rt4k: FakeRT4K
     """The unit that will not confirm the climb stays at 1 M; the caller still gets the work's result."""
 
     def work() -> str:
-        rt4k.confirm = False
+        rt4k.faults.confirm = False
         return 'done'
 
     assert link.transfer(work) == 'done'
@@ -342,7 +344,7 @@ def test_a_failed_return_does_not_hide_the_works_error(rt4k: FakeRT4K, link: ses
     """When both fail the caller sees the work's error."""
 
     def work() -> None:
-        rt4k.confirm = False
+        rt4k.faults.confirm = False
         raise KeyError('first')
 
     with pytest.raises(KeyError, match='first'):
@@ -354,7 +356,7 @@ def test_an_unconfirmed_switch_reverts_after_the_units_window_and_raises(
     rt4k: FakeRT4K, link: session.Session, sleeps: list[float]
 ) -> None:
     """The unit takes its old speed back after its 5 s window; the session waits that out and does too."""
-    rt4k.confirm = False
+    rt4k.faults.confirm = False
     with pytest.raises(session.SessionError, match='did not confirm 1000000'):
         link.transfer(lambda: pytest.fail('the work must not run'))
     assert session.BAUD_REVERT_S in sleeps
@@ -366,7 +368,7 @@ def test_a_unit_that_will_not_switch_is_an_error_and_the_speed_is_unchanged(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """No `baud switching` line: nothing was changed and nothing is reverted."""
-    rt4k.silent = True
+    rt4k.faults.silent = True
     _faster(monkeypatch, 100)
     with pytest.raises(session.SessionError, match='would not switch'):
         link.transfer(lambda: pytest.fail('the work must not run'))
@@ -433,3 +435,70 @@ def test_a_listing_with_no_reply_is_no_reply(
     with pytest.raises(session.NoReplyError):
         link.send(LS, '/quiet')
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+OSD = commands.BY_NAME['osd']
+
+
+def _acks(rt4k: FakeRT4K) -> list[tuple[int, int]]:
+    """The (nonce, seq) of every ACK frame the fake has seen."""
+    return [(frame.nonce, frame.seq) for frame in rt4k.frames if frame.kind == rtl1.TYPE_ACK]
+
+
+def test_the_menu_is_downloaded_with_one_ack_per_frame(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`osd -a` gives 4,096 bytes in two data frames, and the response frame is acknowledged too."""
+    reply = link.download(OSD)
+    assert len(reply.content) == 4096
+    assert reply.ready['rows'] == '32'
+    assert reply.ready['stride'] == '64'
+    assert reply.ready['width'] == '40'
+    assert reply.lines == [rt4k.osd[0][len('[COM] ') :]]
+    assert _acks(rt4k) == [(0xBFAD, 0), (0xBFAD, 1), (0xBFAD, 2)]
+    assert rt4k.lines == ['baud 1000000', 'baud ok', 'osd -a', 'baud 2000000', 'baud ok']
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+    assert commands.parse_osd(reply.content, reply.ready)['rows'][0].strip() == 'Profile Loaded'
+
+
+def test_the_downloaded_bytes_are_what_the_unit_sent(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The content is the data frames' payloads joined, and its SHA-256 is the response frame's."""
+    frames = rt4k.osd[1]
+    reply = link.download(OSD)
+    assert reply.content == b''.join(frame.payload for frame in frames if frame.kind == rtl1.TYPE_DATA)
+    assert hashlib.sha256(reply.content).digest() == frames[-1].payload
+
+
+def test_a_download_the_unit_refuses_is_refused(rt4k: FakeRT4K, link: session.Session) -> None:
+    """A busy unit says so instead of sending a ready line; the speed comes back."""
+    rt4k.replies['osd -a'] = ['[COM] osd err: busy']
+    with pytest.raises(session.RefusedError) as caught:
+        link.download(OSD)
+    assert caught.value.lines == ['osd err: busy']
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_download_with_no_ready_line_is_no_reply(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A silent unit gives NoReplyError, not a hang."""
+    rt4k.replies['osd -a'] = []
+    monkeypatch.setattr(session, '_READY_S', 0.2)
+    with pytest.raises(session.NoReplyError):
+        link.download(OSD)
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_command_that_is_not_a_download_is_not_run_as_one(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Only acknowledged downloads go through download; nothing is sent otherwise."""
+    with pytest.raises(ValueError, match='not an acknowledged download'):
+        link.download(commands.BY_NAME['ver'])
+    assert rt4k.written == b''
+
+
+def test_a_unit_that_stops_sending_is_an_error(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the next frame the download gives up after STALL_S instead of waiting for ever."""
+    rt4k.osd = (rt4k.osd[0], [rtl1.Frame(0xBFAD, rtl1.TYPE_DATA, 0, b'x' * 10, True)])
+    _faster(monkeypatch, 20)
+    with pytest.raises(session.SessionError, match='stopped sending'):
+        link.download(OSD)

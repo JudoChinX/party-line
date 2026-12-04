@@ -6,6 +6,7 @@ the unit sends can hold the caller past a deadline.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import select
@@ -30,16 +31,24 @@ REPLY_FIRST_S = 0.6
 REPLY_IDLE_S = 0.18
 REPLY_PREFIXES = ('[COM] ', '[MCU] ')
 RUN_BAUD = 2000000
+STALL_S = 2.0
 TRANSFER_BAUD = 1000000
+WINDOW = 262144
 
 _BAD_COMMAND = 'Bad Command'
+_ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DRAIN_S = 0.1
 _LISTING_FIRST_S = 3.0
 _LISTING_IDLE_S = 2.0
 _MAX_LINE_BYTES = 4096
+_MAX_NONCE = 0xFFFF
 _MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
+_NONCE = re.compile(r'0[xX]([0-9a-fA-F]{1,8})')
+_POLL_S = 0.2
 _READ_BYTES = 65536
+_READY = re.compile(r'(\w+) ready .*')
+_READY_S = 2.0
 _RESYNC_S = 0.02
 _SETTLE_S = 0.12
 _SWITCH_SETTLE_S = 0.08
@@ -91,6 +100,39 @@ class Reply:
     ready: dict[str, str] = field(default_factory=dict)
 
 
+class _Receiver:
+    """The receiving end of one acknowledged window: what has arrived and what is owed to the unit."""
+
+    def __init__(self, nonce: int) -> None:
+        """Expect frames of this transfer, from sequence 0."""
+        self.chunks: list[bytes] = []
+        self.digest: Optional[bytes] = None
+        self.nonce = nonce
+        self.seq = 0
+        self.size = 0
+
+    def accept(self, frame: rtl1.Frame) -> bytes:
+        """Check one frame and return the acknowledgement for it.
+
+        Raises:
+            SessionError: If the frame is damaged, belongs to another transfer, is out of sequence, is not a
+                data or response frame, or takes the window past WINDOW bytes.
+        """
+        if not frame.crc_ok or frame.nonce != self.nonce:
+            raise SessionError('a frame failed its checksum or belongs to another transfer')
+        if frame.kind not in (rtl1.TYPE_DATA, rtl1.TYPE_RESPONSE) or frame.seq != self.seq & 0xFF:
+            raise SessionError(f'unexpected frame: type {frame.kind}, sequence {frame.seq}, wanted {self.seq & 0xFF}')
+        self.size += len(frame.payload)
+        if self.size > WINDOW:
+            raise SessionError(f'the unit sent more than {WINDOW} bytes in one window')
+        if frame.kind == rtl1.TYPE_DATA:
+            self.chunks.append(frame.payload)
+        else:
+            self.digest = frame.payload
+        self.seq += 1
+        return rtl1.encode_frame(self.nonce, rtl1.TYPE_ACK, frame.seq)
+
+
 def _checked(command: commands.Command, lines: list[str]) -> list[str]:
     """The reply lines of a text command, once they are known to be an answer and not a refusal.
 
@@ -137,6 +179,11 @@ def _is_abort_echo(text: str) -> bool:
     return text.startswith(_BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
 
 
+def _is_ready(text: str) -> bool:
+    """Whether a line is one that settles what a transfer command did: its ready line, or a refusal."""
+    return _READY.fullmatch(text) is not None or _MISSING.fullmatch(text) is not None or _ERROR.search(text) is not None
+
+
 def _listed(lines: list[str]) -> list[str]:
     """The lines of a folder listing, once they are known to end in `ls end`.
 
@@ -152,6 +199,19 @@ def _listed(lines: list[str]) -> list[str]:
     if not lines[-1].startswith('ls end'):
         raise SessionError('the listing stopped before `ls end`')
     return lines
+
+
+def _nonce(ready: dict[str, str]) -> int:
+    """The transfer's session number from a ready line's fields.
+
+    Raises:
+        SessionError: If there is none, or it does not fit in the 16 bits a frame carries.
+    """
+    found = _NONCE.fullmatch(ready.get('nonce', ''))
+    nonce = int(found.group(1), 16) if found else -1
+    if not 0 <= nonce <= _MAX_NONCE:
+        raise SessionError(f'the ready line has no usable nonce: {ready.get("nonce")!r}')
+    return nonce
 
 
 def _now() -> float:
@@ -170,16 +230,29 @@ def _sleep(seconds: float) -> None:
     time.sleep(seconds)
 
 
-def _split(buffer: bytes) -> tuple[list[str], bytes]:
-    """The complete, non-empty lines in buffer, cleaned, and the unterminated rest.
+def connect() -> tuple[Session, Optional[str]]:
+    """Find the unit's port, open it and find the unit.
+
+    Returns:
+        The session, and the port's warning, if it has one.
 
     Raises:
-        SessionError: If a line is longer than any the unit sends.
+        port.NotFoundError: If the unit's port is not there.
+        NoReplyError: If the unit answers at no speed.
+        UnsupportedError: If its firmware is too old.
+        SessionError: If the conversation fails.
+        OSError: If the port cannot be opened or breaks.
     """
-    *complete, rest = buffer.split(b'\n')
-    if any(len(line) > _MAX_LINE_BYTES for line in (*complete, rest)):
-        raise SessionError(f'the unit sent a line longer than {_MAX_LINE_BYTES} bytes')
-    return [text for text in (_clean(line) for line in complete) if text], rest
+    path, warning = port.find_tty()
+    if path is None:
+        raise port.NotFoundError('the RT4K is not plugged in: no FT232R serial port found')
+    link = Session(port.open_tty(path))
+    try:
+        link.start()
+    except BaseException:
+        link.close()
+        raise
+    return link, warning
 
 
 class Session:
@@ -200,6 +273,15 @@ class Session:
         self.notes: list[str] = []
         self._buffer = b''
         self._fd = fd
+        self._pos = 0
+
+    def _drain(self, timeout: float) -> None:
+        """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
+        end = _now() + timeout
+        while _now() < end:
+            self._read(end - _now())
+        self._buffer = b''
+        self._pos = 0
 
     def _exchange(
         self,
@@ -223,6 +305,7 @@ class Session:
             SessionError: If the reply runs past MAX_REPLY_S or MAX_REPLY_LINES.
         """
         self._buffer = b''
+        self._pos = 0
         if line:
             self._write(line.encode('latin-1') + b'\r')
         lines: list[str] = []
@@ -231,13 +314,14 @@ class Session:
         limit = start + MAX_REPLY_S
         done = False
         while not done and _now() < min(deadline, limit):
-            self._buffer += self._read(min(deadline, limit) - _now())
-            found, self._buffer = _split(self._buffer)
-            for text in (text for text in found if not _is_abort_echo(text)):
-                if not done:
-                    lines.append(text)
-                    deadline = _now() + idle
-                    done = until is not None and until(text)
+            self._buffer = self._buffer[self._pos :] + self._read(min(deadline, limit) - _now())
+            self._pos = 0
+            text = self._next_line()
+            while text is not None and not done:
+                lines.append(text)
+                deadline = _now() + idle
+                done = until is not None and until(text)
+                text = None if done else self._next_line()
             if len(lines) > MAX_REPLY_LINES:
                 raise SessionError(f'reply ran past {MAX_REPLY_LINES} lines')
         if not done and _now() >= limit:
@@ -245,12 +329,34 @@ class Session:
         _sleep(PACING_S)
         return lines
 
-    def _drain(self, timeout: float) -> None:
-        """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
-        end = _now() + timeout
-        while _now() < end:
-            self._read(end - _now())
-        self._buffer = b''
+    def _frames(self, nonce: int) -> bytes:
+        """Receive one window's frames, acknowledging each, and return its bytes once the SHA-256 agrees.
+
+        Args:
+            nonce: The transfer's session number from the ready line.
+
+        Raises:
+            SessionError: If the unit stalls, sends a bad frame or its digest does not match the data.
+        """
+        receiver = _Receiver(nonce)
+        decoder = rtl1.Decoder()
+        pending, self._buffer, self._pos = self._buffer[self._pos :], b'', 0
+        last = _now()
+        while receiver.digest is None:
+            if not pending:
+                pending = self._read(_POLL_S)
+            if pending:
+                last = _now()
+            elif _now() - last > STALL_S:
+                raise SessionError(f'the unit stopped sending after {receiver.size} bytes')
+            for frame in decoder.feed(pending):
+                if receiver.digest is None:
+                    self._write(receiver.accept(frame))
+            pending = b''
+        data = b''.join(receiver.chunks)
+        if hashlib.sha256(data).digest() != receiver.digest:
+            raise SessionError('the data does not match the SHA-256 the unit sent')
+        return data
 
     def _negotiate(self, rate: int) -> None:
         """Move both ends to rate with the firmware's switch and confirm handshake.
@@ -274,6 +380,26 @@ class Session:
                 self.baud = previous
                 raise SessionError(f'the unit did not confirm {rate} baud: {lines!r}; back at {previous}')
 
+    def _next_line(self) -> Optional[str]:
+        """The next line in the buffer that has anything in it, or None when only part of one has arrived.
+
+        Raises:
+            SessionError: If a line is longer than any the unit sends.
+        """
+        text = None
+        more = True
+        while text is None and more:
+            end = self._buffer.find(b'\n', self._pos)
+            raw = self._buffer[self._pos : end if end >= 0 else len(self._buffer)]
+            if len(raw) > _MAX_LINE_BYTES:
+                raise SessionError(f'the unit sent a line longer than {_MAX_LINE_BYTES} bytes')
+            more = end >= 0
+            if more:
+                self._pos = end + 1
+                text = _clean(raw) or None
+                text = None if text is not None and _is_abort_echo(text) else text
+        return text
+
     def _read(self, timeout: float) -> bytes:
         """Whatever the port has within timeout seconds; empty if nothing came."""
         data = b''
@@ -283,6 +409,28 @@ class Session:
             except BlockingIOError:
                 pass
         return data
+
+    def _ready(self, wire: str) -> tuple[str, dict[str, str]]:
+        """Send a transfer command and wait for its ready line.
+
+        Returns:
+            The ready line and its fields.
+
+        Raises:
+            MissingError: If the unit says the file is not there.
+            RefusedError: If the unit refuses the command.
+            NoReplyError: If it says nothing.
+            SessionError: If it says something that is neither.
+        """
+        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S)
+        last = lines[-1] if lines else ''
+        if not lines:
+            raise NoReplyError(f'no reply to {wire.split()[0]}')
+        if _MISSING.fullmatch(last):
+            raise MissingError(last)
+        if _READY.fullmatch(last) is None:
+            raise RefusedError(f'the unit refused {wire.split()[0]}: {last}', lines)
+        return last, commands.parse_fields([last])
 
     def _restore(self) -> None:
         """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more."""
@@ -295,6 +443,11 @@ class Session:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
         lines = self._exchange('ver', until=lambda text: text.startswith(('Build tag', 'Bad Command')))
         return commands.parse_ver(lines)
+
+    def _window(self, wire: str) -> tuple[str, dict[str, str], bytes]:
+        """One acknowledged window: the command, its ready line and its checked bytes."""
+        line, ready = self._ready(wire)
+        return line, ready, self._frames(_nonce(ready))
 
     def _write(self, data: bytes) -> None:
         """Write every byte, waiting only while the kernel's buffer is full."""
@@ -310,6 +463,30 @@ class Session:
         if self._fd >= 0:
             os.close(self._fd)
             self._fd = -1
+
+    def download(self, command: commands.Command) -> Reply:
+        """Run one acknowledged download, such as the menu, at TRANSFER_BAUD.
+
+        The unit sends a frame and waits for its acknowledgement before the next; the response frame's SHA-256
+        must agree with the data.
+
+        Args:
+            command: The row to send; its kind must be KIND_ACKED.
+
+        Returns:
+            The bytes, and the ready line's fields as the unit wrote them.
+
+        Raises:
+            ValueError: If the command is not an acknowledged download.
+            NoReplyError: If the unit says nothing.
+            RefusedError: If the unit refuses.
+            SessionError: If the transfer fails.
+        """
+        wire = command.render()
+        if command.kind != commands.KIND_ACKED:
+            raise ValueError(f'{command.name} is not an acknowledged download')
+        line, ready, data = self.transfer(lambda: self._window(wire))
+        return Reply([line], data, ready)
 
     def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
         """Send one text or listing command and return what the unit answered.
@@ -400,28 +577,3 @@ class Session:
             return work()
         finally:
             self._restore()
-
-
-def connect() -> tuple[Session, Optional[str]]:
-    """Find the unit's port, open it and find the unit.
-
-    Returns:
-        The session, and the port's warning, if it has one.
-
-    Raises:
-        port.NotFoundError: If the unit's port is not there.
-        NoReplyError: If the unit answers at no speed.
-        UnsupportedError: If its firmware is too old.
-        SessionError: If the conversation fails.
-        OSError: If the port cannot be opened or breaks.
-    """
-    path, warning = port.find_tty()
-    if path is None:
-        raise port.NotFoundError('the RT4K is not plugged in: no FT232R serial port found')
-    link = Session(port.open_tty(path))
-    try:
-        link.start()
-    except BaseException:
-        link.close()
-        raise
-    return link, warning

@@ -8,6 +8,7 @@ import select
 import termios
 import threading
 import tty
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
@@ -39,8 +40,6 @@ _CAPTURES = {
     'text16-peek': ('peek 0x100 64', 0),
     'ls-root': ('ls /', 0),
     'ls-screenshots': ('ls /screenshots', 0),
-    'osd-acked-1M': ('osd -a', 0),
-    'get-profile': ('get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4', 0),
     # This capture began with a `ver` reply, two lines, before the reply to `stat`.
     'stat-spaced': ('stat /screenshots/snap 0.png', 2),
 }
@@ -54,12 +53,45 @@ _SPEEDS = {
 }
 
 
+@dataclass
+class Faults:
+    """What a test can make go wrong; each is off until the test turns it on.
+
+    Attributes:
+        confirm: When false the unit does not confirm `baud ok` and falls back to its earlier speed, as it does
+            when the confirmation does not come in time.
+        silent: When true the unit answers nothing.
+        babble: When true the unit answers any line with an endless stream of lines.
+    """
+
+    confirm: bool = True
+    silent: bool = False
+    babble: bool = False
+
+
+@dataclass
+class _Send:
+    """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement."""
+
+    nonce: int
+    frames: list[rtl1.Frame]
+    sent: int = 0
+
+
 def _capture(stem: str, skip: int) -> list[str]:
     """The lines of a capture, after skipping some; binary parts survive a latin-1 round trip."""
     lines = (FIXTURES / f'{stem}.raw').read_bytes().decode('latin-1').split('\n')
     if lines[-1] == '':
         lines.pop()
     return lines[skip:]
+
+
+def _osd_capture() -> tuple[str, list[rtl1.Frame]]:
+    """The ready line and the frames of the recorded acknowledged `osd -a`; its baud handshake lines are left out."""
+    raw = (FIXTURES / 'osd-acked-1M.raw').read_bytes()
+    start = raw.index(rtl1.MAGIC)
+    ready = next(line for line in raw[:start].decode('latin-1').split('\n') if ' ready ' in line)
+    return ready, rtl1.Decoder().feed(raw[start:])
 
 
 class FakeRT4K:
@@ -69,13 +101,11 @@ class FakeRT4K:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
+        osd: The ready line and frames an acknowledged `osd -a` sends, recorded from the unit.
         firmware: The version `ver` reports.
         rate: The speed the unit listens and talks at; bytes sent at any other speed are lost. Changed by the
             `baud <n>` handshake, and by a test to leave the unit where a dead transfer left it.
-        confirm: When false the unit does not confirm `baud ok` and falls back to its earlier speed, as it does
-            when the confirmation does not come in time.
-        silent: When true the unit answers nothing.
-        babble: When true the unit answers any line with an endless stream of lines.
+        faults: What goes wrong, set per test.
         written: Every byte received.
         lines: The text lines received, in order, without their terminator.
         frames: The RTL1 frames received, in order.
@@ -85,11 +115,10 @@ class FakeRT4K:
         """Open a pty pair, load the captured replies and set the slave to raw mode."""
         self.replies = {line: _capture(stem, skip) for stem, (line, skip) in _CAPTURES.items()}
         self.files: dict[str, bytes] = {}
+        self.osd = _osd_capture()
         self.firmware = '1.99.21'
         self.rate = 2000000
-        self.confirm = True
-        self.silent = False
-        self.babble = False
+        self.faults = Faults()
         self.written = b''
         self.lines: list[str] = []
         self.frames: list[rtl1.Frame] = []
@@ -98,6 +127,7 @@ class FakeRT4K:
         tty.setraw(self._slave)
         self._buffer = b''
         self._previous: Optional[int] = None
+        self._send_state: Optional[_Send] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -113,11 +143,34 @@ class FakeRT4K:
 
     def _answer(self, line: str) -> None:
         """Send what the unit sends for a line, unless it is set to be silent or to babble."""
-        if self.babble:
+        if self.faults.babble:
             while not self._stop.is_set():
                 self._send((f'{PREFIX}babble\n' * 64).encode('latin-1'))
-        elif not self.silent:
+        elif not self.faults.silent and not self._transfer(line):
             self._send(self._reply(line))
+
+    def _baud(self, line: str) -> list[str]:
+        """The handshake: `baud <n>` switches the unit's speed at once and `baud ok` confirms it."""
+        lines = []
+        if line == 'baud ok':
+            if self._previous is None:
+                lines = [f'{PREFIX}no baud switch pending']
+            elif self.faults.confirm:
+                lines = [f'{PREFIX}baud confirmed {self.rate}']
+            else:
+                self.rate = self._previous
+            self._previous = None
+        else:
+            self._previous = self.rate
+            self.rate = int(line.split()[1])
+            lines = [f"{PREFIX}baud switching to {self.rate} -- send 'baud ok' within 5000 ms"]
+        return lines
+
+    def _begin(self, ready: str, nonce: int, frames: list[rtl1.Frame]) -> None:
+        """Send a ready line and the first frame of an acknowledged transfer; each later one waits for an ACK."""
+        self._send_state = _Send(nonce, frames)
+        self._send(f'{ready}\n'.encode('latin-1'))
+        self._next_frame()
 
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
@@ -138,7 +191,10 @@ class FakeRT4K:
                 self._buffer = self._buffer[len(rtl1.MAGIC) :]
                 progress = True
             elif len(self._buffer) >= end:
-                self.frames.extend(rtl1.Decoder().feed(self._buffer[:end]))
+                arrived = rtl1.Decoder().feed(self._buffer[:end])
+                self.frames.extend(arrived)
+                for frame in arrived:
+                    self._heard(frame)
                 self._buffer = self._buffer[end:]
                 progress = True
         return progress
@@ -156,22 +212,22 @@ class FakeRT4K:
                 self._answer(line)
         return progress
 
-    def _baud(self, line: str) -> list[str]:
-        """The handshake: `baud <n>` switches the unit's speed at once and `baud ok` confirms it."""
-        lines = []
-        if line == 'baud ok':
-            if self._previous is None:
-                lines = [f'{PREFIX}no baud switch pending']
-            elif self.confirm:
-                lines = [f'{PREFIX}baud confirmed {self.rate}']
-            else:
-                self.rate = self._previous
-            self._previous = None
+    def _heard(self, frame: rtl1.Frame) -> None:
+        """React to a frame from the client: an ACK of the last frame sent releases the next one."""
+        state = self._send_state
+        if state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
+            if frame.seq == state.frames[state.sent - 1].seq:
+                self._next_frame()
+
+    def _next_frame(self) -> None:
+        """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
+        state = self._send_state
+        if state is not None and state.sent < len(state.frames):
+            frame = state.frames[state.sent]
+            state.sent += 1
+            self._send(rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload))
         else:
-            self._previous = self.rate
-            self.rate = int(line.split()[1])
-            lines = [f"{PREFIX}baud switching to {self.rate} -- send 'baud ok' within 5000 ms"]
-        return lines
+            self._send_state = None
 
     def _reply(self, line: str) -> bytes:
         """What the unit sends for a line."""
@@ -200,6 +256,14 @@ class FakeRT4K:
                     self._consume()
                 else:
                     self._buffer = b''  # the line is at another speed: only noise reaches the unit
+
+    def _transfer(self, line: str) -> bool:
+        """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
+        started = line == 'osd -a' and line not in self.replies
+        if started:
+            ready, frames = self.osd
+            self._begin(ready, frames[0].nonce, frames)
+        return started
 
     def attach(self, dev: str, sys_tty: str) -> None:
         """Appear as the unit: a renamed node in dev and the sysfs entries find_tty reads.
