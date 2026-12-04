@@ -25,6 +25,17 @@ def test_encode_frame_layout() -> None:
     assert int.from_bytes(frame[10:], 'little') == rtl1.crc16(frame[2:10])
 
 
+def test_encode_ack_frame() -> None:
+    """Test an acknowledge frame has type 4 and decodes back as one."""
+    frame = rtl1.encode_frame(0x7F89, rtl1.TYPE_ACK, 5)
+    assert frame[:8] == b'\xa5\x5a\x89\x7f\x00\x00\x04\x05'
+    assert int.from_bytes(frame[8:], 'little') == rtl1.crc16(frame[2:8])
+    decoded = rtl1.Decoder().feed(frame)
+    assert [(found.nonce, found.kind, found.seq, found.crc_ok) for found in decoded] == [
+        (0x7F89, rtl1.TYPE_ACK, 5, True)
+    ]
+
+
 def test_encode_frame_refuses_oversize_payload() -> None:
     """Test a payload over 2048 bytes is refused."""
     with pytest.raises(ValueError):
