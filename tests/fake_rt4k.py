@@ -50,6 +50,7 @@ _CAPTURES = {
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
 _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
+_POKE = re.compile(r'poke 0x([0-9a-f]+) ((?:[0-9a-f]{2})+)')
 _SPEEDS = {
     termios.B38400: 38400,
     termios.B115200: 115200,
@@ -80,6 +81,8 @@ class Faults:
         ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
         short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
+        poke_sticks: When false a `poke` is acknowledged but leaves the block as it was, like a write that fails;
+            it is true, not false, until a test turns it off.
     """
 
     confirm: bool = True
@@ -96,6 +99,7 @@ class Faults:
     ignore_length: bool = False
     short_echo: bool = False
     eio: bool = False
+    poke_sticks: bool = True
 
 
 @dataclass
@@ -147,7 +151,7 @@ class FakeRT4K:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
-        block: The live settings block, zeros until a test sets it; `peek` serves it.
+        block: The live settings block, zeros until a test sets it; `peek` serves it and `poke` writes it.
         osd: The ready line and frames an acknowledged `osd -a` sends, recorded from the unit.
         firmware: The version `ver` reports.
         rate: The speed the unit listens and talks at; bytes sent at any other speed are lost. Changed by the
@@ -243,14 +247,27 @@ class FakeRT4K:
             self._next_frame()
 
     def _block(self, line: str) -> list[str]:
-        """The rows `peek` sends from the live block, 32 bytes each, as the unit sends them; none for any other line."""
-        found = _PEEK.fullmatch(line)
-        offset, length = (int(found.group(1), 16), int(found.group(2))) if found else (0, 0)
-        data = bytes(self.block[offset : offset + length])
-        return [
-            f'{PREFIX}peek {offset + start:05x} {data[start : start + 32].hex().upper()}'
-            for start in range(0, len(data), 32)
-        ]
+        """What the unit says to a line about its live block, as it said it; nothing for any other line.
+
+        `peek` sends rows of 32 bytes, `poke` says `poke ok <count> @ <offset>` (the form of firmware 1.99.8) and
+        `apply full` sends lines of engine state.
+        """
+        peek, poke = _PEEK.fullmatch(line), _POKE.fullmatch(line)
+        lines: list[str] = []
+        if peek:
+            offset = int(peek.group(1), 16)
+            data = bytes(self.block[offset : offset + int(peek.group(2))])
+            lines = [
+                f'{PREFIX}peek {offset + at:05x} {data[at : at + 32].hex().upper()}' for at in range(0, len(data), 32)
+            ]
+        elif poke:
+            offset, data = int(poke.group(1), 16), bytes.fromhex(poke.group(2))
+            if self.faults.poke_sticks:
+                self.block[offset : offset + len(data)] = data
+            lines = [f'{PREFIX}poke ok {len(data)} @ {offset}']
+        elif line == 'apply full':
+            lines = [f'{PREFIX}crt off', f'{PREFIX}rt4k engine state 0']
+        return lines
 
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
