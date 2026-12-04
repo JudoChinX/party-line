@@ -45,6 +45,7 @@ _CODES = (
     (OSError, IO),
 )
 _FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
+_STATUS = ('ver', 'profile', 'input', 'output')
 
 
 @dataclass
@@ -198,6 +199,29 @@ def run(
     except commands.ValidationError as error:
         return _failure(name, error)
     return with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
+
+
+def status(wait_s: float = LOCK_WAIT_S) -> Result:
+    """Ask the unit what it is and what it is doing, in one conversation.
+
+    Args:
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose data holds the data of `ver`, `profile`, `input` and `output` under those names, and
+        whose raw is their reply lines in that order.
+    """
+
+    def act(link: session.Session) -> Result:
+        asked = {name: _answer(link, commands.BY_NAME[name], None, 0, None) for name in _STATUS}
+        return Result(
+            'status',
+            True,
+            {name: said.data for name, said in asked.items()},
+            [line for said in asked.values() for line in said.raw],
+        )
+
+    return with_session('status', wait_s, act)
 
 
 def with_session(name: str, wait_s: float, action: Action) -> Result:
