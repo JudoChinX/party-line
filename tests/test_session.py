@@ -966,3 +966,39 @@ def test_a_range_is_checked_against_the_wire_limit_before_the_port_is_touched(
         with pytest.raises(commands.ValidationError):
             link.fetch(GET, '/a.bin', offset, length)
     assert len(rt4k.written) == sent
+
+
+def _refuse_run_speed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the line refuse to be set to RUN_BAUD, as a port that has failed would."""
+    real = port.set_baud
+
+    def set_baud(fd: int, rate: int) -> None:
+        if rate == session.RUN_BAUD:
+            raise port.PortError('no')
+        real(fd, rate)
+
+    monkeypatch.setattr(port, 'set_baud', set_baud)
+
+
+def test_a_line_that_refuses_the_climb_back_is_noted_and_the_result_stands(
+    link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A PortError from the climb is a note, not the end of a transfer that worked."""
+    _refuse_run_speed(monkeypatch)
+    assert link.transfer(lambda: 'done') == 'done'
+    assert len(link.notes) == 1
+    assert 'could not return' in link.notes[0]
+
+
+def test_a_line_that_refuses_the_climb_back_does_not_hide_the_works_error(
+    link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error the work raised is the one the caller gets."""
+    _refuse_run_speed(monkeypatch)
+
+    def fail() -> None:
+        raise KeyError('first')
+
+    with pytest.raises(KeyError, match='first'):
+        link.transfer(fail)
+    assert len(link.notes) == 1
