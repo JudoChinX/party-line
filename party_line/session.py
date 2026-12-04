@@ -593,7 +593,7 @@ class Session:
         """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more."""
         try:
             self._negotiate(RUN_BAUD)
-        except (OSError, SessionError) as error:
+        except (OSError, port.PortError, SessionError) as error:
             self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
 
     def _ver(self) -> dict[str, str]:
