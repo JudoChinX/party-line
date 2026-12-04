@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 from typing import Any
 from typing import Callable
 
@@ -425,3 +426,127 @@ def test_status_of_a_port_in_use_is_busy(rt4k: FakeRT4K) -> None:
     _hold_lock(os.getppid())
     assert _code(api.status(wait_s=0)) == api.BUSY
     assert rt4k.written == b''
+
+
+@pytest.fixture(name='folder')
+def _folder(tmp_path: Path) -> Path:
+    """An empty folder to write output into."""
+    path = tmp_path / 'files'
+    path.mkdir()
+    return path
+
+
+def _part_files(folder: Path) -> list[str]:
+    """What is left in a folder that is a temporary file."""
+    return sorted(name for name in os.listdir(folder) if name.endswith('.part'))
+
+
+def test_save_writes_the_file_and_leaves_no_temporary_one(folder: Path) -> None:
+    """A new file is its content, and the temporary name is gone."""
+    target = folder / 'out.bin'
+    api.save(str(target), b'abc')
+    assert target.read_bytes() == b'abc'
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_save_replaces_an_existing_file(folder: Path) -> None:
+    """A good transfer replaces the old file whole."""
+    target = folder / 'out.bin'
+    target.write_bytes(b'old and longer')
+    api.save(str(target), b'new')
+    assert target.read_bytes() == b'new'
+    assert _part_files(folder) == []
+
+
+def test_save_writes_beside_the_target_under_the_processs_own_name(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The temporary file is `<path>.<pid>.part` in the same folder, so the rename cannot cross a device."""
+    seen = []
+    replace = os.replace
+
+    def watching(source: str, target: str) -> None:
+        seen.append((source, target))
+        replace(source, target)
+
+    monkeypatch.setattr(os, 'replace', watching)
+    api.save(str(folder / 'out.bin'), b'abc')
+    assert seen == [(str(folder / f'out.bin.{os.getpid()}.part'), str(folder / 'out.bin'))]
+
+
+_save_failures = {
+    'the_rename_fails': OSError('no space left'),
+    'ctrl_c_before_the_rename': KeyboardInterrupt(),
+}
+
+
+@pytest.mark.parametrize('failure', _save_failures.values(), ids=list(_save_failures))
+def test_a_save_that_fails_leaves_the_old_file_and_no_temporary_one(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    """Whatever stops the save, the target is byte-identical and the temporary file is removed."""
+    target = folder / 'out.bin'
+    target.write_bytes(b'precious')
+
+    def broken(_source: str, _target: str) -> None:
+        raise failure
+
+    monkeypatch.setattr(os, 'replace', broken)
+    with pytest.raises(type(failure)):
+        api.save(str(target), b'new')
+    assert target.read_bytes() == b'precious'
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_save_never_overwrites_a_temporary_name_that_is_taken(folder: Path) -> None:
+    """The temporary file is made exclusively: another file of that name is left alone, and the target too."""
+    target = folder / 'out.bin'
+    target.write_bytes(b'precious')
+    taken = folder / f'out.bin.{os.getpid()}.part'
+    taken.write_bytes(b'someone else')
+    with pytest.raises(FileExistsError):
+        api.save(str(target), b'new')
+    assert (target.read_bytes(), taken.read_bytes()) == (b'precious', b'someone else')
+
+
+def test_check_output_accepts_a_new_file_and_an_existing_one(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A writable folder is all it takes, whether or not the file is there, and a bare name is in the current folder."""
+    (folder / 'old.bin').write_bytes(b'x')
+    api.check_output(str(folder / 'new.bin'))
+    api.check_output(str(folder / 'old.bin'))
+    monkeypatch.chdir(folder)
+    api.check_output('bare.bin')
+    assert sorted(os.listdir(folder)) == ['old.bin']
+
+
+def test_check_output_refuses_what_could_not_be_written(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A missing folder, a folder as the file, an empty name, a folder one cannot write to, a temporary name taken."""
+    refused = [str(folder / 'missing' / 'out.bin'), str(folder), '']
+    for path in refused:
+        with pytest.raises(commands.ValidationError):
+            api.check_output(path)
+    (folder / f'out.bin.{os.getpid()}.part').write_bytes(b'x')
+    with pytest.raises(commands.ValidationError, match='in the way'):
+        api.check_output(str(folder / 'out.bin'))
+    monkeypatch.setattr(os, 'access', lambda _path, _mode: False)
+    with pytest.raises(commands.ValidationError, match='cannot be written'):
+        api.check_output(str(folder / 'other.bin'))
+
+
+def test_a_temporary_file_that_cannot_be_removed_does_not_hide_the_failure(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The error that matters is the save's own."""
+
+    def refuse(_path: str) -> None:
+        raise OSError('read-only')
+
+    def full(_source: str, _target: str) -> None:
+        raise OSError('no space left')
+
+    with monkeypatch.context() as patched:
+        patched.setattr(os, 'replace', full)
+        patched.setattr(os, 'remove', refuse)
+        with pytest.raises(OSError, match='no space'):
+            api.save(str(folder / 'out.bin'), b'abc')
+    assert _part_files(folder) == [f'out.bin.{os.getpid()}.part']

@@ -41,6 +41,38 @@ def _emit(result: api.Result, as_json: bool) -> None:
             print('\n'.join(lines))
 
 
+def _refused(name: str, output: Optional[str]) -> Optional[api.Result]:
+    """The Result for an output file that could not be written, found before the port is opened; else None."""
+    try:
+        if output is not None:
+            api.check_output(output)
+    except commands.ValidationError as error:
+        return api.Result(name, False, error={'code': api.INVALID_ARGUMENT, 'message': str(error)})
+    return None
+
+
+def _run(args: argparse.Namespace) -> api.Result:
+    """Run what the arguments ask for, and save a download to the file they name, if they name one."""
+    output = getattr(args, 'output', None)
+    result = _refused(args.command, output)
+    if result is None and args.command == 'status':
+        result = api.status(api.LOCK_WAIT_S)
+    elif result is None:
+        result = api.run(args.command, getattr(args, 'value', None), wait_s=api.LOCK_WAIT_S)
+    return _saved(result, output) if output is not None and result.ok else result
+
+
+def _saved(result: api.Result, output: str) -> api.Result:
+    """Write a download to its file; a Result that says so if that fails, else the same without its bytes."""
+    try:
+        api.save(output, result.content)
+    except OSError as error:
+        return api.Result(result.command, False, error={'code': api.IO, 'message': f'cannot write {output}: {error}'})
+    result.data.pop('content_base64', None)
+    result.content = b''
+    return result
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser: a subcommand for every command that may be run, and `status`.
 
@@ -55,6 +87,8 @@ def build_parser() -> argparse.ArgumentParser:
             sub = subparsers.add_parser(command.name, help=command.help, description=command.help)
             if command.arg is not None:
                 sub.add_argument('value', metavar=command.arg)
+            if command.kind == commands.KIND_RANGED:
+                sub.add_argument('-o', '--output', metavar='FILE', help='write the file here, not to stdout')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
     return parser
 
@@ -73,9 +107,6 @@ def main(argv: Optional[list[str]] = None) -> int:
         args = build_parser().parse_args(argv)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
-    if args.command == 'status':
-        result = api.status(api.LOCK_WAIT_S)
-    else:
-        result = api.run(args.command, getattr(args, 'value', None), wait_s=api.LOCK_WAIT_S)
+    result = _run(args)
     _emit(result, args.json)
     return 0 if result.error is None else EXIT_CODES[result.error['code']]

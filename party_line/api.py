@@ -7,6 +7,7 @@ so the command line and any other program share one path. `Result.to_json` is ex
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
@@ -153,6 +154,14 @@ def _converse(name: str, action: Action) -> Result:
     return result
 
 
+def _discard(path: str) -> None:
+    """Delete a file this process made; one that is already gone is no matter."""
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def _failure(name: str, error: Exception) -> Result:
     """The Result for a failure: its code, its message, and what the unit said, if it said anything."""
     code = next(code for kind, code in _CODES if isinstance(error, kind))
@@ -161,11 +170,35 @@ def _failure(name: str, error: Exception) -> Result:
     return Result(name, False, data, raw, {'code': code, 'message': str(error)})
 
 
+def _part(path: str) -> str:
+    """The name a download is written under before it is renamed to path: beside it, and this process's own."""
+    return f'{path}.{os.getpid()}.part'
+
+
 def _said(error: Exception) -> list[str]:
     """The lines the unit said that led to a failure: its refusal, or its report that a file is missing."""
     if isinstance(error, session.RefusedError):
         return list(error.lines)
     return [str(error)] if isinstance(error, session.MissingError) else []
+
+
+def check_output(path: str) -> None:
+    """Refuse an output file that could not be written, before the unit is asked for anything.
+
+    Args:
+        path: Where the download is to end up.
+
+    Raises:
+        commands.ValidationError: If the path is empty or a folder, its folder is not there or cannot be
+            written to, or the name the download would be written under first is already taken.
+    """
+    folder = os.path.dirname(path) or '.'
+    if not path or os.path.isdir(path):
+        raise commands.ValidationError(f'not a file to write: {path!r}')
+    if not os.path.isdir(folder) or not os.access(folder, os.W_OK):
+        raise commands.ValidationError(f'the folder is not there or cannot be written to: {folder}')
+    if os.path.lexists(_part(path)):
+        raise commands.ValidationError(f'{_part(path)} is in the way; move it first')
 
 
 def run(
@@ -199,6 +232,30 @@ def run(
     except commands.ValidationError as error:
         return _failure(name, error)
     return with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
+
+
+def save(path: str, content: bytes) -> None:
+    """Write a file so that a failure leaves the old one as it was and no partial one behind.
+
+    The bytes go to `<path>.<pid>.part` in the same folder, which must not exist, and that is renamed over
+    the path once it is whole.
+
+    Args:
+        path: Where the file is to end up.
+        content: Its bytes.
+
+    Raises:
+        OSError: If the file cannot be written or renamed, or the temporary name is taken.
+    """
+    part = _part(path)
+    descriptor = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666)
+    try:
+        with os.fdopen(descriptor, 'wb') as handle:
+            handle.write(content)
+        os.replace(part, path)
+    except BaseException:
+        _discard(part)
+        raise
 
 
 def status(wait_s: float = LOCK_WAIT_S) -> Result:
