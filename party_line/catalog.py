@@ -462,7 +462,11 @@ def limits(setting: Setting) -> Optional[tuple[float, float, float]]:
     if setting.labels is not None:
         return None
     low, high = _bounds(setting)
-    return setting.base + low * setting.scale, setting.base + high * setting.scale, setting.scale
+    return (
+        round(setting.base + low * setting.scale, 6),
+        round(setting.base + high * setting.scale, 6),
+        round(setting.scale, 6),
+    )
 
 
 def lookup(name: str) -> Setting:
