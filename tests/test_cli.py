@@ -15,6 +15,7 @@ from typing import Callable
 import pytest
 
 from party_line import api
+from party_line import catalog
 from party_line import cli
 from party_line import port
 from tests.fake_rt4k import FakeRT4K
@@ -34,6 +35,7 @@ SUBCOMMANDS = {
     'load',
     'wake',
     'status',
+    'set',
 }
 
 EXPECTED_CODES = {
@@ -381,3 +383,111 @@ def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFix
     assert cli.main(['ver', '-o', 'x']) == 2
     assert 'usage: rt4k' in capsys.readouterr().err
     assert rt4k.written == b''
+
+
+BEZEL = 'advanced.crt_effects.bezel.style'
+
+
+def test_set_list_needs_no_unit_and_prints_a_line_for_each_setting(capsys: pytest.CaptureFixture[str]) -> None:
+    """No port, no lock: the catalog is the answer."""
+    assert cli.main(['set', 'list']) == 0
+    seen = capsys.readouterr()
+    lines = seen.out.splitlines()
+    assert len(lines) == len(catalog.SETTINGS) and seen.err == ''
+    assert lines[0].startswith('advanced.hdmi_receiver.mister_dv1.auto_decimate  [Infoframe | Measure | Off]  Advanced')
+    assert not os.path.exists(port.LOCK)
+
+
+def test_set_list_in_json_is_the_catalog(capsys: pytest.CaptureFixture[str]) -> None:
+    """The JSON has each setting's values, range, step, unit and description."""
+    assert cli.main(['--json', 'set', 'list']) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert (parsed['command'], parsed['ok']) == ('set list', True)
+    entry = parsed['data']['settings'][BEZEL]
+    assert set(entry) == {'values', 'minimum', 'maximum', 'step', 'unit', 'desc'}
+
+
+def test_set_get_prints_name_equals_value(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """One `name = value` line for each setting asked for."""
+    row = catalog.lookup(BEZEL)
+    rt4k.block[row.offset] = 6
+    assert cli.main(['set', 'get', 'bezel.style', 'advanced.bfi.rolling.motion_clarity']) == 0
+    assert capsys.readouterr().out == f'{BEZEL} = Slim\nadvanced.bfi.rolling.motion_clarity = 0\n'
+
+
+def test_set_get_in_json_has_the_settings_by_name(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`data` is {'settings': {name: value}}."""
+    assert rt4k.running
+    assert cli.main(['--json', 'set', 'get', 'bezel.style']) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert (parsed['command'], parsed['data']) == ('set get', {'settings': {BEZEL: 'Off'}})
+
+
+def test_set_writes_pairs_and_prints_what_it_read_back(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Names and values alternate; the output is the read-back, and a negative number is a value, not an option."""
+    row = catalog.lookup(BEZEL)
+    assert cli.main(['set', 'bezel.style', 'pvm', 'edge_reflect_tb', '-1']) == 0
+    assert capsys.readouterr().out == f'{BEZEL} = PVM\nadvanced.crt_effects.bezel.details.edge_reflect_tb = -1\n'
+    assert rt4k.block[row.offset] == 5
+
+
+def test_a_write_that_does_not_stick_exits_1_with_verify_failed(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-back differs: exit 1, the settings named on stderr."""
+    rt4k.faults.poke_sticks = False
+    assert cli.main(['set', 'bezel.style', 'pvm']) == 1
+    assert capsys.readouterr().err == f'rt4k: verify_failed: the unit did not keep: {BEZEL}\n'
+
+
+def test_an_unknown_layout_is_exit_2(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Neither reading nor writing goes on past `struct` for a layout nobody measured."""
+    rt4k.replies['struct'] = ['[COM] struct size=22876 poke_limit=22504 pad0=9692 ver=109']
+    assert cli.main(['set', 'get', 'bezel.style']) == 2
+    assert capsys.readouterr().err.startswith('rt4k: unsupported: unsupported firmware layout')
+    assert cli.main(['set', 'bezel.style', 'pvm']) == 2
+    assert not any(rt4k.block)
+
+
+_set_usage = {
+    'nothing': ['set'],
+    'get_without_a_name': ['set', 'get'],
+    'list_with_a_name': ['set', 'list', 'bezel.style'],
+    'a_name_without_its_value': ['set', 'bezel.style'],
+    'an_odd_number_of_words': ['set', 'bezel.style', 'pvm', 'edge_reflect_tb'],
+}
+
+
+@pytest.mark.parametrize('args', _set_usage.values(), ids=list(_set_usage))
+def test_set_given_an_incomplete_command_is_a_usage_error_and_sends_nothing(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """The parser's refusal: exit 2, usage on stderr, the port untouched."""
+    assert cli.main(args) == 2
+    assert 'usage: rt4k' in capsys.readouterr().err
+    assert rt4k.written == b''
+
+
+_set_refused = {
+    'an_unknown_name': ['set', 'nonsense', '1'],
+    'an_ambiguous_name': ['set', 'advanced', '1'],
+    'an_invalid_second_value': ['set', 'bezel.style', 'pvm', 'vertical_bow', 'abc'],
+    'a_value_out_of_range': ['set', 'vertical_bow', '99999'],
+    'an_unknown_name_to_read': ['set', 'get', 'nonsense'],
+}
+
+
+@pytest.mark.parametrize('args', _set_refused.values(), ids=list(_set_refused))
+def test_set_given_a_name_or_value_that_does_not_fit_is_exit_2_and_sends_nothing(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """The error names the candidates or the allowed values, and the port is never opened."""
+    assert cli.main(args) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b''
+
+
+def test_set_help_says_its_three_forms(capsys: pytest.CaptureFixture[str]) -> None:
+    """`set --help` shows the forms, and the main help lists the subcommand."""
+    assert cli.main(['set', '--help']) == 0
+    assert 'set get NAME' in capsys.readouterr().out

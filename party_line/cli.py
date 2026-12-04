@@ -8,6 +8,7 @@ from typing import Optional
 
 from party_line import api
 from party_line import commands
+from party_line import settings
 
 EXIT_CODES = {
     api.BUSY: 2,
@@ -21,6 +22,9 @@ EXIT_CODES = {
     api.VERIFY: 1,
 }
 PROG = 'rt4k'
+SET_HELP = (
+    'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
+)
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
 
 
@@ -41,6 +45,36 @@ def _emit(result: api.Result, as_json: bool) -> None:
             print('\n'.join(lines))
 
 
+def _dispatch(args: argparse.Namespace) -> api.Result:
+    """Run the command the arguments name, other than the refusal of an output file."""
+    if args.command == 'set':
+        return _set(args.plan)
+    value = getattr(args, 'value', None)
+    return (
+        api.status(api.LOCK_WAIT_S)
+        if args.command == 'status'
+        else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
+    )
+
+
+def _plan(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, list[str]]:
+    """What the words after `set` ask for: ('list', []), ('get', names) or ('set', [name, value, ...]).
+
+    Raises:
+        SystemExit: Through the parser's error, for `list` with words after it, `get` without a name, or a name
+            without its value.
+    """
+    action = words[0] if words[0] in ('get', 'list') else 'set'
+    rest = words[1:] if action != 'set' else words
+    if action == 'list' and rest:
+        parser.error('set list takes no names')
+    if action == 'get' and not rest:
+        parser.error('set get needs a setting name')
+    if action == 'set' and len(rest) % 2:
+        parser.error('set takes NAME VALUE pairs; one name has no value')
+    return action, rest
+
+
 def _refused(name: str, output: Optional[str]) -> Optional[api.Result]:
     """The Result for an output file that could not be written, found before the port is opened; else None."""
     try:
@@ -54,12 +88,17 @@ def _refused(name: str, output: Optional[str]) -> Optional[api.Result]:
 def _run(args: argparse.Namespace) -> api.Result:
     """Run what the arguments ask for, and save a download to the file they name, if they name one."""
     output = getattr(args, 'output', None)
-    result = _refused(args.command, output)
-    if result is None and args.command == 'status':
-        result = api.status(api.LOCK_WAIT_S)
-    elif result is None:
-        result = api.run(args.command, getattr(args, 'value', None), wait_s=api.LOCK_WAIT_S)
+    result = _refused(args.command, output) or _dispatch(args)
     return _saved(result, output) if output is not None and result.ok else result
+
+
+def _set(plan: tuple[str, list[str]]) -> api.Result:
+    """Run what `set` asks for."""
+    action, words = plan
+    if action == 'list':
+        return settings.listing()
+    pairs = list(zip(words[::2], words[1::2]))
+    return settings.read(words, api.LOCK_WAIT_S) if action == 'get' else settings.write(pairs, api.LOCK_WAIT_S)
 
 
 def _saved(result: api.Result, output: str) -> api.Result:
@@ -90,6 +129,8 @@ def build_parser() -> argparse.ArgumentParser:
             if command.kind == commands.KIND_RANGED:
                 sub.add_argument('-o', '--output', metavar='FILE', help='write the file here, not to stdout')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
+    sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
+    sub.add_argument('words', metavar='WORD', nargs='+')
     return parser
 
 
@@ -103,8 +144,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         0 on success, else the exit code for the failure's error code (EXIT_CODES); 2 for arguments argparse
         rejects.
     """
+    parser = build_parser()
     try:
-        args = build_parser().parse_args(argv)
+        args = parser.parse_args(argv)
+        if args.command == 'set':
+            args.plan = _plan(parser, args.words)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
     result = _run(args)
