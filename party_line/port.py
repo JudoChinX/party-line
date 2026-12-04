@@ -7,12 +7,28 @@ from __future__ import annotations
 
 import os
 import stat
+import termios
 from typing import Optional
 
 DEV = '/dev'
 RENAMED_NODE = 'rt4k-serial'
 SYS_TTY = '/sys/class/tty'
 USB_ID = ('0403', '6001')
+
+_BAUDS = {
+    115200: termios.B115200,
+    500000: termios.B500000,
+    1000000: termios.B1000000,
+    2000000: termios.B2000000,
+}
+
+
+class PortError(RuntimeError):
+    """The port could not be configured."""
+
+
+class NotFoundError(PortError):
+    """The unit's port is not there."""
 
 
 def _node_for(name: str, major: int, minor: int) -> tuple[Optional[str], Optional[str]]:
@@ -79,3 +95,43 @@ def find_tty() -> tuple[Optional[str], Optional[str]]:
         if path is not None:
             return path, warning
     return None, None
+
+
+def open_tty(path: str) -> int:
+    """Open the port for reading and writing without making it the controlling terminal.
+
+    Args:
+        path: The tty, as find_tty returned it.
+
+    Returns:
+        A non-blocking file descriptor; the caller closes it.
+
+    Raises:
+        OSError: If the node cannot be opened.
+    """
+    return os.open(path, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+
+
+def set_baud(fd: int, rate: int) -> None:
+    """Put the line at rate: 8N1, hardware flow control, raw, and reads that return at once.
+
+    HUPCL is left off so closing the port does not drop the unit's modem lines.
+
+    Args:
+        fd: A descriptor from open_tty.
+        rate: One of 115200, 500000, 1000000 or 2000000.
+
+    Raises:
+        PortError: If the rate is not one the package uses or the line refuses the settings.
+    """
+    if rate not in _BAUDS:
+        raise PortError(f'unsupported baud rate {rate}')
+    try:
+        control = termios.tcgetattr(fd)[6]
+        control[termios.VMIN] = 0
+        control[termios.VTIME] = 0
+        cflag = termios.CS8 | termios.CLOCAL | termios.CREAD | termios.CRTSCTS
+        termios.tcsetattr(fd, termios.TCSANOW, [0, 0, cflag, 0, _BAUDS[rate], _BAUDS[rate], control])
+        termios.tcflush(fd, termios.TCIOFLUSH)
+    except termios.error as error:
+        raise PortError(f'cannot set {rate} baud: {error}') from error
