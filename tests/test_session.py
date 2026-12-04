@@ -631,3 +631,78 @@ def test_a_total_that_is_not_a_number_is_an_error(rt4k: FakeRT4K, link: session.
     rt4k.faults.claim_total = -1
     with pytest.raises(session.SessionError, match='no usable total'):
         link.fetch(GET, '/a.bin')
+
+
+def _aborts(rt4k: FakeRT4K) -> list[rtl1.Frame]:
+    """The abort frames the fake has seen."""
+    return [frame for frame in rt4k.frames if frame.kind == rtl1.TYPE_ABORT]
+
+
+def _quicker(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten the stall and the wait after an abort to what a test can afford; everything else keeps its time."""
+    monkeypatch.setattr(session, 'STALL_S', 0.3)
+    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.05)
+
+
+def test_a_stalled_window_is_aborted_once_and_asked_for_again(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit stops after 5 frames: one abort frame (nonce and next sequence), then the whole window again."""
+    _quicker(monkeypatch)
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.stall_after = 5
+    reply = link.fetch(GET, MENU)
+    assert reply.content == rt4k.files[MENU]
+    assert [(frame.nonce, frame.seq) for frame in _aborts(rt4k)] == [(0x5B16, 5)]
+    assert _gets(rt4k) == [_wire(MENU)] * 2
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_the_units_echo_of_the_abort_does_not_refuse_the_retry(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit answers the abort frame with `Bad Command: <frame>`; with no time to drain it, the retry reads it."""
+    _quicker(monkeypatch)
+    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.stall_after = 3
+    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
+    assert len(_aborts(rt4k)) == 1
+
+
+def test_a_wrong_digest_is_asked_for_again_without_an_abort(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The window arrived whole, so there is nothing to abort: the data is dropped and fetched again."""
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.corrupt_sha = 1
+    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
+    assert _gets(rt4k) == [_wire(MENU)] * 2
+    assert not _aborts(rt4k)
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_download_is_retried_too(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The menu goes through the same attempts as a file window."""
+    rt4k.faults.corrupt_sha = 1
+    assert len(link.download(OSD).content) == 4096
+    assert rt4k.lines.count('osd -a') == 2
+
+
+def test_a_window_that_keeps_failing_gives_up_after_four_attempts(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Four attempts in all, then SessionError; the line is back at run speed."""
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.corrupt_sha = session.WINDOW_ATTEMPTS
+    with pytest.raises(session.SessionError, match='failed 4 times'):
+        link.fetch(GET, MENU)
+    assert _gets(rt4k) == [_wire(MENU)] * session.WINDOW_ATTEMPTS
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_the_attempts_are_counted_for_each_window(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure in one window does not use up the next one's attempts."""
+    _quicker(monkeypatch)
+    rt4k.files['/big.bin'] = _bytes(600000)
+    rt4k.faults.corrupt_sha = 3
+    assert link.fetch(GET, '/big.bin').content == rt4k.files['/big.bin']
+    assert len(_gets(rt4k)) == 3 + 3
