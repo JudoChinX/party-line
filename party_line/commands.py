@@ -28,6 +28,7 @@ MAX_FIELD_NUMBER = 0xFFFFFF
 MAX_NUMBER_DIGITS = 9
 MAX_OSD_ROWS = 256
 MAX_PATH_LENGTH = 200
+MAX_PEEK_ROWS = 64
 NUMBER_FIELDS = frozenset(['length', 'offset'])
 PROFILE_SUFFIX = '.rt4'
 REMOTE_KEYS = frozenset(
@@ -49,23 +50,19 @@ _BUILD = re.compile(r'Build tag: (\S+)')
 _FIELD = re.compile(r'(?<!\w)(\w+)=(\S+)')
 _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
+_PEEK_ROW = re.compile(r'peek ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
 _PRINTABLE_CELLS = range(32, 127)
 _PRINTABLE_PATH = re.compile(r'[\x20-\x7e]{1,%d}' % MAX_PATH_LENGTH)
 _REMOTE = re.compile(r'Serial Remote: (\S+)')
 _SEPARATORS = re.compile(r'[/\\]')
+_SNAP_SLOTS = frozenset(['1', '2'])
+_SNAP_STATUS = re.compile(r'snap state (\S+) row (\S+) lost (\S+)')
+_SNAP_TAKEN = 'snap: '
 _VERSION = re.compile(r'(.+?), FW Version: (\S+)')
 
 
 class ValidationError(ValueError):
     """An argument that must never reach the RT4K."""
-
-
-def _check_path(path: str) -> None:
-    """Reject anything but short printable ASCII without a '..' segment (either separator)."""
-    if not _PRINTABLE_PATH.fullmatch(path):
-        raise ValidationError(f'path must be 1-{MAX_PATH_LENGTH} printable ASCII characters: {path!r}')
-    if '..' in _SEPARATORS.split(path):
-        raise ValidationError(f'path may not contain a ".." segment: {path!r}')
 
 
 def _check_field(name: str, field: Any) -> Any:
@@ -76,6 +73,23 @@ def _check_field(name: str, field: Any) -> Any:
     elif name != DATA_FIELD or not isinstance(field, str) or not _HEX_DATA.fullmatch(field):
         raise ValidationError(f'{name} is not a field the wire text can take, or its value is unsafe: {field!r}')
     return field
+
+
+def _check_path(path: str) -> None:
+    """Reject anything but short printable ASCII without a '..' segment (either separator)."""
+    if not _PRINTABLE_PATH.fullmatch(path):
+        raise ValidationError(f'path must be 1-{MAX_PATH_LENGTH} printable ASCII characters: {path!r}')
+    if '..' in _SEPARATORS.split(path):
+        raise ValidationError(f'path may not contain a ".." segment: {path!r}')
+
+
+def _decimals(**values: str) -> Data:
+    """The values that are plain decimal numbers of at most MAX_NUMBER_DIGITS digits; a garbled one is left out."""
+    return {
+        key: int(value)
+        for key, value in values.items()
+        if value.isascii() and value.isdecimal() and len(value) <= MAX_NUMBER_DIGITS
+    }
 
 
 def _fields(line: str) -> Data:
@@ -189,6 +203,29 @@ def parse_osd(data: bytes, ready: dict[str, str]) -> Data:
     return {'rows': text}
 
 
+def parse_peek(lines: list[str]) -> Data:
+    """Join the rows of a peek reply, 'peek <5 hex digits> <hex bytes>' each.
+
+    Args:
+        lines: Reply lines, prefixes kept.
+
+    Returns:
+        offset (the first row's address) and data (every row's bytes), or an
+        empty dict when there are no rows, more than MAX_PEEK_ROWS, a line
+        that is not a row, or a row whose address does not continue the last.
+    """
+    rows = [_PEEK_ROW.fullmatch(line) for line in lines]
+    chunks = [(int(row.group(1), 16), bytes.fromhex(row.group(2))) for row in rows if row]
+    valid = 0 < len(lines) <= MAX_PEEK_ROWS and len(chunks) == len(lines)
+    start = chunks[0][0] if valid else 0
+    data = b''
+    contiguous = True
+    for address, chunk in chunks:
+        contiguous = contiguous and address == start + len(data)
+        data += chunk
+    return {'offset': start, 'data': data} if valid and contiguous else {}
+
+
 def parse_remote(lines: list[str]) -> Data:
     """Parse 'Serial Remote: <key>'.
 
@@ -203,6 +240,43 @@ def parse_remote(lines: list[str]) -> Data:
         match = _REMOTE.match(line)
         if match:
             data['key'] = match.group(1)
+    return data
+
+
+def parse_snap_status(lines: list[str]) -> Data:
+    """Parse 'snap state 0 row 0 lost 0'.
+
+    Args:
+        lines: Reply lines, prefixes kept.
+
+    Returns:
+        state, row and lost as numbers; a field that is missing or not a plain
+        decimal number is left out rather than read as 0.
+    """
+    data: Data = {}
+    for line in lines:
+        match = _SNAP_STATUS.match(line)
+        if match:
+            data.update(_decimals(state=match.group(1), row=match.group(2), lost=match.group(3)))
+    return data
+
+
+def parse_snap_take(lines: list[str]) -> Data:
+    """Parse 'snap: snap 0.png 1920x1080'.
+
+    Args:
+        lines: Reply lines, prefixes kept.
+
+    Returns:
+        file (which may hold spaces), width and height; a size that is not
+        plain decimal numbers is left out, and a line without a size gives nothing.
+    """
+    data: Data = {}
+    for line in lines:
+        name, _, size = line[len(_SNAP_TAKEN) :].rpartition(' ')
+        width, cross, height = size.partition('x')
+        if line.startswith(_SNAP_TAKEN) and name and cross:
+            data = {'file': name, **_decimals(width=width, height=height)}
     return data
 
 
@@ -302,6 +376,19 @@ def validate_screenshot_path(path: str) -> None:
         raise ValidationError(f'screenshot names are flat and may not start with ".": {path!r}')
 
 
+def validate_snap_slot(slot: str) -> None:
+    """Accept only the capture slot 1 or 2.
+
+    Args:
+        slot: The slot as typed.
+
+    Raises:
+        ValidationError: If the slot is anything else.
+    """
+    if slot not in _SNAP_SLOTS:
+        raise ValidationError(f'snap slot must be 1 or 2: {slot!r}')
+
+
 @dataclass(frozen=True)
 class Command:
     """One row of the allowlist.
@@ -319,6 +406,7 @@ class Command:
         expect: A reply line must start with this, or the RT4K refused.
         echo: The data key that repeats the argument back, for replies that don't.
         bad_command_ok: True when 'Bad Command: ...' is the expected success reply.
+        internal: True for a row only the package itself sends: it has no CLI subcommand.
     """
 
     name: str
@@ -331,6 +419,7 @@ class Command:
     expect: Optional[str] = None
     echo: Optional[str] = None
     bad_command_ok: bool = False
+    internal: bool = False
 
     def render(self, value: Optional[str] = None, **fields: Any) -> str:
         """Build the exact text sent to the RT4K, validating the argument and fields first.
@@ -415,6 +504,46 @@ COMMANDS = (
         echo='profile',
     ),
     Command('wake', 'pwr on', KIND_TEXT, 'Wake the unit from sleep.', parse_nothing, bad_command_ok=True),
+    Command(
+        'peek',
+        'peek 0x{offset:x} {length}',
+        KIND_TEXT,
+        "Read the unit's settings block.",
+        parse_peek,
+        internal=True,
+    ),
+    Command(
+        'poke',
+        'poke 0x{offset:x} {data}',
+        KIND_TEXT,
+        "Write the unit's settings block.",
+        parse_nothing,
+        expect='poke ok',
+        internal=True,
+    ),
+    Command('apply', 'apply full', KIND_TEXT, 'Apply the settings block.', parse_nothing, internal=True),
+    Command('snap-status', 'snap', KIND_TEXT, 'The state of a capture.', parse_snap_status, internal=True),
+    Command(
+        'snap-take',
+        'snap {}',
+        KIND_TEXT,
+        'Start a capture into slot 1 or 2.',
+        parse_snap_take,
+        'SLOT',
+        validate_snap_slot,
+        internal=True,
+    ),
+    Command(
+        'rm',
+        'rm {}',
+        KIND_TEXT,
+        'Delete a screenshot from the card.',
+        parse_nothing,
+        'PATH',
+        validate_screenshot_path,
+        expect='rm ok',
+        internal=True,
+    ),
 )
 BY_NAME = {command.name: command for command in COMMANDS}
 

@@ -31,6 +31,13 @@ _render_cases = {
     'remote': {'name': 'remote', 'value': 'menu', 'expected': 'remote menu'},
     'remote_aux8': {'name': 'remote', 'value': 'aux8', 'expected': 'remote aux8'},
     'struct': {'name': 'struct', 'value': None, 'expected': 'struct'},
+    'peek': {'name': 'peek', 'value': None, 'fields': {'offset': 0x100, 'length': 64}, 'expected': 'peek 0x100 64'},
+    'poke': {'name': 'poke', 'value': None, 'fields': {'offset': 0x40, 'data': '0aff'}, 'expected': 'poke 0x40 0aff'},
+    'apply': {'name': 'apply', 'value': None, 'expected': 'apply full'},
+    'snap_status': {'name': 'snap-status', 'value': None, 'expected': 'snap'},
+    'snap_take_1': {'name': 'snap-take', 'value': '1', 'expected': 'snap 1'},
+    'snap_take_2': {'name': 'snap-take', 'value': '2', 'expected': 'snap 2'},
+    'rm': {'name': 'rm', 'value': '/screenshots/snap 0.png', 'expected': 'rm /screenshots/snap 0.png'},
     'wake': {'name': 'wake', 'value': None, 'expected': 'pwr on'},
 }
 
@@ -51,6 +58,14 @@ _refuse_cases = {
     'unknown_key': {'name': 'remote', 'value': 'rm'},
     'missing_arg': {'name': 'stat', 'value': None},
     'unexpected_arg': {'name': 'ver', 'value': 'x'},
+    'snap_slot_0': {'name': 'snap-take', 'value': '0'},
+    'snap_slot_3': {'name': 'snap-take', 'value': '3'},
+    'snap_slot_12': {'name': 'snap-take', 'value': '12'},
+    'snap_slot_newline': {'name': 'snap-take', 'value': '1\n'},
+    'snap_slot_empty': {'name': 'snap-take', 'value': ''},
+    'rm_a_profile': {'name': 'rm', 'value': '/profile/DV1/MENU.rt4'},
+    'rm_a_subfolder': {'name': 'rm', 'value': '/screenshots/a/b.png'},
+    'rm_two_commands': {'name': 'rm', 'value': '/screenshots/a.png\rrm /profile'},
 }
 
 
@@ -313,6 +328,47 @@ _parse_cases = {
         'lines': ['struct size=22876 poke_limit=22504 pad0=9696 ver=109'],
         'expected': {'size': '22876', 'poke_limit': '22504', 'pad0': '9696', 'ver': '109'},
     },
+    'peek_one_row': {
+        'name': 'peek',
+        'lines': ['peek 00000 0100ff'],
+        'expected': {'offset': 0, 'data': b'\x01\x00\xff'},
+    },
+    'peek_two_rows': {
+        'name': 'peek',
+        'lines': ['peek 00100 ' + '01' * 32, 'peek 00120 ' + 'ab' * 32],
+        'expected': {'offset': 0x100, 'data': b'\x01' * 32 + b'\xab' * 32},
+    },
+    'peek_captured_32_bytes': {
+        'name': 'peek',
+        'lines': ['peek 00000 01000000120000005A00000001000000524742204D61736B732F41204772696C'],
+        'expected': {
+            'offset': 0,
+            'data': bytes.fromhex('01000000120000005A00000001000000524742204D61736B732F41204772696C'),
+        },
+    },
+    'peek_captured_two_rows': {
+        'name': 'peek',
+        'lines': ['peek 00100 ' + '0' * 64, 'peek 00120 ' + '0' * 64],
+        'expected': {'offset': 0x100, 'data': bytes(64)},
+    },
+    'poke': {'name': 'poke', 'lines': ['poke ok'], 'expected': {}},
+    'apply': {'name': 'apply', 'lines': ['apply ok'], 'expected': {}},
+    'snap_status': {
+        'name': 'snap-status',
+        'lines': ['snap state 0 row 0 lost 0'],
+        'expected': {'state': 0, 'row': 0, 'lost': 0},
+    },
+    'snap_status_busy': {
+        'name': 'snap-status',
+        'lines': ['snap state 2 row 540 lost 3'],
+        'expected': {'state': 2, 'row': 540, 'lost': 3},
+    },
+    'snap_take': {
+        'name': 'snap-take',
+        'lines': ['snap: snap 0.png 1920x1080'],
+        'expected': {'file': 'snap 0.png', 'width': 1920, 'height': 1080},
+    },
+    'rm': {'name': 'rm', 'lines': ['rm ok'], 'expected': {}},
     'remote': {'name': 'remote', 'lines': ['Serial Remote: menu'], 'expected': {'key': 'menu'}},
     'load': {'name': 'load', 'lines': ['prof load ok'], 'expected': {}},
     'wake': {'name': 'wake', 'lines': ['Bad Command: pwr on'], 'expected': {}},
@@ -356,6 +412,70 @@ def test_osd_never_has_more_rows_than_the_data() -> None:
     assert commands.parse_osd(b'ABCDE', {'rows': '9', 'width': '2', 'stride': '2'}) == {'rows': ['AB', 'CD', 'E']}
 
 
+_garbled_cases = {
+    'peek_non_hex': {'name': 'peek', 'lines': ['peek 00000 zz'], 'expected': {}},
+    'peek_odd_digits': {'name': 'peek', 'lines': ['peek 00000 010'], 'expected': {}},
+    'peek_short_address': {'name': 'peek', 'lines': ['peek 0000 01'], 'expected': {}},
+    'peek_skipped_address': {'name': 'peek', 'lines': ['peek 00000 0102', 'peek 00004 0304'], 'expected': {}},
+    'peek_overlapping_address': {'name': 'peek', 'lines': ['peek 00000 0102', 'peek 00001 0304'], 'expected': {}},
+    'peek_a_stray_line': {'name': 'peek', 'lines': ['peek 00000 0102', 'Bad Command: peek'], 'expected': {}},
+    'peek_no_lines': {'name': 'peek', 'lines': [], 'expected': {}},
+    'peek_too_many_rows': {
+        'name': 'peek',
+        'lines': [f'peek {number:05x} 00' for number in range(65)],
+        'expected': {},
+    },
+    'snap_status_superscript': {
+        'name': 'snap-status',
+        'lines': ['snap state 0 row 0 lost \u00b2'],
+        'expected': {'state': 0, 'row': 0},
+    },
+    'snap_status_too_long': {
+        'name': 'snap-status',
+        'lines': ['snap state 1234567890 row 0 lost 0'],
+        'expected': {'row': 0, 'lost': 0},
+    },
+    'snap_status_not_numbers': {'name': 'snap-status', 'lines': ['snap state x row y lost z'], 'expected': {}},
+    'snap_status_other_text': {'name': 'snap-status', 'lines': ['Bad Command: snap'], 'expected': {}},
+    'snap_take_bad_height': {
+        'name': 'snap-take',
+        'lines': ['snap: snap 0.png 1920xZ'],
+        'expected': {'file': 'snap 0.png', 'width': 1920},
+    },
+    'snap_take_no_size': {'name': 'snap-take', 'lines': ['snap: snap 0.png'], 'expected': {}},
+    'snap_take_nothing': {'name': 'snap-take', 'lines': ['snap: '], 'expected': {}},
+    'snap_take_other_text': {'name': 'snap-take', 'lines': ['snap busy'], 'expected': {}},
+}
+
+
+@pytest.mark.parametrize(
+    'name, lines, expected',
+    [(case['name'], case['lines'], case['expected']) for case in _garbled_cases.values()],
+    ids=list(_garbled_cases.keys()),
+)
+def test_parse_garbled(name: str, lines: list[str], expected: dict[str, object]) -> None:
+    """Test a garbled reply gives no data or leaves out the key it garbles, and never raises."""
+    assert commands.BY_NAME[name].parse(lines) == expected
+
+
+def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
+    """Test exactly these rows have no CLI subcommand."""
+    assert {command.name for command in commands.COMMANDS if command.internal} == {
+        'peek',
+        'poke',
+        'apply',
+        'snap-status',
+        'snap-take',
+        'rm',
+    }
+
+
+def test_poke_refuses_data_that_carries_a_second_command() -> None:
+    """Test a carriage return in poke's data never reaches the wire."""
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['poke'].render(offset=0, data='00\rrm x')
+
+
 def test_parse_fields_is_linear_on_a_long_line() -> None:
     """Test a long line with no key=value pair is scanned once, not once per character."""
     start = time.perf_counter()
@@ -378,8 +498,10 @@ def test_parse_file() -> None:
     }
 
 
-def test_only_load_expects_an_acknowledgement_and_echoes_its_argument() -> None:
-    """Test 'prof load' is the one row whose reply must contain a fixed line, and that repeats its path."""
+def test_only_load_poke_and_rm_expect_an_acknowledgement() -> None:
+    """Test three rows must see a fixed line, and only 'prof load' repeats its path."""
     assert [(command.name, command.expect, command.echo) for command in commands.COMMANDS if command.expect] == [
-        ('load', 'prof load ok', 'profile')
+        ('load', 'prof load ok', 'profile'),
+        ('poke', 'poke ok', None),
+        ('rm', 'rm ok', None),
     ]
