@@ -998,21 +998,45 @@ def test_a_line_that_refuses_the_climb_back_does_not_hide_the_works_error(
     assert len(link.notes) == 1
 
 
-def test_an_echoed_abort_frame_with_a_line_feed_inside_it_leaves_no_stray_lines(
-    rt4k: FakeRT4K, link: session.Session
+_echo_cases = {
+    'short_echo': {'frame': rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3), 'cut': 4},
+    'full_echo': {'frame': rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3), 'cut': None},
+    'line_feed_in_the_echo': {'frame': rtl1.encode_frame(0x5B0A, rtl1.TYPE_ABORT, 3), 'cut': None},
+}
+
+
+@pytest.mark.parametrize('case', _echo_cases.values(), ids=_echo_cases.keys())
+def test_an_abort_echo_never_costs_the_next_real_line_anything(
+    rt4k: FakeRT4K, link: session.Session, case: dict
 ) -> None:
-    """A nonce and sequence number of 0x0A split the echo into several lines; none of them is a reply."""
-    echo = rtl1.encode_frame(0x0A0A, rtl1.TYPE_ABORT, 0x0A).decode('latin-1')
-    rt4k.replies['snap'] = [f'[COM] Bad Command: {echo}', '[COM] snap state 0 row 0 lost 0']
+    """Whatever length the echo has, and wherever a line feed cuts it, the reply after it comes back whole."""
+    frame = case['frame'][: case['cut']]
+    assert frame.count(b'\n') <= 1
+    rt4k.replies['snap'] = [f'[COM] Bad Command: {frame.decode("latin-1")}', '[COM] snap state 0 row 0 lost 0']
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
+
+
+_echo_shapes = {'full': False, 'cut_at_the_first_nul': True}
+
+
+@pytest.mark.parametrize('short', _echo_shapes.values(), ids=_echo_shapes.keys())
+def test_a_retry_after_an_abort_succeeds_with_either_echo(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, short: bool
+) -> None:
+    """End to end: with no time to drain, the retry's ready line follows the echo whatever shape it has."""
+    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.stall_after = 5
+    rt4k.faults.short_echo = short
+    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
 
 
 def test_a_retry_after_an_abort_whose_echo_has_a_line_feed_succeeds(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The same, end to end: with no time to drain, the retry's reply starts after a split echo."""
+    """A nonce with a line feed in it splits the echo; the retry still reads its ready line."""
     monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
-    monkeypatch.setattr(fake_rt4k, 'NONCE', 0x0A0A)
+    monkeypatch.setattr(fake_rt4k, 'NONCE', 0x5B0A)
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 5
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]

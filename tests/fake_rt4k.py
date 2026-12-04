@@ -76,6 +76,7 @@ class Faults:
         bad_crc: When true the second frame of a transfer has a damaged checksum.
         trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
         ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
+        short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
     """
 
@@ -91,6 +92,7 @@ class Faults:
     bad_crc: bool = False
     trickle: bool = False
     ignore_length: bool = False
+    short_echo: bool = False
     eio: bool = False
 
 
@@ -285,6 +287,8 @@ class FakeRT4K:
         elif state is not None and frame.kind == rtl1.TYPE_ABORT:
             self._link.send = None
             echo = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
+            if self.faults.short_echo:
+                echo = echo.split(b'\x00')[0]
             self._send(f'{PREFIX}Bad Command: '.encode('latin-1') + echo + b'\n')
 
     def _next_frame(self) -> None:
