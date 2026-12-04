@@ -8,9 +8,15 @@ from __future__ import annotations
 import os
 import stat
 import termios
+import time
+from typing import Callable
 from typing import Optional
 
 DEV = '/dev'
+LOCK = '/tmp/rt4k-serial.lock'
+LOCK_EMPTY_GRACE_S = 5.0
+LOCK_POLL_S = 0.25
+PROC = '/proc'
 RENAMED_NODE = 'rt4k-serial'
 SYS_TTY = '/sys/class/tty'
 USB_ID = ('0403', '6001')
@@ -29,6 +35,43 @@ class PortError(RuntimeError):
 
 class NotFoundError(PortError):
     """The unit's port is not there."""
+
+
+def _age(path: str) -> float:
+    """Seconds since path was last changed; 0 if it cannot be examined, so it is never taken for old."""
+    try:
+        return time.time() - os.stat(path).st_mtime
+    except OSError:
+        return 0.0
+
+
+def _claim(stage: str) -> bool:
+    """One attempt to rename the staged lock into place, stealing a stale lock first."""
+    if os.path.lexists(LOCK) and _is_stale():
+        _steal()
+    claimed = False
+    # rename(2) replaces an empty target directory without complaint, so the target must be looked at first.
+    # What happens between that look and the rename is a known limit: two tools can still both rename.
+    if not os.path.lexists(LOCK):
+        try:
+            os.rename(stage, LOCK)
+            claimed = True
+        except OSError:
+            pass
+    return claimed
+
+
+def _is_alive(pid: int) -> bool:
+    """Whether a process with this pid exists."""
+    return os.path.isdir(os.path.join(PROC, str(pid)))
+
+
+def _is_stale() -> bool:
+    """Whether the lock's holder is gone: its pid is not in /proc, or it has no pid and has had time to write one."""
+    pid = _read_pid(LOCK)
+    if pid is None:
+        return _age(LOCK) > LOCK_EMPTY_GRACE_S
+    return not _is_alive(pid)
 
 
 def _node_for(name: str, major: int, minor: int) -> tuple[Optional[str], Optional[str]]:
@@ -63,6 +106,47 @@ def _read(path: str) -> str:
         return handle.read().strip()
 
 
+def _read_pid(directory: str) -> Optional[int]:
+    """The pid in a lock directory, or None if there is no readable one."""
+    try:
+        return int(_read(os.path.join(directory, 'pid')))
+    except (OSError, ValueError):
+        return None
+
+
+def _remove(directory: str) -> None:
+    """Delete a lock directory and its pid file; what cannot be deleted is left behind."""
+    try:
+        os.remove(os.path.join(directory, 'pid'))
+    except OSError:
+        pass
+    try:
+        os.rmdir(directory)
+    except OSError:
+        pass
+
+
+def _stage() -> str:
+    """Build this process's lock directory, pid written, beside the lock where it can be renamed into place."""
+    stage = f'{LOCK}.{os.getpid()}.new'
+    _remove(stage)
+    os.mkdir(stage)
+    with open(os.path.join(stage, 'pid'), 'w', encoding='ascii') as handle:
+        handle.write(str(os.getpid()))
+    return stage
+
+
+def _steal() -> None:
+    """Move a stale lock aside, then delete the copy; a lock already gone is the same result."""
+    aside = f'{LOCK}.{os.getpid()}.stale'
+    _remove(aside)
+    try:
+        os.rename(LOCK, aside)
+    except OSError:
+        return
+    _remove(aside)
+
+
 def _usb_tty(name: str) -> Optional[tuple[int, int]]:
     """The major and minor number of a tty that is the unit's FT232R, or None for any other tty."""
     entry = os.path.join(SYS_TTY, name)
@@ -73,6 +157,12 @@ def _usb_tty(name: str) -> Optional[tuple[int, int]]:
     except (OSError, ValueError):
         return None
     return (major, minor) if ids == USB_ID else None
+
+
+def drop_lock() -> None:
+    """Release the port, if this process holds it; another process's lock is never touched."""
+    if _read_pid(LOCK) == os.getpid():
+        _remove(LOCK)
 
 
 def find_tty() -> tuple[Optional[str], Optional[str]]:
@@ -95,6 +185,12 @@ def find_tty() -> tuple[Optional[str], Optional[str]]:
         if path is not None:
             return path, warning
     return None, None
+
+
+def lock_holder() -> Optional[int]:
+    """The pid of the process holding the lock, or None when nobody does or the holder is gone."""
+    pid = _read_pid(LOCK)
+    return pid if pid is not None and _is_alive(pid) else None
 
 
 def open_tty(path: str) -> int:
@@ -135,3 +231,35 @@ def set_baud(fd: int, rate: int) -> None:
         termios.tcflush(fd, termios.TCIOFLUSH)
     except termios.error as error:
         raise PortError(f'cannot set {rate} baud: {error}') from error
+
+
+def take_lock(
+    wait_s: float,
+    *,
+    _sleep: Callable[[float], None] = time.sleep,
+    _now: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Claim the port, waiting up to wait_s seconds for its holder to finish.
+
+    The lock is a directory holding the owner's pid. It is built under a private name and renamed into
+    place, so a lock never exists without its pid. A holder whose pid is not in /proc is stale and is
+    replaced. A directory with no readable pid is another tool part-way through claiming it, and counts
+    as held for LOCK_EMPTY_GRACE_S.
+
+    Args:
+        wait_s: How long to keep trying; 0 tries once.
+        _sleep: Waits; replaced in tests.
+        _now: A monotonic clock; replaced in tests.
+
+    Returns:
+        True if this process now holds the lock.
+    """
+    deadline = _now() + wait_s
+    stage = _stage()
+    claimed = _claim(stage)
+    while not claimed and _now() < deadline:
+        _sleep(min(LOCK_POLL_S, deadline - _now()))
+        claimed = _claim(stage)
+    if not claimed:
+        _remove(stage)
+    return claimed
