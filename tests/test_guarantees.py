@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
+import ast
+import re
+from pathlib import Path
+
+import pytest
+
+import party_line
+from party_line import cli
 from party_line import commands
+from party_line import port
+from party_line import rtl1
+from tests.fake_rt4k import FakeRT4K
+from tests.test_cli import subcommands
 
 WIRE_WORDS = {
     'ver',
@@ -28,3 +40,114 @@ WIRE_WORDS = {
 def test_wire_words_are_the_audited_set() -> None:
     """Guarantee 2: the first words are exactly what docs/technical-audit.md lists."""
     assert commands.wire_words() == WIRE_WORDS
+
+
+ALLOWED_IMPORTS = frozenset(
+    'argparse base64 binascii configparser dataclasses hashlib json os re select stat struct sys termios time typing zlib'.split()
+    + ['__future__', 'party_line']
+)
+BANNED_CALLS = frozenset(['eval', 'exec', 'compile', '__import__'])
+BANNED_OS = re.compile(r'system|popen|environb?|getenvb?|exec\w*|spawn\w*|fork\w*|posix_spawnp?')
+MENU = '/profile/DV1/MENU.rt4'
+
+
+def violations(source: str) -> list[str]:
+    """What in this source breaks the audit's first guarantee: an import outside the list, a banned call or os use."""
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Import):
+            found += [f'import {alias.name}' for alias in node.names if alias.name.split('.')[0] not in ALLOWED_IMPORTS]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level or (node.module or '').split('.')[0] not in ALLOWED_IMPORTS:
+                found.append(f'from {"." * node.level}{node.module} import ...')
+            if node.module == 'os':
+                found += [f'from os import {alias.name}' for alias in node.names if BANNED_OS.fullmatch(alias.name)]
+        elif isinstance(node, ast.Name) and node.id in BANNED_CALLS:
+            found.append(node.id)
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'os':
+            found += [f'os.{node.attr}'] if BANNED_OS.fullmatch(node.attr) else []
+    return found
+
+
+_banned_sources = {
+    'subprocess': 'import subprocess',
+    'socket': 'import socket',
+    'a_dotted_import': 'import urllib.request',
+    'from_subprocess': 'from subprocess import run',
+    'a_relative_import': 'from . import session',
+    'eval': 'eval("1")',
+    'exec': 'exec("x = 1")',
+    'compile': 'compile("x", "f", "exec")',
+    'dunder_import': '__import__("os")',
+    'os_system': 'import os\nos.system("ls")',
+    'os_popen': 'import os\nos.popen("ls")',
+    'os_exec': 'import os\nos.execv("/bin/ls", [])',
+    'os_spawn': 'import os\nos.spawnl(0, "/bin/ls")',
+    'os_fork': 'import os\nos.fork()',
+    'os_environ': 'import os\nx = os.environ',
+    'os_getenv': 'import os\nx = os.getenv("HOME")',
+    'from_os_environ': 'from os import environ',
+}
+_clean_sources = {
+    'listed_imports': 'import os\nimport re\nfrom typing import Any\nfrom party_line import port',
+    're_compile': 'import re\nre.compile("x")',
+    'os_files': 'import os\nos.replace("a", "b")\nos.getpid()',
+}
+
+
+@pytest.mark.parametrize('source', _banned_sources.values(), ids=list(_banned_sources))
+def test_the_checker_finds_what_it_forbids(source: str) -> None:
+    """The walk is only worth running if it fails on each thing the guarantee forbids."""
+    assert violations(source)
+
+
+@pytest.mark.parametrize('source', _clean_sources.values(), ids=list(_clean_sources))
+def test_the_checker_passes_what_is_allowed(source: str) -> None:
+    """Allowed imports and look-alikes (`re.compile`, `os.replace`) are not flagged."""
+    assert not violations(source)
+
+
+def test_no_module_imports_or_calls_what_the_audit_forbids() -> None:
+    """Guarantee 1: every module of the package uses only the listed imports and none of the banned calls."""
+    modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
+    assert {module.stem for module in modules} >= {'api', 'cli', 'commands', 'port', 'rtl1', 'session'}
+    assert {module.name: violations(module.read_text(encoding='utf-8')) for module in modules} == {
+        module.name: [] for module in modules
+    }
+
+
+_driven = {
+    'ver': [],
+    'profile': [],
+    'input': [],
+    'output': [],
+    'osd': [],
+    'ls': ['/'],
+    'stat': [MENU],
+    'get': [MENU],
+    'struct': [],
+    'remote': ['menu'],
+    'load': ['DV1/MENU.rt4'],
+    'wake': [],
+    'status': [],
+}
+
+
+def test_every_subcommand_is_driven_below() -> None:
+    """A subcommand added to the parser must be added to the table that drives it."""
+    assert set(_driven) == subcommands()
+
+
+def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """Guarantee 2 and 3: the first word of every line sent is a wire word, and frames are acknowledgements or aborts."""
+    rt4k.replies['ls /'] = [line for line in rt4k.replies['ls /'] if 'baud' not in line]
+    rt4k.files[MENU] = bytes(range(256)) * 12
+    rt4k.faults.stall_after = 1
+    for name, args in _driven.items():
+        cli.main([name, *args])
+    cli.main(['get', MENU, '-o', str(tmp_path / 'out.bin')])
+    words = {line.split()[0] for line in rt4k.lines if line.strip()}
+    assert words and words <= commands.wire_words()
+    kinds = {frame.kind for frame in rt4k.frames}
+    assert rtl1.TYPE_ACK in kinds and kinds <= {rtl1.TYPE_ACK, rtl1.TYPE_ABORT}
+    assert port.lock_holder() is None
