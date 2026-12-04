@@ -5,11 +5,14 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from typing import Callable
 
 import pytest
 
 from party_line import api
+from party_line import commands
 from party_line import port
+from party_line import rtl1
 from party_line import session
 from tests.fake_rt4k import FakeRT4K
 
@@ -184,3 +187,210 @@ def test_a_session_without_a_warning_has_none(rt4k: FakeRT4K) -> None:
     """No warning and no notes leave the field unset."""
     assert rt4k.running
     assert api.with_session('custom', 0, lambda _link: api.Result('custom', True)).warning is None
+
+
+def _fds() -> int:
+    """How many descriptors this process has open."""
+    return len(os.listdir('/proc/self/fd'))
+
+
+def _no_lock() -> None:
+    """Assert that nobody holds the port: not this process, and not a directory left behind."""
+    assert port.lock_holder() is None
+    assert not os.path.exists(port.LOCK)
+
+
+def _code(result: api.Result) -> str:
+    """The error code of a failed Result."""
+    assert result.ok is False and result.error is not None
+    return result.error['code']
+
+
+def _fault(name: str) -> Callable[[FakeRT4K], None]:
+    """A setup that turns one of the fake's faults on."""
+
+    def setup(rt4k: FakeRT4K) -> None:
+        setattr(rt4k.faults, name, True)
+
+    return setup
+
+
+def _corrupt(rt4k: FakeRT4K) -> None:
+    """Make every attempt at a download end in a digest that does not match."""
+    rt4k.faults.corrupt_sha = session.WINDOW_ATTEMPTS
+
+
+def _firmware(version: str) -> Callable[[FakeRT4K], None]:
+    """A setup that makes the unit report this firmware."""
+
+    def setup(rt4k: FakeRT4K) -> None:
+        rt4k.firmware = version
+
+    return setup
+
+
+def _reply(wire: str, lines: list[str]) -> Callable[[FakeRT4K], None]:
+    """A setup that changes what the unit answers to one line."""
+
+    def setup(rt4k: FakeRT4K) -> None:
+        rt4k.replies[wire] = lines
+
+    return setup
+
+
+_failure_cases: dict[str, dict[str, Any]] = {
+    'unplugged': {'setup': _fault('eio'), 'args': ['ver'], 'code': api.IO, 'unplugged': 1},
+    'silent': {'setup': _fault('silent'), 'args': ['ver'], 'code': api.NO_REPLY},
+    'old_firmware': {'setup': _firmware('1.74.0'), 'args': ['ver'], 'code': api.UNSUPPORTED},
+    'babbling': {'setup': _fault('babble'), 'args': ['ver'], 'code': api.PROTOCOL},
+    'refused': {
+        'setup': _reply('remote menu', ['[COM] Bad Command: remote menu']),
+        'args': ['remote', 'menu'],
+        'code': api.REFUSED,
+    },
+    'missing': {
+        'setup': _reply('stat /gone', ['[COM] stat err=2 NOSUCH']),
+        'args': ['stat', '/gone'],
+        'code': api.REFUSED,
+    },
+    'missing_download': {'setup': lambda rt4k: None, 'args': ['get', '/gone'], 'code': api.REFUSED},
+    'unplugged_in_a_download': {'setup': _fault('eio'), 'args': ['get', MENU], 'code': api.IO, 'unplugged': 1},
+    'corrupt_download': {'setup': _corrupt, 'args': ['osd'], 'code': api.PROTOCOL},
+}
+
+
+@pytest.mark.parametrize('case', _failure_cases.values(), ids=list(_failure_cases))
+def test_every_failure_is_a_result_and_leaves_nothing_behind(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """The unit's faults give their own code, no traceback, no lock, and no descriptor left open.
+
+    An unplugged unit also closes the fake's own end of the pty, which is the one descriptor fewer.
+    """
+    case['setup'](rt4k)
+    before = _fds()
+    result = api.run(*case['args'])
+    assert _code(result) == case['code']
+    assert result.error is not None and result.error['message']
+    assert json.loads(result.to_json())['error']['code'] == case['code']
+    _no_lock()
+    assert _fds() == before - case.get('unplugged', 0)
+
+
+def test_a_refusal_keeps_what_the_unit_said(rt4k: FakeRT4K) -> None:
+    """The reply's lines are `raw` and its key=value fields are `data`."""
+    rt4k.replies['remote menu'] = ['[COM] Bad Command: key=menu']
+    result = api.run('remote', 'menu')
+    assert (_code(result), result.raw, result.data) == (api.REFUSED, ['Bad Command: key=menu'], {'key': 'menu'})
+
+
+def test_a_missing_file_keeps_the_units_words(rt4k: FakeRT4K) -> None:
+    """The unit's `NOSUCH` is a refusal whose fields are in `data`."""
+    rt4k.replies['stat /gone'] = ['[COM] stat err=2 NOSUCH']
+    result = api.run('stat', '/gone')
+    assert (_code(result), result.raw, result.data) == (api.REFUSED, ['stat err=2 NOSUCH'], {'err': '2'})
+
+
+def test_a_refused_transfer_has_no_fields(rt4k: FakeRT4K) -> None:
+    """A read the unit cannot open says so in words and has nothing to put in `data`."""
+    result = api.run('get', '/gone')
+    assert (_code(result), result.data) == (api.REFUSED, {})
+    assert result.raw == ['get err: cannot open /gone'] and rt4k.files == {}
+
+
+def test_no_unit_is_not_found() -> None:
+    """With no RT4K port at all the result says so, and nothing is held."""
+    result = api.run('ver')
+    assert (_code(result), result.error is not None and 'not plugged in' in result.error['message']) == (
+        api.NOT_FOUND,
+        True,
+    )
+    _no_lock()
+
+
+def test_a_line_that_refuses_a_speed_is_io(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The port module's own error is an io failure, and the descriptor is closed."""
+    assert rt4k.running
+    before = _fds()
+
+    def refuse(_fd: int, rate: int) -> None:
+        raise port.PortError(f'cannot set {rate} baud')
+
+    monkeypatch.setattr(port, 'set_baud', refuse)
+    assert _code(api.run('ver')) == api.IO
+    assert _fds() == before
+    _no_lock()
+
+
+_invalid_cases = {
+    'a_path_that_climbs': {'args': ['stat', '/a/../b'], 'kwargs': {}},
+    'a_key_that_is_not_one': {'args': ['remote', 'rm -rf'], 'kwargs': {}},
+    'an_argument_for_a_command_without': {'args': ['ver', 'x'], 'kwargs': {}},
+    'a_missing_argument': {'args': ['load'], 'kwargs': {}},
+    'a_negative_offset': {'args': ['get', MENU], 'kwargs': {'offset': -1}},
+    'a_range_past_the_end': {'args': ['get', MENU], 'kwargs': {'offset': 0x4000000, 'length': 1}},
+    'a_length_that_is_not_a_number': {'args': ['get', MENU], 'kwargs': {'length': 'x'}},
+}
+
+
+@pytest.mark.parametrize('case', _invalid_cases.values(), ids=list(_invalid_cases))
+def test_an_argument_that_is_not_safe_never_touches_the_lock_or_the_port(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]
+) -> None:
+    """The check comes before the lock: nothing is taken, nothing is opened, nothing is sent."""
+
+    def taken(_wait_s: float) -> bool:
+        raise AssertionError('the lock was taken for an invalid argument')
+
+    monkeypatch.setattr(port, 'take_lock', taken)
+    result = api.run(*case['args'], **case['kwargs'])
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+
+
+def test_an_argument_the_session_finds_unsafe_is_invalid_too(rt4k: FakeRT4K) -> None:
+    """A ValidationError raised under the lock is the same code, and the lock goes."""
+    assert rt4k.running
+
+    def act(_link: session.Session) -> api.Result:
+        raise commands.ValidationError('not safe')
+
+    assert _code(api.with_session('custom', 0, act)) == api.INVALID_ARGUMENT
+    _no_lock()
+
+
+def test_ctrl_c_passes_through_and_the_lock_goes(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KeyboardInterrupt is not an error to report: it propagates, with the port closed and the lock released."""
+    assert rt4k.running
+    before = _fds()
+
+    def interrupted(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(session.Session, 'send', interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        api.run('ver')
+    _no_lock()
+    assert _fds() == before
+
+
+def test_ctrl_c_in_a_download_aborts_it_and_the_next_run_finds_the_unit(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Interrupted after the first frame is acknowledged: an abort frame is sent, the lock goes, and a later run works."""
+    write = getattr(session.Session, '_write')
+    acked = []
+
+    def interrupting(link: session.Session, data: bytes) -> None:
+        if data[:2] == rtl1.MAGIC and not acked:
+            acked.append(data)
+            raise KeyboardInterrupt
+        write(link, data)
+
+    monkeypatch.setattr(session.Session, '_write', interrupting)
+    with pytest.raises(KeyboardInterrupt):
+        api.run('osd')
+    monkeypatch.setattr(session.Session, '_write', write)
+    _no_lock()
+    assert [frame.kind for frame in rt4k.frames] == [rtl1.TYPE_ABORT]
+    assert api.run('ver').ok is True
+    assert rt4k.rate == session.RUN_BAUD
+    _no_lock()

@@ -19,10 +19,32 @@ from party_line import port
 from party_line import session
 
 BUSY = 'busy'
+INVALID_ARGUMENT = 'invalid_argument'
+IO = 'io'
 LOCK_WAIT_S = 90.0
+NO_REPLY = 'no_reply'
+NOT_FOUND = 'not_found'
+PROTOCOL = 'protocol'
+REFUSED = 'refused'
 SCHEMA = 1
+UNSUPPORTED = 'unsupported'
+VERIFY = 'verify_failed'
 
 Action = Callable[[session.Session], 'Result']
+
+# What each failure is called; a subclass comes before its parent.
+_CODES = (
+    (commands.ValidationError, INVALID_ARGUMENT),
+    (port.NotFoundError, NOT_FOUND),
+    (session.NoReplyError, NO_REPLY),
+    (session.MissingError, REFUSED),
+    (session.RefusedError, REFUSED),
+    (session.UnsupportedError, UNSUPPORTED),
+    (session.SessionError, PROTOCOL),
+    (port.PortError, IO),
+    (OSError, IO),
+)
+_FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 
 
 @dataclass
@@ -94,20 +116,55 @@ def _busy(name: str) -> Result:
     return Result(name, False, error={'code': BUSY, 'message': message})
 
 
-def _converse(action: Action) -> Result:
-    """Find the unit, run the action on it and close the port, whatever happens."""
+def _check(command: commands.Command, value: Optional[str], offset: int, length: Optional[int]) -> None:
+    """Refuse an argument or range that is not safe to send, before anything is opened.
+
+    Raises:
+        commands.ValidationError: If it is not.
+    """
+    if command.kind != commands.KIND_RANGED:
+        command.render(value)
+        return
+    command.render(value, offset=offset, length=session.WINDOW if length is None else length)
+    if length is not None and offset + length > commands.MAX_FIELD_NUMBER:
+        raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+
+
+def _converse(name: str, action: Action) -> Result:
+    """Find the unit, run the action on it and close the port, whatever happens.
+
+    Anything the unit, the port or the arguments can cause becomes a failed Result; anything else, Ctrl-C
+    included, passes through once the port is closed.
+    """
     link: Optional[session.Session] = None
     said: list[str] = []
     try:
         link, warning = session.connect()
         said = [warning] if warning else []
         result = action(link)
+    except _FAILURES as error:
+        result = _failure(name, error)
     finally:
         if link is not None:
             said.extend(link.notes)
             link.close()
     result.warning = '; '.join(said) or None
     return result
+
+
+def _failure(name: str, error: Exception) -> Result:
+    """The Result for a failure: its code, its message, and what the unit said, if it said anything."""
+    code = next(code for kind, code in _CODES if isinstance(error, kind))
+    raw = _said(error)
+    data = commands.parse_fields(raw) if code == REFUSED else {}
+    return Result(name, False, data, raw, {'code': code, 'message': str(error)})
+
+
+def _said(error: Exception) -> list[str]:
+    """The lines the unit said that led to a failure: its refusal, or its report that a file is missing."""
+    if isinstance(error, session.RefusedError):
+        return list(error.lines)
+    return [str(error)] if isinstance(error, session.MissingError) else []
 
 
 def run(
@@ -127,7 +184,8 @@ def run(
         length: How many bytes a file read returns at most, None for the whole file; only `get` uses it.
 
     Returns:
-        The Result.
+        The Result: its `error` has the code of whatever went wrong. An argument that is not safe to send is
+        `invalid_argument` before the lock or the port is touched.
 
     Raises:
         KeyError: If the name is not a command one may run; a mistake in the program, never the unit's doing.
@@ -135,6 +193,10 @@ def run(
     command = commands.BY_NAME[name]
     if command.internal:
         raise KeyError(name)
+    try:
+        _check(command, value, offset, length)
+    except commands.ValidationError as error:
+        return _failure(name, error)
     return with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
 
 
@@ -147,11 +209,13 @@ def with_session(name: str, wait_s: float, action: Action) -> Result:
         action: Does the work on the open session.
 
     Returns:
-        The action's Result, or the one for a port that stays busy.
+        The action's Result, or a failed one: `busy` for a port that stays in use, and for whatever the unit, the
+        port or the action's own arguments cause, the code of that failure. Ctrl-C and other interrupts pass
+        through, with the lock released and the port closed.
     """
     if not port.take_lock(wait_s):
         return _busy(name)
     try:
-        return _converse(action)
+        return _converse(name, action)
     finally:
         port.drop_lock()
