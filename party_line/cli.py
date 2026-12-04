@@ -1,0 +1,81 @@
+"""The `rt4k` command line: one subcommand for each command that may be run, over the API's one result shape."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from typing import Optional
+
+from party_line import api
+from party_line import commands
+
+EXIT_CODES = {
+    api.BUSY: 2,
+    api.INVALID_ARGUMENT: 2,
+    api.IO: 2,
+    api.NO_REPLY: 1,
+    api.NOT_FOUND: 2,
+    api.PROTOCOL: 1,
+    api.REFUSED: 1,
+    api.UNSUPPORTED: 2,
+    api.VERIFY: 1,
+}
+PROG = 'rt4k'
+STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
+
+
+def _emit(result: api.Result, as_json: bool) -> None:
+    """Print a Result: JSON on one line, or the reply as text with an error and any warning on stderr."""
+    if result.warning:
+        print(f'{PROG}: warning: {result.warning}', file=sys.stderr)
+    if as_json:
+        print(result.to_json())
+    elif result.error is not None:
+        print(f'{PROG}: {result.error["code"]}: {result.error["message"]}', file=sys.stderr)
+    elif result.command == 'get':
+        sys.stdout.buffer.write(result.content)
+        sys.stdout.buffer.flush()
+    else:
+        lines = result.data['rows'] if result.command == 'osd' else result.raw
+        if lines:
+            print('\n'.join(lines))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The argument parser: a subcommand for every command that may be run, and `status`.
+
+    Returns:
+        The parser `main` uses.
+    """
+    parser = argparse.ArgumentParser(prog=PROG, description='Control a RetroTINK 4K over its USB serial port.')
+    parser.add_argument('--json', action='store_true', help='print the result as one line of JSON')
+    subparsers = parser.add_subparsers(dest='command', metavar='COMMAND', required=True)
+    for command in commands.COMMANDS:
+        if not command.internal:
+            sub = subparsers.add_parser(command.name, help=command.help, description=command.help)
+            if command.arg is not None:
+                sub.add_argument('value', metavar=command.arg)
+    subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
+    return parser
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    """Run one command and print its result.
+
+    Args:
+        argv: The arguments after the program name; None takes them from the process.
+
+    Returns:
+        0 on success, else the exit code for the failure's error code (EXIT_CODES); 2 for arguments argparse
+        rejects.
+    """
+    try:
+        args = build_parser().parse_args(argv)
+    except SystemExit as stop:
+        return stop.code if isinstance(stop.code, int) else 2
+    if args.command == 'status':
+        result = api.status(api.LOCK_WAIT_S)
+    else:
+        result = api.run(args.command, getattr(args, 'value', None), wait_s=api.LOCK_WAIT_S)
+    _emit(result, args.json)
+    return 0 if result.error is None else EXIT_CODES[result.error['code']]
