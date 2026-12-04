@@ -1,0 +1,50 @@
+"""What the unit's firmware version allows.
+
+Pure functions and constants, no I/O: version parsing, the minimum versions
+for the features that need one, and the firmware the settings layout was
+measured on.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+MAX_PART_DIGITS = 9
+MAX_PARTS = 4
+MIN_PARTS = 2
+MIN_READ = (1, 75, 0)
+MIN_SHOT = (1, 99, 9)
+
+
+def _at_least(firmware: str, minimum: tuple[int, ...]) -> bool:
+    """Whether a version string parses and is not older than the minimum; a missing part counts as zero."""
+    version = parse_version(firmware)
+    if version is None:
+        return False
+    return version + (0,) * (MAX_PARTS - len(version)) >= minimum + (0,) * (MAX_PARTS - len(minimum))
+
+
+def parse_version(text: str) -> Optional[tuple[int, ...]]:
+    """Parse a dotted firmware version.
+
+    Args:
+        text: A version such as '1.99.21'.
+
+    Returns:
+        The numeric parts, or None unless there are two to four parts, each of one to nine ASCII digits.
+    """
+    parts = text.split('.')
+    plain = MIN_PARTS <= len(parts) <= MAX_PARTS and all(
+        part.isascii() and part.isdecimal() and len(part) <= MAX_PART_DIGITS for part in parts
+    )
+    return tuple(int(part) for part in parts) if plain else None
+
+
+def supports_reads(firmware: str) -> bool:
+    """Whether this firmware can serve the read commands; an unparseable version cannot."""
+    return _at_least(firmware, MIN_READ)
+
+
+def supports_shot(firmware: str) -> bool:
+    """Whether this firmware can take a screenshot; an unparseable version cannot."""
+    return _at_least(firmware, MIN_SHOT)
