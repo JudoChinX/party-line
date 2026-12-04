@@ -392,6 +392,7 @@ COMMANDS = (
         'PATH',
         validate_readable_path,
     ),
+    Command('struct', 'struct', KIND_TEXT, "The layout of the unit's settings block.", parse_fields),
     Command(
         'remote',
         'remote {}',
