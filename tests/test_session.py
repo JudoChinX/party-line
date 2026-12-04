@@ -94,7 +94,7 @@ def test_a_command_that_fails_validation_sends_nothing(rt4k: FakeRT4K, link: ses
 
 def test_a_command_that_is_not_text_is_not_sent_as_text(rt4k: FakeRT4K, link: session.Session) -> None:
     """Downloads have their own methods; send refuses them before the tty is touched."""
-    with pytest.raises(ValueError, match='not a text command'):
+    with pytest.raises(ValueError, match='not a text or listing command'):
         link.send(commands.BY_NAME['osd'])
     assert rt4k.written == b''
 
@@ -370,4 +370,66 @@ def test_a_unit_that_will_not_switch_is_an_error_and_the_speed_is_unchanged(
     _faster(monkeypatch, 100)
     with pytest.raises(session.SessionError, match='would not switch'):
         link.transfer(lambda: pytest.fail('the work must not run'))
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+LS = commands.BY_NAME['ls']
+
+
+def _quiet(rt4k: FakeRT4K, wire: str) -> list[str]:
+    """The captured reply to a wire line without the baud handshake lines the capture happened to include."""
+    return [line for line in rt4k.replies[wire] if 'baud' not in line]
+
+
+def test_a_listing_is_read_at_transfer_speed(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The captured root listing has 53 entries, none cut off, and the line is back at 2 M afterwards."""
+    rt4k.replies['ls /'] = _quiet(rt4k, 'ls /')
+    reply = link.send(LS, '/')
+    parsed = LS.parse(reply.lines)
+    assert (parsed['count'], parsed['truncated']) == (53, False)
+    assert reply.lines[-1] == 'ls end 53'
+    assert rt4k.lines == ['baud 1000000', 'baud ok', 'ls /', 'baud 2000000', 'baud ok']
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_listing_the_unit_cut_short_says_so(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The unit's `ls truncated` line, added before `ls end`, is kept and reported."""
+    lines = _quiet(rt4k, 'ls /')
+    rt4k.replies['ls /'] = [*lines[:-1], '[COM] ls truncated 512', lines[-1]]
+    parsed = LS.parse(link.send(LS, '/').lines)
+    assert (parsed['count'], parsed['truncated']) == (53, True)
+
+
+def test_a_listing_the_unit_refuses_is_refused(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`ls err` and `Bad Command` both refuse, with the line the unit sent."""
+    rt4k.replies['ls /gone'] = ['[COM] ls err=2 NOSUCH']
+    with pytest.raises(session.RefusedError) as caught:
+        link.send(LS, '/gone')
+    assert caught.value.lines == ['ls err=2 NOSUCH']
+    with pytest.raises(session.RefusedError) as caught:
+        link.send(LS, '/other')
+    assert caught.value.lines == ['Bad Command: ls /other']
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_listing_that_never_ends_is_an_error(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Entries with no `ls end` are not a whole listing."""
+    monkeypatch.setattr(session, '_LISTING_FIRST_S', 0.3)
+    monkeypatch.setattr(session, '_LISTING_IDLE_S', 0.3)
+    rt4k.replies['ls /half'] = ['[COM] ent t=F sz=1 mt=1 nm=a']
+    with pytest.raises(session.SessionError, match='ls end'):
+        link.send(LS, '/half')
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_listing_with_no_reply_is_no_reply(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Silence at the transfer speed is NoReplyError, and the line comes back."""
+    monkeypatch.setattr(session, '_LISTING_FIRST_S', 0.2)
+    rt4k.replies['ls /quiet'] = []
+    with pytest.raises(session.NoReplyError):
+        link.send(LS, '/quiet')
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
