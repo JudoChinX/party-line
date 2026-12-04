@@ -50,6 +50,7 @@ _MAX_NONCE = 0xFFFF
 _MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
 _NONCE = re.compile(r'0[xX]([0-9a-fA-F]{1,8})')
 _POLL_S = 0.2
+_PREFIXES = tuple(prefix.encode('latin-1') for prefix in REPLY_PREFIXES)
 _READ_BYTES = 65536
 _READY = re.compile(r'(\w+) ready .*')
 _READY_S = 2.0
@@ -325,7 +326,7 @@ class Session:
         self.notes: list[str] = []
         self._buffer = b''
         self._fd = fd
-        self._owed = 0
+        self._echoed = False
         self._pos = 0
 
     def _abort(self, nonce: int, seq: int) -> None:
@@ -388,7 +389,7 @@ class Session:
             self._read(end - _now())
         self._buffer = b''
         self._pos = 0
-        self._owed = 0
+        self._echoed = False
 
     def _exchange(
         self,
@@ -513,7 +514,6 @@ class Session:
         text = None
         more = True
         while text is None and more:
-            self._skip_owed()
             end = self._buffer.find(b'\n', self._pos)
             raw = self._buffer[self._pos : end if end >= 0 else len(self._buffer)]
             if len(raw) > _MAX_LINE_BYTES:
@@ -523,9 +523,13 @@ class Session:
                 self._pos = end + 1
                 text = _clean(raw) or None
                 if text is not None and _is_abort_echo(text):
-                    # A line feed inside the echoed frame cut it short; the rest of the frame follows.
-                    self._owed = max(0, rtl1.HEADER_LENGTH + rtl1.CRC_LENGTH - (len(raw) - raw.find(rtl1.MAGIC) + 1))
+                    # The echo's length is not known, and a line feed in the frame can cut it short: the next
+                    # line, if it is not a reply, is its tail.
+                    self._echoed = True
                     text = None
+                elif text is not None and self._echoed:
+                    self._echoed = False
+                    text = None if not raw.startswith(_PREFIXES) else text
         return text
 
     def _ranged(
@@ -602,12 +606,6 @@ class Session:
             self._negotiate(RUN_BAUD)
         except (OSError, port.PortError, SessionError) as error:
             self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
-
-    def _skip_owed(self) -> None:
-        """Drop the bytes still due of an abort frame the unit echoed, which a line feed in the frame split."""
-        taken = min(self._owed, len(self._buffer) - self._pos)
-        self._pos += taken
-        self._owed -= taken
 
     def _ver(self) -> dict[str, str]:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
