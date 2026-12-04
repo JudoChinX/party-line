@@ -70,6 +70,12 @@ class Faults:
         window_offset: When set, a ranged `get`'s ready line says the window starts here.
         stall_after: When set, the next transfer stops sending after this many frames, once.
         corrupt_sha: How many of the next transfers end with a digest that does not match their data.
+        bad_nonce: When set, a ready line carries this text as its nonce, or none at all when it is empty, while
+            the frames keep the real one.
+        seq_gap: When true the second frame of a transfer carries a sequence number one too high.
+        bad_crc: When true the second frame of a transfer has a damaged checksum.
+        trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
+        ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
     """
 
     confirm: bool = True
@@ -79,6 +85,11 @@ class Faults:
     window_offset: Optional[int] = None
     stall_after: Optional[int] = None
     corrupt_sha: int = 0
+    bad_nonce: Optional[str] = None
+    seq_gap: bool = False
+    bad_crc: bool = False
+    trickle: bool = False
+    ignore_length: bool = False
 
 
 @dataclass
@@ -192,6 +203,15 @@ class FakeRT4K:
             self.faults.corrupt_sha -= 1
             last = frames[-1]
             frames = [*frames[:-1], rtl1.Frame(last.nonce, last.kind, last.seq, bytes(len(last.payload)), True)]
+        if self.faults.seq_gap and len(frames) > 1:
+            gapped = frames[1]
+            frames = [
+                frames[0],
+                rtl1.Frame(gapped.nonce, gapped.kind, gapped.seq + 1, gapped.payload, True),
+                *frames[2:],
+            ]
+        if self.faults.bad_nonce is not None:
+            ready = re.sub(r' nonce=\S+', f' nonce={self.faults.bad_nonce}' if self.faults.bad_nonce else '', ready)
         self._send_state = _Send(nonce, frames)
         self._send(f'{ready}\n'.encode('latin-1'))
         self._next_frame()
@@ -250,12 +270,18 @@ class FakeRT4K:
     def _next_frame(self) -> None:
         """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
         state = self._send_state
-        if state is not None and state.sent == self.faults.stall_after:
+        stalled = state is not None and state.sent == self.faults.stall_after
+        if stalled:
             self.faults.stall_after = None
+        if state is not None and (stalled or self.faults.trickle):
+            pass  # nothing more is sent; the client has to give up
         elif state is not None and state.sent < len(state.frames):
             frame = state.frames[state.sent]
             state.sent += 1
-            self._send(rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload))
+            data = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
+            if self.faults.bad_crc and state.sent == 2:
+                data = data[:-1] + bytes([data[-1] ^ 0xFF])
+            self._send(data)
         else:
             self._send_state = None
 
@@ -278,6 +304,8 @@ class FakeRT4K:
     def _serve(self) -> None:
         """The responder thread: read, record, answer, until stopped."""
         while not self._stop.is_set():
+            if self.faults.trickle and self._send_state is not None:
+                self._send(b'\x00')
             if select.select([self._master], [], [], POLL_S)[0]:
                 data = os.read(self._master, 65536)
                 self.written += data
@@ -291,7 +319,7 @@ class FakeRT4K:
         """Answer a ranged `get` from the files: one window, or the unit's error for a file that is not there."""
         if path in self.files:
             content = self.files[path]
-            data = content[offset : offset + length]
+            data = content[offset:] if self.faults.ignore_length else content[offset : offset + length]
             said = offset if self.faults.window_offset is None else self.faults.window_offset
             total = len(content) if self.faults.claim_total is None else self.faults.claim_total
             ready = f'{PREFIX}get ready off={said} len={len(data)} total={total} nonce=0x{NONCE:04X}'

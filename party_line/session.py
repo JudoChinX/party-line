@@ -24,6 +24,7 @@ from party_line import rtl1
 
 BAUD_REVERT_S = 5.3
 LADDER = (2000000, 1000000, 500000)
+MAX_FILE = 64 * 1024 * 1024
 MAX_REPLY_LINES = 1024
 MAX_REPLY_S = 30.0
 PACING_S = 0.03
@@ -267,6 +268,12 @@ def _stop(ready: dict[str, str], end: Optional[int]) -> int:
     return size if end is None else min(size, end)
 
 
+def _too_big(ready: dict[str, str]) -> Optional[str]:
+    """A reason to refuse a file the ready line says is larger than the package will take."""
+    size = _size(ready, 'total')
+    return f'the file is {size} bytes, over the {MAX_FILE} the package reads' if size > MAX_FILE else None
+
+
 def connect() -> tuple[Session, Optional[str]]:
     """Find the unit's port, open it and find the unit.
 
@@ -316,6 +323,27 @@ class Session:
         """Tell the unit to give up the transfer, then let what it already sent run out."""
         self._write(rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
         self._drain(_ABORT_DRAIN_S)
+
+    def _admit(self, ready: dict[str, str], screen: Optional[Callable[[dict[str, str]], Optional[str]]]) -> int:
+        """The nonce of a transfer the unit has announced, if the transfer is one to take.
+
+        A transfer that is refused or has no usable nonce is not taken; what the unit sends of it is let run
+        out, after an abort frame if the nonce allows one.
+
+        Raises:
+            RefusedError: If the screen finds a reason against the transfer.
+            SessionError: If the nonce is missing or does not fit in 16 bits.
+        """
+        try:
+            nonce = _nonce(ready)
+        except SessionError:
+            self._drain(_ABORT_DRAIN_S)
+            raise
+        reason = screen(ready) if screen is not None else None
+        if reason is not None:
+            self._abort(nonce, 0)
+            raise RefusedError(reason, [])
+        return nonce
 
     def _drain(self, timeout: float) -> None:
         """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
@@ -470,7 +498,9 @@ class Session:
         total = ''
         while stop is None or position < stop:
             want = WINDOW if end is None else min(WINDOW, end - position)
-            _, ready, data = self._window(command.render(path, offset=position, length=want), _expecting(position, end))
+            _, ready, data = self._window(
+                command.render(path, offset=position, length=want), _expecting(position, end), _too_big
+            )
             total = total or ready.get('total', '')
             stop = _stop(ready, end)
             data = data[: max(0, stop - position)]
@@ -523,7 +553,10 @@ class Session:
         return commands.parse_ver(lines)
 
     def _window(
-        self, wire: str, check: Optional[Callable[[dict[str, str], bytes], None]] = None
+        self,
+        wire: str,
+        check: Optional[Callable[[dict[str, str], bytes], None]] = None,
+        screen: Optional[Callable[[dict[str, str]], Optional[str]]] = None,
     ) -> tuple[str, dict[str, str], bytes]:
         """One acknowledged window: the command, its ready line and its checked bytes.
 
@@ -533,15 +566,18 @@ class Session:
             wire: The command to send.
             check: Looks at the ready line and the bytes of a window that arrived whole and raises _Retry if
                 they are not what was asked for.
+            screen: Looks at the ready line before any data is taken and gives a reason to refuse the transfer,
+                or None.
 
         Raises:
-            SessionError: If every attempt failed.
+            RefusedError: If the screen refuses the transfer; the unit has been told to stop.
+            SessionError: If every attempt failed, or the ready line has no usable nonce.
         """
         failure = ''
         for _ in range(WINDOW_ATTEMPTS):
             try:
                 line, ready = self._ready(wire)
-                data = self._frames(_nonce(ready))
+                data = self._frames(self._admit(ready, screen))
                 if check is not None:
                     check(ready, data)
                 return line, ready, data
