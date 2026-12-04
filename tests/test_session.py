@@ -926,3 +926,43 @@ def test_a_nonce_nobody_can_use_and_no_frame_sends_no_abort(
 def test_every_offset_in_the_largest_file_can_be_named_on_the_wire() -> None:
     """A read of a file up to MAX_FILE long never needs an offset the allowlist refuses."""
     assert session.MAX_FILE <= commands.MAX_FIELD_NUMBER
+
+
+def test_a_length_of_nothing_reads_nothing_and_does_not_touch_the_port(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Asking for no bytes is an empty reply, with no speed switch and no request."""
+    reply = link.fetch(GET, '/a.bin', 0, 0)
+    assert (reply.content, reply.ready) == (b'', {})
+    assert rt4k.written == b''
+
+
+_edge_cases = {
+    'at_the_end': {'offset': 3, 'length': None},
+    'past_the_end': {'offset': 10, 'length': None},
+    'past_the_end_with_a_length': {'offset': 10, 'length': 5},
+}
+
+
+@pytest.mark.parametrize('case', _edge_cases.values(), ids=_edge_cases.keys())
+def test_a_read_at_or_past_the_end_of_the_file_is_empty_with_its_total(
+    rt4k: FakeRT4K, link: session.Session, case: dict
+) -> None:
+    """The unit answers with an empty window and the size; that is an empty read, not an error."""
+    rt4k.files['/a.bin'] = b'abc'
+    reply = link.fetch(GET, '/a.bin', case['offset'], case['length'])
+    assert (reply.content, reply.ready) == (b'', {'total': '3'})
+    assert len(_gets(rt4k)) == 1
+
+
+def test_a_range_is_checked_against_the_wire_limit_before_the_port_is_touched(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The last offset the wire can name is allowed; one more byte of range is a ValidationError with nothing sent."""
+    monkeypatch.setattr(session, 'WINDOW', 4)
+    rt4k.files['/a.bin'] = b'abc'
+    top = commands.MAX_FIELD_NUMBER
+    assert link.fetch(GET, '/a.bin', top - 2, 2).content == b''
+    sent = len(rt4k.written)
+    for offset, length in ((top - 1, 2), (top + 1, None), (0, top + 1)):
+        with pytest.raises(commands.ValidationError):
+            link.fetch(GET, '/a.bin', offset, length)
+    assert len(rt4k.written) == sent
