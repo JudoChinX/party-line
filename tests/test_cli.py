@@ -49,7 +49,7 @@ EXPECTED_CODES = {
 }
 
 
-def _subcommands() -> set[str]:
+def subcommands() -> set[str]:
     """The names the parser takes as commands."""
     parser = cli.build_parser()
     actions = [action for action in getattr(parser, '_actions') if isinstance(action, argparse.Action)]
@@ -92,7 +92,7 @@ def _nothing(_rt4k: FakeRT4K) -> None:
 
 def test_the_subcommands_are_the_commands_that_may_be_run_and_status() -> None:
     """Internal rows have no subcommand; the others have one each."""
-    assert _subcommands() == SUBCOMMANDS
+    assert subcommands() == SUBCOMMANDS
 
 
 def test_the_exit_codes_cover_every_error_code() -> None:
