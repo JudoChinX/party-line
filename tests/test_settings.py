@@ -164,3 +164,126 @@ def test_a_busy_port_is_busy(rt4k: FakeRT4K) -> None:
         'message': f'the RT4K is in use by process {os.getppid()}',
     }
     assert rt4k.written == b''
+
+
+def _code(result: api.Result) -> Any:
+    """The error code of a Result, or None."""
+    return (result.error or {}).get('code')
+
+
+def test_a_write_pokes_applies_and_reads_back_in_that_order(rt4k: FakeRT4K) -> None:
+    """The wire order is struct, a poke for each pair, one apply, a peek for each pair; the block holds the bytes."""
+    bezel, bow = catalog.lookup(BEZEL), catalog.lookup(BOW)
+    result = settings.write([('bezel.style', 'pvm'), ('vertical_bow', '55')], 1.0)
+    assert (result.command, result.ok, result.error) == ('set', True, None)
+    assert result.data == {'settings': {BEZEL: 'PVM', BOW: '55'}}
+    assert result.raw == [f'{BEZEL} = PVM', f'{BOW} = 55']
+    assert _words(rt4k) == ['struct', 'poke', 'poke', 'apply', 'peek', 'peek']
+    assert [line for line in rt4k.lines if line.startswith(('poke', 'peek'))] == [
+        f'poke 0x{bezel.offset:x} 05',
+        f'poke 0x{bow.offset:x} {(-5).to_bytes(2, "little", signed=True).hex()}',
+        f'peek 0x{bezel.offset:x} 1',
+        f'peek 0x{bow.offset:x} 2',
+    ]
+    assert rt4k.block[bezel.offset] == 5
+    assert port.lock_holder() is None
+
+
+def test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings(rt4k: FakeRT4K) -> None:
+    """The read-back is the check: a unit that says ok and keeps nothing fails, and says what it holds."""
+    rt4k.faults.poke_sticks = False
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'verify_failed')
+    assert (result.error or {})['message'] == f'the unit did not keep: {BEZEL}, {BOW}'
+    assert result.data == {'settings': {BEZEL: 'Off', BOW: '60'}}
+    assert _words(rt4k) == ['struct', 'poke', 'poke', 'apply', 'peek', 'peek']
+
+
+def test_only_the_settings_that_did_not_stick_are_named(rt4k: FakeRT4K) -> None:
+    """A setting already at the value written is kept; the one that is not is named alone."""
+    _store(rt4k, BEZEL, 5)
+    rt4k.faults.poke_sticks = False
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    assert (result.error or {})['message'] == f'the unit did not keep: {BOW}'
+
+
+def test_a_garbled_read_back_is_verify_failed_never_an_exception(rt4k: FakeRT4K) -> None:
+    """A reply that is not the bytes counts as not kept, and the setting reads as unreadable."""
+    row = catalog.lookup(BEZEL)
+    rt4k.replies[f'peek 0x{row.offset:x} 1'] = ['[COM] garbage']
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'verify_failed')
+    assert result.data == {'settings': {BEZEL: None}}
+    assert result.raw == [f'{BEZEL} = unreadable']
+
+
+_nothing_sent = {
+    'an_invalid_second_value': [(BEZEL, 'PVM'), (BOW, 'abc')],
+    'an_out_of_range_second_value': [(BEZEL, 'PVM'), (BOW, '99999')],
+    'an_unknown_second_name': [(BEZEL, 'PVM'), ('nonsense', '1')],
+    'an_ambiguous_name': [(BEZEL, 'PVM'), ('advanced', '1')],
+    'a_label_for_a_number': [(BOW, 'PVM')],
+    'a_setting_named_twice': [(BEZEL, 'PVM'), ('bezel.style', 'Off')],
+    'no_pairs': [],
+}
+
+
+@pytest.mark.parametrize('pairs', _nothing_sent.values(), ids=list(_nothing_sent))
+def test_a_pair_that_does_not_fit_sends_nothing_at_all(rt4k: FakeRT4K, pairs: list[tuple[str, str]]) -> None:
+    """Every name and value is resolved and encoded first: not the port, the lock or one byte is touched."""
+    result = settings.write(pairs, 1.0)
+    assert (result.ok, _code(result)) == (False, 'invalid_argument')
+    assert rt4k.written == b'' and not os.path.exists(port.LOCK)
+
+
+@pytest.mark.parametrize('case', _unknown_layouts.values(), ids=list(_unknown_layouts))
+def test_a_write_on_an_unknown_layout_pokes_nothing(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """Only `struct` is sent after the firmware check, and the block is as it was."""
+    rt4k.replies['struct'] = case['struct']
+    rt4k.firmware = case['firmware']
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'unsupported')
+    assert _words(rt4k) == ['struct']
+    assert not any(rt4k.block)
+
+
+def test_a_write_past_the_layouts_poke_limit_pokes_nothing(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The limit is checked again against the layout that matched, before the first poke."""
+    short = firmware.Layout('1.99.21', STRUCT[len('[COM] ') :], 22876, 9653)
+    monkeypatch.setattr(firmware, 'LAYOUTS', (short,))
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'invalid_argument')
+    assert _words(rt4k) == ['struct'] and not any(rt4k.block)
+
+
+def test_a_refused_poke_ends_the_write_before_apply(rt4k: FakeRT4K) -> None:
+    """The unit's refusal is `refused`, and nothing is applied or read back."""
+    row = catalog.lookup(BOW)
+    rt4k.replies[f'poke 0x{row.offset:x} {(-5).to_bytes(2, "little", signed=True).hex()}'] = ['[COM] Bad Command: poke']
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'refused')
+    assert _words(rt4k) == ['struct', 'poke', 'poke'] and 'apply full' not in rt4k.lines
+
+
+def test_a_refused_apply_is_refused(rt4k: FakeRT4K) -> None:
+    """A `Bad Command` for apply is the unit saying no."""
+    rt4k.replies['apply full'] = ['[COM] Bad Command: apply full']
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'refused')
+    assert _words(rt4k) == ['struct', 'poke', 'apply']
+
+
+def test_an_apply_that_says_nothing_is_not_a_failure(rt4k: FakeRT4K) -> None:
+    """Its reply is engine state, not an acknowledgement: the read-back decides."""
+    rt4k.replies['apply full'] = []
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, result.error) == (True, None)
+    assert _words(rt4k) == ['struct', 'poke', 'apply', 'peek']
+
+
+def test_a_write_when_the_unit_goes_away_is_an_io_result(rt4k: FakeRT4K) -> None:
+    """A dead unit is `io` and the lock is released."""
+    rt4k.faults.eio = True
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'io')
+    assert port.lock_holder() is None

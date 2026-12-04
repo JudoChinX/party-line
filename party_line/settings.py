@@ -17,6 +17,9 @@ from party_line import session
 
 LIST = 'set list'
 READ = 'set get'
+WRITE = 'set'
+
+_NOT_A_VALUE = 'unreadable'
 
 
 def _checked(rows: list[catalog.Setting], layout: firmware.Layout) -> None:
@@ -31,6 +34,38 @@ def _checked(rows: list[catalog.Setting], layout: firmware.Layout) -> None:
     for row in rows:
         if row.offset + catalog.width(row) > layout.poke_limit:
             raise commands.ValidationError(f'{row.name} is past the poke limit {layout.poke_limit}')
+
+
+def _apply(link: session.Session) -> None:
+    """Tell the unit to apply its block.
+
+    The unit's reply to this is engine state, not an acknowledgement, so it is not checked and silence is not a
+    failure: the read-back is the check.
+    """
+    try:
+        link.send(commands.BY_NAME['apply'])
+    except session.NoReplyError:
+        pass
+
+
+def _encoded(pairs: list[tuple[str, str]]) -> tuple[list[catalog.Setting], list[bytes]]:
+    """The settings and the bytes to store in each, resolved and encoded before anything is sent.
+
+    Raises:
+        commands.ValidationError: If there are none, a name fits no setting or more than one, a setting is named
+            twice, or a value does not fit its setting.
+    """
+    rows: list[catalog.Setting] = []
+    stored: list[bytes] = []
+    for name, value in pairs:
+        row = catalog.lookup(name)
+        if row in rows:
+            raise commands.ValidationError(f'{row.name} is named twice')
+        rows.append(row)
+        stored.append(catalog.encode(row, value))
+    if not rows:
+        raise commands.ValidationError('no setting is named')
+    return rows, stored
 
 
 def _layout(link: session.Session) -> Optional[firmware.Layout]:
@@ -68,7 +103,7 @@ def _resolve(names: list[str]) -> list[catalog.Setting]:
     return rows
 
 
-def _shown(rows: list[catalog.Setting], values: list[str]) -> dict[str, str]:
+def _shown(rows: list[catalog.Setting], values: list[Optional[str]]) -> dict[str, Optional[str]]:
     """The settings' names to the values they were found to have."""
     return {row.name: value for row, value in zip(rows, values)}
 
@@ -143,3 +178,44 @@ def read(names: list[str], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
         )
 
     return api.with_session(READ, wait_s, act)
+
+
+def write(pairs: list[tuple[str, str]], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Set live settings and read each back.
+
+    Every name and value is resolved and encoded first; if any does not fit, nothing is sent. Then, in one
+    conversation: `struct` (the layout must be a known one), a `poke` for each pair, one `apply`, and a `peek`
+    for each pair, whose bytes must be the ones written.
+
+    Args:
+        pairs: (name, value) for each setting; a name may be given in full or by the end of the name, and may
+            appear once. A value is a label, in any case, or a number in the menu's units.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose `data` is {'settings': {name: value}} as read back, `raw` the lines `name = value`. A
+        value that is not what was written is `verify_failed`, naming the settings; a setting that reads back
+        as something other than a stored value has the value None in `data`. A `poke` the unit refuses ends the
+        command with `refused`: the pokes before it have been made but not applied.
+    """
+    try:
+        rows, stored = _encoded(pairs)
+    except commands.ValidationError as error:
+        return _refused(WRITE, error)
+
+    def act(link: session.Session) -> api.Result:
+        layout = _layout(link)
+        if layout is None:
+            return _unsupported(WRITE, link)
+        _checked(rows, layout)
+        for row, data in zip(rows, stored):
+            link.send(commands.BY_NAME['poke'], offset=row.offset, data=data.hex())
+        _apply(link)
+        found = [_peek(link, row) for row in rows]
+        values = [None if data is None else catalog.decode(row, data) for row, data in zip(rows, found)]
+        lines = [f'{row.name} = {_NOT_A_VALUE if value is None else value}' for row, value in zip(rows, values)]
+        wrong = [row.name for row, data, wanted in zip(rows, found, stored) if data != wanted]
+        error = {'code': api.VERIFY, 'message': f'the unit did not keep: {", ".join(wrong)}'} if wrong else None
+        return api.Result(WRITE, not wrong, {'settings': _shown(rows, values)}, lines, error)
+
+    return api.with_session(WRITE, wait_s, act)
