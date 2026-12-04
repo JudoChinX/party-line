@@ -76,6 +76,7 @@ class Faults:
         bad_crc: When true the second frame of a transfer has a damaged checksum.
         trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
         ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
+        eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
     """
 
     confirm: bool = True
@@ -90,6 +91,7 @@ class Faults:
     bad_crc: bool = False
     trickle: bool = False
     ignore_length: bool = False
+    eio: bool = False
 
 
 @dataclass
@@ -178,7 +180,10 @@ class FakeRT4K:
             while not self._stop.is_set():
                 self._send((f'{PREFIX}babble\n' * 64).encode('latin-1'))
         elif not self.faults.silent and not self._transfer(line):
-            self._send(self._reply(line))
+            if self.faults.eio:
+                self._unplug()
+            else:
+                self._send(self._reply(line))
 
     def _baud(self, line: str) -> list[str]:
         """The handshake: `baud <n>` switches the unit's speed at once and `baud ok` confirms it."""
@@ -214,7 +219,10 @@ class FakeRT4K:
             ready = re.sub(r' nonce=\S+', f' nonce={self.faults.bad_nonce}' if self.faults.bad_nonce else '', ready)
         self._send_state = _Send(nonce, frames)
         self._send(f'{ready}\n'.encode('latin-1'))
-        self._next_frame()
+        if self.faults.eio:
+            self._unplug()
+        else:
+            self._next_frame()
 
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
@@ -302,8 +310,8 @@ class FakeRT4K:
                 data = data[os.write(self._master, data) :]
 
     def _serve(self) -> None:
-        """The responder thread: read, record, answer, until stopped."""
-        while not self._stop.is_set():
+        """The responder thread: read, record, answer, until stopped or unplugged."""
+        while not self._stop.is_set() and self._master >= 0:
             if self.faults.trickle and self._send_state is not None:
                 self._send(b'\x00')
             if select.select([self._master], [], [], POLL_S)[0]:
@@ -337,6 +345,11 @@ class FakeRT4K:
         elif started and found is not None:
             self._serve_get(int(found.group(1)), int(found.group(2)), found.group(3))
         return started
+
+    def _unplug(self) -> None:
+        """Close the master end of the pty, so the client's reads fail with EIO."""
+        os.close(self._master)
+        self._master = -1
 
     def attach(self, dev: str, sys_tty: str) -> None:
         """Appear as the unit: a renamed node in dev and the sysfs entries find_tty reads.
