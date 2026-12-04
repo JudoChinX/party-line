@@ -17,8 +17,9 @@ from typing import Callable
 from typing import Optional
 
 DATA_FIELD = 'data'
-KIND_DOWNLOAD = 'download'
+KIND_ACKED = 'acked'
 KIND_LISTING = 'listing'
+KIND_RANGED = 'ranged'
 KIND_TEXT = 'text'
 LISTING_ENTRY = 'ent '
 LISTING_TRUNCATED = 'ls truncated'
@@ -307,7 +308,8 @@ class Command:
     Attributes:
         name: The CLI subcommand.
         wire: What is sent, with '{}' where the argument goes.
-        kind: KIND_TEXT, KIND_LISTING or KIND_DOWNLOAD.
+        kind: KIND_TEXT, KIND_LISTING, KIND_ACKED (one acknowledged download) or KIND_RANGED
+            (a file read window by window).
         help: One line for --help and the README.
         parse: Turns the reply into a result's data: reply lines for text and
             listing rows, (bytes, ready-line fields) for downloads. Pure.
@@ -362,7 +364,7 @@ COMMANDS = (
     Command('profile', 'prof get', KIND_TEXT, 'The profile currently loaded.', parse_fields),
     Command('input', 'input', KIND_TEXT, 'The selected input.', parse_input),
     Command('output', 'output', KIND_TEXT, 'The selected output.', parse_fields),
-    Command('osd', 'osd', KIND_DOWNLOAD, 'The on-screen menu, as text.', parse_osd),
+    Command('osd', 'osd -a', KIND_ACKED, 'The on-screen menu, as text.', parse_osd),
     Command(
         'ls',
         'ls {}',
@@ -373,16 +375,22 @@ COMMANDS = (
         validate_card_path,
     ),
     Command(
-        'stat', 'stat {}', KIND_TEXT, 'Size and time of a file on the card.', parse_fields, 'PATH', validate_card_path
+        'stat',
+        'stat {}',
+        KIND_TEXT,
+        'Size and time of a file on the card.',
+        parse_fields,
+        'PATH',
+        validate_readable_path,
     ),
     Command(
         'get',
-        'get -- {}',
-        KIND_DOWNLOAD,
+        'get -a -o {offset} -l {length} -- {}',
+        KIND_RANGED,
         'Copy a file from the card to stdout.',
         parse_file,
         'PATH',
-        validate_card_path,
+        validate_readable_path,
     ),
     Command(
         'remote',
