@@ -36,6 +36,7 @@ def _link(rt4k: FakeRT4K) -> Iterator[session.Session]:
     fd = port.open_tty(path)
     port.set_baud(fd, 2000000)
     opened = session.Session(fd)
+    opened.baud = session.RUN_BAUD
     yield opened
     opened.close()
 
@@ -302,3 +303,71 @@ def test_a_file_that_is_not_there_is_missing(rt4k: FakeRT4K, link: session.Sessi
     rt4k.replies['stat /gone.bin'] = ['[COM] stat err=2 NOSUCH']
     with pytest.raises(session.MissingError, match='NOSUCH'):
         link.send(commands.BY_NAME['stat'], '/gone.bin')
+
+
+def test_a_transfer_runs_at_transfer_speed_and_comes_back(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Both ends are at 1 M inside the bracket and at 2 M after it, each switch confirmed."""
+    inside = link.transfer(lambda: (rt4k.baud, rt4k.rate, link.baud))
+    assert inside == (session.TRANSFER_BAUD,) * 3
+    assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
+    assert rt4k.lines == ['baud 1000000', 'baud ok', 'baud 2000000', 'baud ok']
+    assert not link.notes
+
+
+def test_the_speed_comes_back_when_the_work_fails(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The work's own error passes through and the line is at run speed again."""
+
+    def fail() -> None:
+        raise KeyError('boom')
+
+    with pytest.raises(KeyError):
+        link.transfer(fail)
+    assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
+
+
+def test_a_failed_return_is_noted_and_does_not_replace_the_result(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The unit that will not confirm the climb stays at 1 M; the caller still gets the work's result."""
+
+    def work() -> str:
+        rt4k.confirm = False
+        return 'done'
+
+    assert link.transfer(work) == 'done'
+    assert len(link.notes) == 1
+    assert 'did not confirm 2000000' in link.notes[0]
+    assert (rt4k.baud, rt4k.rate, link.baud) == (session.TRANSFER_BAUD,) * 3
+
+
+def test_a_failed_return_does_not_hide_the_works_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """When both fail the caller sees the work's error."""
+
+    def work() -> None:
+        rt4k.confirm = False
+        raise KeyError('first')
+
+    with pytest.raises(KeyError, match='first'):
+        link.transfer(work)
+    assert len(link.notes) == 1
+
+
+def test_an_unconfirmed_switch_reverts_after_the_units_window_and_raises(
+    rt4k: FakeRT4K, link: session.Session, sleeps: list[float]
+) -> None:
+    """The unit takes its old speed back after its 5 s window; the session waits that out and does too."""
+    rt4k.confirm = False
+    with pytest.raises(session.SessionError, match='did not confirm 1000000'):
+        link.transfer(lambda: pytest.fail('the work must not run'))
+    assert session.BAUD_REVERT_S in sleeps
+    assert session.BAUD_REVERT_S > 5.0
+    assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
+
+
+def test_a_unit_that_will_not_switch_is_an_error_and_the_speed_is_unchanged(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No `baud switching` line: nothing was changed and nothing is reverted."""
+    rt4k.silent = True
+    _faster(monkeypatch, 100)
+    with pytest.raises(session.SessionError, match='would not switch'):
+        link.transfer(lambda: pytest.fail('the work must not run'))
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
