@@ -32,6 +32,8 @@ REMOTE_KEYS = frozenset(
     + [f'prof{number}' for number in range(1, 13)]
     + [f'res{number}' for number in range(1, 5)]
 )
+SCREENSHOT_DIR = '/screenshots/'
+SCREENSHOT_SUFFIX = '.png'
 SESSION_WORDS = frozenset(['baud'])
 
 Data = dict[str, Any]
@@ -238,6 +240,21 @@ def validate_profile_path(path: str) -> None:
         raise ValidationError(f'profile paths end in {PROFILE_SUFFIX}: {path!r}')
 
 
+def validate_readable_path(path: str) -> None:
+    """Accept a path the RT4K may be asked to read: a card path or a screenshot.
+
+    Args:
+        path: The path as typed, e.g. '/profile/DV1/SNES.rt4' or '/screenshots/snap 0.png'.
+
+    Raises:
+        ValidationError: If the path is neither.
+    """
+    try:
+        validate_card_path(path)
+    except ValidationError:
+        validate_screenshot_path(path)
+
+
 def validate_remote_key(key: str) -> None:
     """Accept only a documented remote-control button name.
 
@@ -249,6 +266,23 @@ def validate_remote_key(key: str) -> None:
     """
     if key not in REMOTE_KEYS:
         raise ValidationError(f'unknown remote key: {key!r}')
+
+
+def validate_screenshot_path(path: str) -> None:
+    """Accept only '/screenshots/<name>.png', a flat visible name that may hold spaces.
+
+    Args:
+        path: The path as typed, e.g. '/screenshots/snap 0.png'.
+
+    Raises:
+        ValidationError: If the path is unsafe to put on the wire.
+    """
+    _check_path(path)
+    name = path[len(SCREENSHOT_DIR) : -len(SCREENSHOT_SUFFIX)]
+    if not path.startswith(SCREENSHOT_DIR) or not path.lower().endswith(SCREENSHOT_SUFFIX):
+        raise ValidationError(f'screenshot paths are {SCREENSHOT_DIR}<name>{SCREENSHOT_SUFFIX}: {path!r}')
+    if not name or name.startswith('.') or '..' in name or _SEPARATORS.search(name):
+        raise ValidationError(f'screenshot names are flat and may not start with ".": {path!r}')
 
 
 @dataclass(frozen=True)
