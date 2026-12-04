@@ -324,6 +324,13 @@ class Session:
         self._write(rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
         self._drain(_ABORT_DRAIN_S)
 
+    def _abort_quietly(self, nonce: int, seq: int) -> None:
+        """Abort, and let go of a port that has broken meanwhile; the error that got us here is the one to report."""
+        try:
+            self._abort(nonce, seq)
+        except OSError:
+            pass
+
     def _admit(self, ready: dict[str, str], screen: Optional[Callable[[dict[str, str]], Optional[str]]]) -> int:
         """The nonce of a transfer the unit has announced, if the transfer is one to take.
 
@@ -402,14 +409,16 @@ class Session:
     def _frames(self, nonce: int) -> bytes:
         """Receive one window's frames, acknowledging each, and return its bytes once the SHA-256 agrees.
 
-        A window that stalls for STALL_S, takes longer than WINDOW_MAX_S or brings a bad frame is aborted: one
-        abort frame, and what the unit still sends is drained.
+        A window that stalls for STALL_S, takes longer than WINDOW_MAX_S, brings a bad frame or is interrupted
+        (Ctrl-C) is aborted: one abort frame, and what the unit still sends is drained. A port that has failed
+        is not written to.
 
         Args:
             nonce: The transfer's session number from the ready line.
 
         Raises:
             _Retry: If the window failed; the unit has been told to stop.
+            OSError: If the port fails.
         """
         receiver = _Receiver(nonce)
         decoder = rtl1.Decoder()
@@ -429,8 +438,10 @@ class Session:
                     if receiver.digest is None:
                         self._write(receiver.accept(frame))
                 pending = b''
-        except _Retry:
-            self._abort(nonce, receiver.seq)
+        except BaseException as error:
+            # Whatever ends the window, Ctrl-C included, the unit is told to stop sending; a broken port is not tried.
+            if not isinstance(error, OSError):
+                self._abort_quietly(nonce, receiver.seq)
             raise
         data = b''.join(receiver.chunks)
         if hashlib.sha256(data).digest() != receiver.digest:
@@ -509,13 +520,20 @@ class Session:
         return {'total': total}, b''.join(chunks)
 
     def _read(self, timeout: float) -> bytes:
-        """Whatever the port has within timeout seconds; empty if nothing came."""
+        """Whatever the port has within timeout seconds; empty if nothing came.
+
+        Raises:
+            OSError: If the port fails, or reports the end of the stream, which a port that has data to read
+                never does.
+        """
         data = b''
         if select.select([self._fd], [], [], max(0.0, timeout))[0]:
             try:
                 data = os.read(self._fd, _READ_BYTES)
             except BlockingIOError:
-                pass
+                return data
+            if not data:
+                raise OSError('the port reports end of file: the unit is gone')
         return data
 
     def _ready(self, wire: str) -> tuple[str, dict[str, str]]:

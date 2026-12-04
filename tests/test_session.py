@@ -813,3 +813,76 @@ def test_a_unit_that_sends_more_than_a_window_is_cut_off(
     with pytest.raises(session.SessionError, match='more than 262144 bytes'):
         link.fetch(GET, '/big.bin')
     assert len(_aborts(rt4k)) == session.WINDOW_ATTEMPTS
+
+
+def _interrupt_after_two_acks(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch, unconfirm: bool = False) -> None:
+    """Make the next read, once two frames have been acknowledged, raise Ctrl-C, once.
+
+    With unconfirm the unit also stops confirming speed switches from then on.
+    """
+    read = getattr(session.Session, '_read')
+    pressed: list[bool] = []
+
+    def interrupted(link: session.Session, timeout: float) -> bytes:
+        if len(rt4k.frames) >= 2 and not pressed:
+            pressed.append(True)
+            rt4k.faults.confirm = not unconfirm
+            raise KeyboardInterrupt
+        return read(link, timeout)
+
+    monkeypatch.setattr(session.Session, '_read', interrupted)
+
+
+def test_ctrl_c_in_the_middle_of_a_window_aborts_the_transfer(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The abort frame goes out, Ctrl-C still reaches the caller, and the unit is brought back to 2 M."""
+    _quicker(monkeypatch)
+    rt4k.files[MENU] = _profile()
+    _interrupt_after_two_acks(rt4k, monkeypatch)
+    with pytest.raises(KeyboardInterrupt):
+        link.fetch(GET, MENU)
+    _wait(lambda: len(_aborts(rt4k)) == 1)
+    assert [frame.nonce for frame in _aborts(rt4k)] == [0x5B16]
+    assert _aborts(rt4k)[0].seq >= 2
+    assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
+    assert not link.notes
+
+
+def test_the_next_connect_after_an_interrupt_finds_the_unit_ready(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even when the return to 2 M fails after Ctrl-C, the unit is left at 1 M for connect to restore."""
+    _quicker(monkeypatch)
+    rt4k.files[MENU] = _profile()
+    _interrupt_after_two_acks(rt4k, monkeypatch, unconfirm=True)
+    with pytest.raises(KeyboardInterrupt):
+        link.fetch(GET, MENU)
+    assert len(link.notes) == 1
+    link.close()
+    rt4k.faults.confirm = True
+    again, _ = session.connect()
+    try:
+        assert (again.baud, rt4k.rate) == (session.RUN_BAUD,) * 2
+    finally:
+        again.close()
+
+
+def test_a_unit_unplugged_mid_transfer_is_an_os_error_and_the_port_can_still_be_closed(
+    rt4k: FakeRT4K, link: session.Session
+) -> None:
+    """EIO is not hidden or turned into a hang; the caller can still close the port."""
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.eio = True
+    with pytest.raises(OSError):
+        link.fetch(GET, MENU)
+    link.close()
+    assert not _aborts(rt4k)
+
+
+def test_a_unit_unplugged_mid_command_is_an_os_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The same for a text command."""
+    rt4k.faults.eio = True
+    with pytest.raises(OSError):
+        link.send(VER)
+    link.close()
