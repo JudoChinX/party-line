@@ -683,7 +683,8 @@ class Session:
             command: The row to send; its kind must be KIND_RANGED.
             path: The file, as the row's validation accepts it.
             offset: Where to start reading.
-            length: How many bytes to read at most; None reads to the end of the file.
+            length: How many bytes to read at most; None reads to the end of the file, and 0 reads nothing
+                and does not touch the port.
 
         Returns:
             The bytes, and `total` (the file's size, as the unit wrote it) in `ready`.
@@ -696,9 +697,14 @@ class Session:
             RefusedError: If the unit refuses.
             SessionError: If a transfer fails.
         """
-        command.render(path, offset=offset, length=WINDOW if length is None else length)
+        span = WINDOW if length is None else length
+        command.render(path, offset=offset, length=span)
+        if length is not None and offset + length > commands.MAX_FIELD_NUMBER:
+            raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
         if command.kind != commands.KIND_RANGED:
             raise ValueError(f'{command.name} is not a ranged read')
+        if length == 0:
+            return Reply([])
         ready, data = self.transfer(lambda: self._ranged(command, path, offset, length))
         return Reply([], data, ready)
 
