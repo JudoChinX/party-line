@@ -130,7 +130,9 @@ _driven = {
     'load': ['DV1/MENU.rt4'],
     'wake': [],
     'status': [],
+    'set': ['get', 'bezel.style'],
 }
+_also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'vertical_bow', '55'], ['set', 'get', 'vertical_bow']]
 
 
 def test_every_subcommand_is_driven_below() -> None:
@@ -146,8 +148,36 @@ def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: 
     for name, args in _driven.items():
         cli.main([name, *args])
     cli.main(['get', MENU, '-o', str(tmp_path / 'out.bin')])
+    for args in _also_driven:
+        cli.main(args)
     words = {line.split()[0] for line in rt4k.lines if line.strip()}
     assert words and words <= commands.wire_words()
     kinds = {frame.kind for frame in rt4k.frames}
     assert rtl1.TYPE_ACK in kinds and kinds <= {rtl1.TYPE_ACK, rtl1.TYPE_ABORT}
     assert port.lock_holder() is None
+
+
+MEMORY_WORDS = frozenset(['peek', 'poke', 'apply'])
+MEMORY_MODULES = frozenset(['commands.py', 'settings.py'])
+
+
+def string_constants(source: str) -> set[str]:
+    """Every string literal in a source, docstrings and f-string parts included."""
+    return {
+        node.value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+    }
+
+
+def test_the_scan_sees_a_word_however_it_is_quoted() -> None:
+    """The scan below is only worth running if it sees a bare word in a call, a subscript or a docstring."""
+    source = '"""peek"""\nx = f("poke")\ny = z["apply"]'
+    assert string_constants(source) == {'peek', 'poke', 'apply'}
+
+
+def test_only_the_commands_table_and_the_settings_module_name_the_memory_commands() -> None:
+    """The words that reach the unit's memory are the string constants of two modules and no other."""
+    modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
+    named = {module.name for module in modules if MEMORY_WORDS & string_constants(module.read_text(encoding='utf-8'))}
+    assert named == MEMORY_MODULES
