@@ -184,7 +184,7 @@ def test_render_refuses_a_missing_field() -> None:
 _field_refuse_cases = {
     'string_offset': {'offset': '0', 'length': 64},
     'negative_offset': {'offset': -1, 'length': 64},
-    'offset_too_big': {'offset': 0x1000000, 'length': 64},
+    'offset_too_big': {'offset': 0x4000001, 'length': 64},
     'bool_length': {'offset': 0, 'length': True},
     'float_length': {'offset': 0, 'length': 1.5},
     'unknown_field': {'offset': 0, 'length': 64, 'extra': 1},
@@ -193,14 +193,22 @@ _field_refuse_cases = {
 
 @pytest.mark.parametrize('fields', list(_field_refuse_cases.values()), ids=list(_field_refuse_cases))
 def test_render_refuses_unsafe_fields(fields: dict[str, object]) -> None:
-    """Test only an int in 0..0xFFFFFF reaches the wire as offset or length, and no other name does."""
+    """Test only an int in 0..0x4000000 reaches the wire as offset or length, and no other name does."""
     with pytest.raises(commands.ValidationError):
         _peek.render(**fields)
 
 
+def test_a_field_can_name_any_offset_in_the_largest_file_the_session_reads() -> None:
+    """Test a ranged read can start at the last byte of a 64 MiB file."""
+    assert commands.MAX_FIELD_NUMBER == 64 * 1024 * 1024
+    assert _ranged.render('/a.rt4', offset=commands.MAX_FIELD_NUMBER - 1, length=1).endswith(
+        '-o 67108863 -l 1 -- /a.rt4'
+    )
+
+
 def test_render_takes_the_largest_field() -> None:
     """Test the top of the range is accepted."""
-    assert _peek.render(offset=0xFFFFFF, length=0xFFFFFF) == 'x 0xffffff 16777215'
+    assert _peek.render(offset=0x4000000, length=0x4000000) == 'x 0x4000000 67108864'
 
 
 _data_row = commands.Command('x', 'x {data}', commands.KIND_TEXT, 'A test row.', commands.parse_nothing)

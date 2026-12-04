@@ -24,7 +24,7 @@ KIND_TEXT = 'text'
 LISTING_ENTRY = 'ent '
 LISTING_TRUNCATED = 'ls truncated'
 MAX_DATA_BYTES = 64
-MAX_FIELD_NUMBER = 0xFFFFFF
+MAX_FIELD_NUMBER = 0x4000000
 MAX_NUMBER_DIGITS = 9
 MAX_OSD_ROWS = 256
 MAX_PATH_LENGTH = 200
@@ -427,7 +427,7 @@ class Command:
         Args:
             value: The argument, or None for commands that take none.
             **fields: Named parts of the wire text: offset and length (ints in
-                0..0xFFFFFF) and data (2-128 lower-case hex characters).
+                0..0x4000000) and data (2-128 lower-case hex characters).
 
         Returns:
             The wire text, without the trailing carriage return.
