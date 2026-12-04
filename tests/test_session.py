@@ -15,6 +15,7 @@ from party_line import commands
 from party_line import port
 from party_line import rtl1
 from party_line import session
+from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 SNAP = commands.BY_NAME['snap-status']
@@ -67,7 +68,8 @@ def test_a_refusal_ends_the_reply_at_once(rt4k: FakeRT4K, link: session.Session)
 
 def test_an_echoed_abort_frame_is_not_a_refusal(rt4k: FakeRT4K, link: session.Session) -> None:
     """The unit echoes a frame it did not want as a bad command; that is about the last transfer, not this command."""
-    rt4k.replies['snap'] = ['[COM] Bad Command: \xa5Z\x01\x02', '[COM] snap state 0 row 0 lost 0']
+    echo = rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3).decode('latin-1')
+    rt4k.replies['snap'] = [f'[COM] Bad Command: {echo}', '[COM] snap state 0 row 0 lost 0']
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
 
 
@@ -1002,3 +1004,53 @@ def test_a_line_that_refuses_the_climb_back_does_not_hide_the_works_error(
     with pytest.raises(KeyError, match='first'):
         link.transfer(fail)
     assert len(link.notes) == 1
+
+
+def test_an_echoed_abort_frame_with_a_line_feed_inside_it_leaves_no_stray_lines(
+    rt4k: FakeRT4K, link: session.Session
+) -> None:
+    """A nonce and sequence number of 0x0A split the echo into several lines; none of them is a reply."""
+    echo = rtl1.encode_frame(0x0A0A, rtl1.TYPE_ABORT, 0x0A).decode('latin-1')
+    rt4k.replies['snap'] = [f'[COM] Bad Command: {echo}', '[COM] snap state 0 row 0 lost 0']
+    assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
+
+
+def test_a_retry_after_an_abort_whose_echo_has_a_line_feed_succeeds(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same, end to end: with no time to drain, the retry's reply starts after a split echo."""
+    _quicker(monkeypatch)
+    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
+    monkeypatch.setattr(fake_rt4k, 'NONCE', 0x0A0A)
+    rt4k.files[MENU] = _profile()
+    rt4k.faults.stall_after = 5
+    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
+
+
+def _fail_the_abort_write(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    """Make writing an abort frame fail with this error."""
+    write = getattr(session.Session, '_write')
+
+    def failing(link: session.Session, data: bytes) -> None:
+        if [frame.kind for frame in rtl1.Decoder().feed(data)] == [rtl1.TYPE_ABORT]:
+            raise error
+        write(link, data)
+
+    monkeypatch.setattr(session.Session, '_write', failing)
+
+
+_abort_failures = {'port_error': OSError('gone'), 'would_not_take_it': session.SessionError('blocked')}
+
+
+@pytest.mark.parametrize('error', _abort_failures.values(), ids=_abort_failures.keys())
+def test_ctrl_c_still_reaches_the_caller_when_the_abort_cannot_be_written(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    """A failure of the abort write never replaces the interrupt."""
+    _quicker(monkeypatch)
+    rt4k.files[MENU] = _profile()
+    _interrupt_after_two_acks(rt4k, monkeypatch)
+    _fail_the_abort_write(monkeypatch, error)
+    with pytest.raises(KeyboardInterrupt):
+        link.fetch(GET, MENU)
+    assert not _aborts(rt4k)
