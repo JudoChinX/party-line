@@ -294,6 +294,70 @@ def test_take_lock_puts_back_a_live_lock_it_moved_by_mistake(locks: Path, monkey
     assert _leftovers(locks) == []
 
 
+_swap_cases = {
+    'same_pid_text': {'pid': 4242, 'old_age': 0},
+    'empty_directory': {'pid': None, 'old_age': 60},
+}
+
+
+@pytest.mark.parametrize('case', _swap_cases.values(), ids=_swap_cases.keys())
+def test_take_lock_puts_back_a_fresh_lock_that_looks_like_the_stale_one(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, case: dict
+) -> None:
+    """A different directory with the same pid text (or none) is not the one judged stale: it is put back."""
+    if case['pid'] is None:
+        Path(port.LOCK).mkdir()
+        stamp = time.time() - case['old_age']
+        os.utime(port.LOCK, (stamp, stamp))
+    else:
+        _hold(locks, case['pid'], alive=False)
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append((source, target))
+        if len(calls) == 1:
+            real_rename(port.LOCK, str(locks / 'moved-by-the-other-tool'))
+            if case['pid'] is None:
+                Path(port.LOCK).mkdir()
+            else:
+                _hold(locks, case['pid'], alive=False)
+        real_rename(source, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    assert os.path.isdir(port.LOCK)
+    assert calls[1] == (calls[0][1], calls[0][0])
+    assert _leftovers(locks) == []
+
+
+def test_take_lock_does_not_rename_over_an_empty_directory_that_took_the_path(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """rename(2) would replace an empty directory, so a claimant's fresh mkdir is never renamed over."""
+    lock = _hold(locks, 4242, alive=False)
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append(source)
+        if len(calls) == 1:
+            (lock / 'pid').unlink()
+            lock.rmdir()
+            _hold(locks, 4343)
+            real_rename(source, target)
+            Path(port.LOCK).mkdir()
+        else:
+            real_rename(source, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    assert os.listdir(port.LOCK) == []
+    (kept,) = _leftovers(locks)
+    assert (locks / kept / 'pid').read_text() == '4343'
+    assert len(calls) == 1
+
+
 def test_take_lock_leaves_a_live_lock_it_cannot_put_back(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """If the lock path was taken again meanwhile, the moved live lock is kept, never deleted."""
     lock = _hold(locks, 4242, alive=False)
@@ -480,3 +544,25 @@ def test_drop_lock_leaves_the_lock_when_it_cannot_move_it(locks: Path, monkeypat
     port.drop_lock()
     assert port.lock_holder() == os.getpid()
     assert _leftovers(locks) == []
+
+
+def test_take_lock_keeps_a_live_lock_when_the_rename_back_fails(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """If putting the moved lock back fails, the copy stays under its aside name and nothing raises."""
+    lock = _hold(locks, 4242, alive=False)
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append(source)
+        if len(calls) == 1:
+            (lock / 'pid').unlink()
+            lock.rmdir()
+            _hold(locks, 4343)
+            real_rename(source, target)
+        else:
+            raise OSError(errno.EIO, 'Input/output error')
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    (kept,) = _leftovers(locks)
+    assert (locks / kept / 'pid').read_text() == '4343'
