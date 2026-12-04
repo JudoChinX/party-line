@@ -28,7 +28,7 @@ REMOTE_KEYS = frozenset(
     ['adc', 'aud', 'back', 'buffer', 'col', 'diag', 'down', 'gain', 'genlock', 'input', 'left', 'menu', 'ok']
     + ['output', 'pause', 'phase', 'prof', 'pwr', 'res1080p', 'res1440p', 'res480p', 'res4k', 'right', 'safe']
     + ['scaler', 'sfx', 'stat', 'up']
-    + [f'aux{number}' for number in range(1, 9)]
+    + [f'aux{number}' for number in (1, 2, 3, 4, 7, 8)]
     + [f'prof{number}' for number in range(1, 13)]
     + [f'res{number}' for number in range(1, 5)]
 )
