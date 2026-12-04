@@ -14,12 +14,14 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import Callable
 from typing import Optional
+from typing import TypeVar
 
 from party_line import commands
 from party_line import firmware
 from party_line import port
 from party_line import rtl1
 
+BAUD_REVERT_S = 5.3
 LADDER = (2000000, 1000000, 500000)
 MAX_REPLY_LINES = 1024
 MAX_REPLY_S = 30.0
@@ -40,6 +42,7 @@ _RESYNC_S = 0.02
 _SETTLE_S = 0.12
 _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
+_T = TypeVar('_T')
 
 
 class SessionError(RuntimeError):
@@ -167,6 +170,7 @@ class Session:
         baud: The speed both ends are believed to be at.
         firmware: The firmware version, as `ver` gave it; empty until found.
         model: The unit's model name, as `ver` gave it; empty until found.
+        notes: Things that went wrong without failing the call, such as a failed return to RUN_BAUD.
     """
 
     def __init__(self, fd: int) -> None:
@@ -174,6 +178,7 @@ class Session:
         self.baud = 0
         self.firmware = ''
         self.model = ''
+        self.notes: list[str] = []
         self._buffer = b''
         self._fd = fd
 
@@ -238,12 +243,17 @@ class Session:
             lines = self._exchange(f'baud {rate}', until=lambda text: text.startswith(('baud', 'Bad Command')))
             if not _says(lines, _SWITCHING, rate):
                 raise SessionError(f'the unit would not switch to {rate} baud: {lines!r}')
+            previous = self.baud
             port.set_baud(self._fd, rate)
             self.baud = rate
             _sleep(_SWITCH_SETTLE_S)
             lines = self._exchange('baud ok', until=lambda text: text.startswith(('baud', 'no baud', 'Bad Command')))
             if not _says(lines, _CONFIRMED, rate):
-                raise SessionError(f'the unit did not confirm {rate} baud: {lines!r}')
+                # Unconfirmed, the unit goes back to its old speed on its own once its window has passed.
+                _sleep(BAUD_REVERT_S)
+                port.set_baud(self._fd, previous)
+                self.baud = previous
+                raise SessionError(f'the unit did not confirm {rate} baud: {lines!r}; back at {previous}')
 
     def _read(self, timeout: float) -> bytes:
         """Whatever the port has within timeout seconds; empty if nothing came."""
@@ -254,6 +264,13 @@ class Session:
             except BlockingIOError:
                 pass
         return data
+
+    def _restore(self) -> None:
+        """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more."""
+        try:
+            self._negotiate(RUN_BAUD)
+        except (OSError, SessionError) as error:
+            self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
 
     def _ver(self) -> dict[str, str]:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
@@ -327,6 +344,27 @@ class Session:
         if not firmware.supports_reads(self.firmware):
             raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.75.0 or not a version')
         self._negotiate(RUN_BAUD)
+
+    def transfer(self, work: Callable[[], _T]) -> _T:
+        """Run work at TRANSFER_BAUD, the speed binary transfers need, and come back to RUN_BAUD after it.
+
+        The return happens however work ends. If it fails, the failure is added to `notes` and the unit stays
+        where it is for the next connect to find; it never replaces what work raised or returned.
+
+        Args:
+            work: What to do at the transfer speed.
+
+        Returns:
+            What work returned.
+
+        Raises:
+            SessionError: If the unit will not switch to the transfer speed; work is not called.
+        """
+        self._negotiate(TRANSFER_BAUD)
+        try:
+            return work()
+        finally:
+            self._restore()
 
 
 def connect() -> tuple[Session, Optional[str]]:
