@@ -28,6 +28,7 @@ def _client(rt4k: FakeRT4K) -> Iterator[int]:
     assert path is not None
     assert warning is None
     fd = port.open_tty(path)
+    port.set_baud(fd, 2000000)
     yield fd
     os.close(fd)
 
@@ -202,3 +203,57 @@ def test_stop_ends_a_reply_nobody_is_reading(client: int, rt4k: FakeRT4K) -> Non
     _wait(lambda: len(rt4k.lines) == 1)
     rt4k.stop()
     assert not rt4k.running
+
+
+def test_a_line_sent_at_the_wrong_speed_is_lost(rt4k: FakeRT4K, client: int) -> None:
+    """The unit only hears what is sent at its own speed."""
+    rt4k.rate = 1000000
+    os.write(client, b'ver\r')
+    _wait(lambda: rt4k.written == b'ver\r')
+    port.set_baud(client, 1000000)
+    os.write(client, b'ver\r')
+    expected = _recorded('text00-ver.raw')
+    assert _read(client, len(expected)) == expected
+    assert rt4k.lines == ['ver']
+
+
+def test_the_baud_handshake_moves_the_unit(rt4k: FakeRT4K, client: int) -> None:
+    """`baud <n>` is answered at the old speed, `baud ok` at the new one."""
+    os.write(client, b'baud 1000000\r')
+    switching = b"[COM] baud switching to 1000000 -- send 'baud ok' within 5000 ms\n"
+    assert _read(client, len(switching)) == switching
+    assert rt4k.rate == 1000000
+    port.set_baud(client, 1000000)
+    os.write(client, b'baud ok\r')
+    confirmed = b'[COM] baud confirmed 1000000\n'
+    assert _read(client, len(confirmed)) == confirmed
+    assert rt4k.baud == rt4k.rate == 1000000
+
+
+def test_an_unconfirmed_switch_falls_back_to_the_earlier_speed(rt4k: FakeRT4K, client: int) -> None:
+    """With confirm off the unit says nothing to `baud ok` and is back where it was."""
+    rt4k.confirm = False
+    os.write(client, b'baud 500000\r')
+    _read(client, len(b"[COM] baud switching to 500000 -- send 'baud ok' within 5000 ms\n"))
+    port.set_baud(client, 500000)
+    os.write(client, b'baud ok\r')
+    _wait(lambda: rt4k.rate == 2000000)
+    assert rt4k.written.endswith(b'baud ok\r')
+
+
+def test_baud_ok_with_no_switch_pending_is_refused(client: int) -> None:
+    """There is nothing to confirm."""
+    os.write(client, b'baud ok\r')
+    expected = b'[COM] no baud switch pending\n'
+    assert _read(client, len(expected)) == expected
+
+
+def test_a_silent_unit_answers_nothing(rt4k: FakeRT4K, client: int) -> None:
+    """With silent on, a line is recorded and nothing comes back."""
+    rt4k.silent = True
+    os.write(client, b'ver\r')
+    _wait(lambda: rt4k.lines == ['ver'])
+    rt4k.silent = False
+    os.write(client, b'ver\r')
+    expected = _recorded('text00-ver.raw')
+    assert _read(client, len(expected)) == expected

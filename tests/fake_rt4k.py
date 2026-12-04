@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import select
 import termios
 import threading
@@ -43,6 +44,7 @@ _CAPTURES = {
     # This capture began with a `ver` reply, two lines, before the reply to `stat`.
     'stat-spaced': ('stat /screenshots/snap 0.png', 2),
 }
+_BAUD = re.compile(r'baud (\d+)')
 _SPEEDS = {
     termios.B38400: 38400,
     termios.B115200: 115200,
@@ -68,6 +70,10 @@ class FakeRT4K:
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
         firmware: The version `ver` reports.
+        rate: The speed the unit listens and talks at; bytes sent at any other speed are lost. Changed by the
+            `baud <n>` handshake, and by a test to leave the unit where a dead transfer left it.
+        confirm: When false the unit does not confirm `baud ok` and falls back to its earlier speed, as it does
+            when the confirmation does not come in time.
         silent: When true the unit answers nothing.
         babble: When true the unit answers any line with an endless stream of lines.
         written: Every byte received.
@@ -80,6 +86,8 @@ class FakeRT4K:
         self.replies = {line: _capture(stem, skip) for stem, (line, skip) in _CAPTURES.items()}
         self.files: dict[str, bytes] = {}
         self.firmware = '1.99.21'
+        self.rate = 2000000
+        self.confirm = True
         self.silent = False
         self.babble = False
         self.written = b''
@@ -89,6 +97,7 @@ class FakeRT4K:
         os.set_blocking(self._master, False)
         tty.setraw(self._slave)
         self._buffer = b''
+        self._previous: Optional[int] = None
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -147,9 +156,28 @@ class FakeRT4K:
                 self._answer(line)
         return progress
 
+    def _baud(self, line: str) -> list[str]:
+        """The handshake: `baud <n>` switches the unit's speed at once and `baud ok` confirms it."""
+        lines = []
+        if line == 'baud ok':
+            if self._previous is None:
+                lines = [f'{PREFIX}no baud switch pending']
+            elif self.confirm:
+                lines = [f'{PREFIX}baud confirmed {self.rate}']
+            else:
+                self.rate = self._previous
+            self._previous = None
+        else:
+            self._previous = self.rate
+            self.rate = int(line.split()[1])
+            lines = [f"{PREFIX}baud switching to {self.rate} -- send 'baud ok' within 5000 ms"]
+        return lines
+
     def _reply(self, line: str) -> bytes:
         """What the unit sends for a line."""
-        if line == 'ver':
+        if line == 'baud ok' or _BAUD.fullmatch(line):
+            lines = self._baud(line)
+        elif line == 'ver':
             lines = [f'{PREFIX}RT4KPRO, FW Version: {self.firmware}', f'{PREFIX}Build tag: {BUILD_TAG}']
         else:
             lines = self.replies.get(line, [f'{PREFIX}Bad Command: {line}'])
@@ -167,8 +195,11 @@ class FakeRT4K:
             if select.select([self._master], [], [], POLL_S)[0]:
                 data = os.read(self._master, 65536)
                 self.written += data
-                self._buffer += data
-                self._consume()
+                if self.baud == self.rate:
+                    self._buffer += data
+                    self._consume()
+                else:
+                    self._buffer = b''  # the line is at another speed: only noise reaches the unit
 
     def attach(self, dev: str, sys_tty: str) -> None:
         """Appear as the unit: a renamed node in dev and the sysfs entries find_tty reads.

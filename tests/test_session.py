@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import time
+from pathlib import Path
+from typing import Callable
 from typing import Iterator
 
 import pytest
@@ -93,7 +95,7 @@ def test_a_babbling_unit_is_cut_off_by_the_clock(
     """A reply that never goes quiet ends at MAX_REPLY_S."""
     rt4k.babble = True
     monkeypatch.setattr(session, 'MAX_REPLY_LINES', 10**9)
-    _faster(monkeypatch, 100)
+    monkeypatch.setattr(session, 'MAX_REPLY_S', 0.2)
     with pytest.raises(session.SessionError, match='did not end'):
         link.exchange(VER)
 
@@ -115,3 +117,114 @@ def test_close_releases_the_port_once(rt4k: FakeRT4K) -> None:
     opened.close()
     opened.close()
     assert len(os.listdir('/proc/self/fd')) == before
+
+
+def _wait(condition: Callable[[], bool]) -> None:
+    """Wait for the fake's responder thread to have seen something."""
+    deadline = time.monotonic() + 5.0
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+def _fds() -> int:
+    """How many descriptors this process has open."""
+    return len(os.listdir('/proc/self/fd'))
+
+
+def test_connect_finds_a_unit_at_run_speed(rt4k: FakeRT4K) -> None:
+    """The ladder stops at the first rung that answers; model and firmware come from `ver`."""
+    link, warning = session.connect()
+    try:
+        assert warning is None
+        assert (link.model, link.firmware, link.baud) == ('RT4KPRO', '1.99.21', session.RUN_BAUD)
+        assert rt4k.lines == ['ver']
+        assert rt4k.baud == session.RUN_BAUD
+    finally:
+        link.close()
+
+
+def test_connect_passes_the_ports_warning_on(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The warning find_tty gives is returned, not swallowed."""
+    path, _ = port.find_tty()
+    assert rt4k.running
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'careful'))
+    link, warning = session.connect()
+    link.close()
+    assert warning == 'careful'
+
+
+def test_connect_without_a_unit_says_so(tmp_path: Path) -> None:
+    """No port, no descriptor, and the port module's own error."""
+    before = _fds()
+    with pytest.raises(port.NotFoundError):
+        session.connect()
+    assert _fds() == before
+    assert tmp_path.exists()
+
+
+def test_a_unit_left_at_transfer_speed_is_brought_back(rt4k: FakeRT4K) -> None:
+    """After a dead transfer the unit is at 1 M: connect finds it there and negotiates 2 M."""
+    rt4k.rate = session.TRANSFER_BAUD
+    link, _ = session.connect()
+    try:
+        assert link.baud == session.RUN_BAUD
+        assert rt4k.rate == rt4k.baud == session.RUN_BAUD
+        assert 'baud 2000000' in rt4k.lines
+        assert rt4k.lines[-1] == 'baud ok'
+    finally:
+        link.close()
+
+
+def test_a_unit_that_answers_at_no_speed_is_no_reply(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every rung is tried, then NoReplyError, and the descriptor is closed."""
+    rt4k.silent = True
+    _faster(monkeypatch, 100)
+    before = _fds()
+    with pytest.raises(session.NoReplyError):
+        session.connect()
+    assert _fds() == before
+    _wait(lambda: rt4k.written.count(b'ver\r') == len(session.LADDER))
+
+
+_unsupported_cases = {
+    'too_old': {'firmware': '1.74.0'},
+    'just_below': {'firmware': '1.74.99'},
+    'garbled_digit': {'firmware': '1.9\xb2'},
+    'not_a_version': {'firmware': 'beta'},
+}
+
+
+@pytest.mark.parametrize('case', _unsupported_cases.values(), ids=_unsupported_cases.keys())
+def test_firmware_that_cannot_be_read_is_unsupported(rt4k: FakeRT4K, case: dict) -> None:
+    """Too old or unparseable firmware is refused, with the descriptor closed and the speed left alone."""
+    rt4k.firmware = case['firmware']
+    before = _fds()
+    with pytest.raises(session.UnsupportedError):
+        session.connect()
+    assert _fds() == before
+    assert rt4k.lines == ['ver']
+
+
+def test_a_unit_that_will_not_switch_back_is_an_error_and_closed(rt4k: FakeRT4K) -> None:
+    """If the climb to 2 M is refused, connect fails and closes the port."""
+    rt4k.rate = session.TRANSFER_BAUD
+    rt4k.confirm = False
+    before = _fds()
+    with pytest.raises(session.SessionError, match='did not confirm'):
+        session.connect()
+    assert _fds() == before
+
+
+def test_a_port_that_refuses_a_speed_is_closed(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever start raises, the descriptor does not leak."""
+    assert rt4k.running
+
+    def refuse(_fd: int, _rate: int) -> None:
+        raise port.PortError('no')
+
+    monkeypatch.setattr(port, 'set_baud', refuse)
+    before = _fds()
+    with pytest.raises(port.PortError):
+        session.connect()
+    assert _fds() == before
