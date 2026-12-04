@@ -1,0 +1,58 @@
+[COM] baud switching to 1000000 -- send 'baud ok' within 5000 ms
+[COM] baud confirmed 1000000
+[COM] ent t=D sz=0 mt=1768213066 nm=System Volume Information
+[COM] ent t=D sz=0 mt=1759138226 nm=csc
+[COM] ent t=D sz=0 mt=1759138228 nm=image
+[COM] ent t=D sz=0 mt=1759138228 nm=inputmodes
+[COM] ent t=D sz=0 mt=1759138228 nm=mask
+[COM] ent t=D sz=0 mt=1786749478 nm=modelines
+[COM] ent t=D sz=0 mt=1788467534 nm=profile
+[COM] ent t=D sz=0 mt=1759138234 nm=profile custom instructions & Info
+[COM] ent t=F sz=42381 mt=1759138234 nm=Custom EDID Instructions.html
+[COM] ent t=F sz=4792704 mt=1759138168 nm=rt4k_196.rbf
+[COM] ent t=F sz=2817644 mt=1759138168 nm=rt4kce_196.rbf
+[COM] ent t=F sz=936976 mt=1577836800 nm=rt4kup.bin
+[COM] ent t=F sz=2702424 mt=1785616842 nm=rt4kce_1710.rbf
+[COM] ent t=F sz=4583576 mt=1787181446 nm=rt4k_1750.rbf
+[COM] ent t=F sz=1 mt=1577836800 nm=z_keep_cur_input
+[COM] ent t=F sz=4613712 mt=1786821692 nm=rt4k_1720.rbf
+[COM] ent t=F sz=776224 mt=1787181444 nm=rt4kup.bin.bak-pre1750
+[COM] ent t=F sz=2723484 mt=1787181446 nm=rt4kce_1750.rbf
+[COM] ent t=F sz=862752 mt=1787181446 nm=rt4kup.bin.bak-pre1770
+[COM] ent t=D sz=0 mt=1577836800 nm=screenshots
+[COM] ent t=F sz=4610184 mt=1577836800 nm=rt4k_1770.rbf
+[COM] ent t=F sz=4610184 mt=1577836800 nm=rt4k_1800.rbf
+[COM] ent t=F sz=866848 mt=1577836800 nm=rt4kup.bin.bak-pre1800
+[COM] ent t=F sz=885280 mt=1577836800 nm=rt4kup.bin.bak-pre1821
+[COM] ent t=F sz=4580256 mt=1577836800 nm=rt4k_1821.rbf
+[COM] ent t=F sz=880160 mt=1577836800 nm=rt4kup.bin.bak-pre1860
+[COM] ent t=F sz=4572012 mt=1577836800 nm=rt4k_1860.rbf
+[COM] ent t=F sz=896544 mt=1577836800 nm=rt4kup.bin.bak-pre1871
+[COM] ent t=F sz=4562972 mt=1577836800 nm=rt4k_1871.rbf
+[COM] ent t=F sz=908832 mt=1577836800 nm=rt4kup.bin.bak-pre1873
+[COM] ent t=F sz=4562972 mt=1577836800 nm=rt4k_1873.rbf
+[COM] ent t=F sz=913440 mt=1577836800 nm=rt4kup.bin.bak-pre1880
+[COM] ent t=F sz=4679776 mt=1577836800 nm=rt4k_1880.rbf
+[COM] ent t=F sz=917024 mt=1577836800 nm=rt4kup.bin.bak-pre1900
+[COM] ent t=F sz=4660592 mt=1577836800 nm=rt4k_1900.rbf
+[COM] ent t=F sz=893472 mt=1577836800 nm=rt4kup.bin.bak-pre1940
+[COM] ent t=F sz=4647276 mt=1577836800 nm=rt4k_1940.rbf
+[COM] ent t=F sz=918048 mt=1577836800 nm=rt4kup.bin.bak-pre1997
+[COM] ent t=F sz=5126544 mt=1577836800 nm=rt4k_19970.rbf
+[COM] ent t=F sz=968208 mt=1577836800 nm=rt4kup.bin.bak-pre1998
+[COM] ent t=F sz=5193768 mt=1577836800 nm=rt4k_19980.rbf
+[COM] ent t=F sz=927760 mt=1577836800 nm=rt4kup.bin.bak-pre1999
+[COM] ent t=F sz=5163176 mt=1577836800 nm=rt4k_19990.rbf
+[COM] ent t=F sz=935952 mt=1577836800 nm=rt4kup.bin.bak-pre19911
+[COM] ent t=F sz=5172848 mt=1577836800 nm=rt4k_199110.rbf
+[COM] ent t=F sz=937488 mt=1577836800 nm=rt4kup.bin.bak-pre19912
+[COM] ent t=F sz=5173788 mt=1577836800 nm=rt4k_199120.rbf
+[COM] ent t=F sz=943632 mt=1577836800 nm=rt4kup.bin.bak-pre19914
+[COM] ent t=F sz=5129740 mt=1577836800 nm=rt4k_199140.rbf
+[COM] ent t=F sz=917520 mt=1577836800 nm=rt4kup.bin.bak-pre19919
+[COM] ent t=F sz=5108108 mt=1577836800 nm=rt4k_199190.rbf
+[COM] ent t=F sz=929296 mt=1577836800 nm=rt4kup.bin.bak-pre19921
+[COM] ent t=F sz=5132372 mt=1577836800 nm=rt4k_199210.rbf
+[COM] ls end 53
+[COM] baud switching to 2000000 -- send 'baud ok' within 5000 ms
+[COM] baud confirmed 2000000

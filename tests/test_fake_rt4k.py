@@ -1,0 +1,204 @@
+"""Tests for the fake RT4K that later tests drive."""
+
+from __future__ import annotations
+
+import os
+import select
+import threading
+import time
+from pathlib import Path
+from typing import Callable
+from typing import Iterator
+
+import pytest
+
+from party_line import port
+from party_line import rtl1
+from tests.fake_rt4k import FakeRT4K
+
+FIXTURES = Path(__file__).parent / 'fixtures'
+TIMEOUT_S = 5.0
+
+
+@pytest.fixture(name='client')
+def _client(rt4k: FakeRT4K) -> Iterator[int]:
+    """The port opened the way the package opens it, found through the fake's sysfs."""
+    assert rt4k.running
+    path, warning = port.find_tty()
+    assert path is not None
+    assert warning is None
+    fd = port.open_tty(path)
+    yield fd
+    os.close(fd)
+
+
+def _read(fd: int, count: int) -> bytes:
+    """Read exactly count bytes from the port, failing if they do not arrive."""
+    data = b''
+    deadline = time.monotonic() + TIMEOUT_S
+    while len(data) < count and time.monotonic() < deadline:
+        if select.select([fd], [], [], 0.05)[0]:
+            data += os.read(fd, count - len(data))
+    assert len(data) == count, f'got {data!r}'
+    return data
+
+
+def _wait(condition: Callable[[], bool]) -> None:
+    """Wait for the fake's responder thread to have seen something."""
+    deadline = time.monotonic() + TIMEOUT_S
+    while not condition() and time.monotonic() < deadline:
+        time.sleep(0.005)
+    assert condition()
+
+
+def _recorded(name: str, skip: int = 0) -> bytes:
+    """What the unit sent in a capture, less its first skip lines."""
+    return b''.join((FIXTURES / name).read_bytes().splitlines(keepends=True)[skip:])
+
+
+_replay_cases = {
+    'prof': {'line': 'prof get', 'fixture': 'text02-prof.raw', 'skip': 0},
+    'banner': {'line': 'banner', 'fixture': 'text07-banner.raw', 'skip': 0},
+    'stat_with_spaces': {'line': 'stat /screenshots/snap 0.png', 'fixture': 'stat-spaced.raw', 'skip': 2},
+    'stat_missing_file': {'line': 'stat /image/KH - JVC D-Series - D200.bmp', 'fixture': 'text13-stat.raw', 'skip': 0},
+    'peek_two_rows': {'line': 'peek 0x100 64', 'fixture': 'text16-peek.raw', 'skip': 0},
+    'listing': {'line': 'ls /screenshots', 'fixture': 'ls-screenshots.raw', 'skip': 0},
+    'listing_root': {'line': 'ls /', 'fixture': 'ls-root.raw', 'skip': 0},
+    'osd': {'line': 'osd -a', 'fixture': 'osd-acked-1M.raw', 'skip': 0},
+    'get': {
+        'line': 'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4',
+        'fixture': 'get-profile.raw',
+        'skip': 0,
+    },
+}
+
+
+@pytest.mark.parametrize('case', _replay_cases.values(), ids=_replay_cases.keys())
+def test_a_scripted_line_gets_its_captured_reply(client: int, case: dict) -> None:
+    """The bytes the unit sent for a line come back whole, binary ones included."""
+    os.write(client, case['line'].encode('latin-1') + b'\r')
+    expected = _recorded(case['fixture'], case['skip'])
+    assert _read(client, len(expected)) == expected
+
+
+def test_every_captured_text_step_is_named_by_its_wire_line(rt4k: FakeRT4K) -> None:
+    """The text steps map to the lines the capture pass sent."""
+    assert [line for line in rt4k.replies if line != 'ver'] == [
+        'struct',
+        'prof get',
+        'input',
+        'output',
+        'snap',
+        'baud',
+        'banner',
+        'osd2 state',
+        'get -h',
+        'sget -h',
+        'stat /profile/DV1/MENU.rt4',
+        'stat /rt4kup.bin',
+        'stat /image/KH - JVC D-Series - D200.bmp',
+        'peek 0x0 32',
+        'peek 0x40 8',
+        'peek 0x100 64',
+        'ls /',
+        'ls /screenshots',
+        'osd -a',
+        'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4',
+        'stat /screenshots/snap 0.png',
+    ]
+
+
+def test_ver_is_answered_in_the_captured_form_from_the_firmware(client: int) -> None:
+    """The default firmware gives exactly the captured reply."""
+    os.write(client, b'ver\r')
+    expected = _recorded('text00-ver.raw')
+    assert _read(client, len(expected)) == expected
+
+
+def test_ver_reports_a_different_firmware(rt4k: FakeRT4K, client: int) -> None:
+    """A test can make the unit old."""
+    rt4k.firmware = '1.50.0'
+    os.write(client, b'ver\r')
+    expected = b'[COM] RT4KPRO, FW Version: 1.50.0\n[COM] Build tag: b1123h\n'
+    assert _read(client, len(expected)) == expected
+
+
+def test_an_unknown_line_is_a_bad_command(client: int) -> None:
+    """Anything not scripted is refused the way the unit refuses it."""
+    os.write(client, b'frobnicate 1\r')
+    expected = b'[COM] Bad Command: frobnicate 1\n'
+    assert _read(client, len(expected)) == expected
+
+
+def test_a_reply_can_be_scripted_by_the_test(rt4k: FakeRT4K, client: int) -> None:
+    """The reply table maps a wire line to the lines sent back, each ending in a bare newline."""
+    rt4k.replies['snap'] = ['[COM] snap state 0 row 0 lost 0', '[COM] one more']
+    os.write(client, b'snap\r')
+    expected = b'[COM] snap state 0 row 0 lost 0\n[COM] one more\n'
+    assert _read(client, len(expected)) == expected
+
+
+def test_written_holds_exactly_what_was_sent(rt4k: FakeRT4K, client: int) -> None:
+    """Lines (either terminator) and frames all land in written; lines and frames are also split out."""
+    frame = rtl1.encode_frame(0x1234, rtl1.TYPE_ACK, 7, b'xy')
+    sent = b'ver\r' + frame + b'\r\nprof get\n' + frame
+    os.write(client, sent)
+    _wait(lambda: len(rt4k.frames) == 2 and len(rt4k.lines) == 2)
+    assert rt4k.written == sent
+    assert rt4k.lines == ['ver', 'prof get']
+    assert rt4k.frames == [rtl1.Frame(0x1234, rtl1.TYPE_ACK, 7, b'xy', True)] * 2
+
+
+def test_a_frame_split_across_reads_is_still_one_frame(rt4k: FakeRT4K, client: int) -> None:
+    """The fake waits for the rest of a frame."""
+    frame = rtl1.encode_frame(1, rtl1.TYPE_DATA, 0, b'payload')
+    os.write(client, frame[:5])
+    time.sleep(0.05)
+    assert not rt4k.frames
+    os.write(client, frame[5:])
+    _wait(lambda: len(rt4k.frames) == 1)
+    assert rt4k.frames[0].payload == b'payload'
+
+
+def test_a_frame_that_claims_a_huge_payload_is_noise(rt4k: FakeRT4K, client: int) -> None:
+    """A length over the limit cannot be a frame; the fake drops the magic and carries on."""
+    os.write(client, b'\xa5\x5a\x00\x00\xff\xff\x03\x00ver\r')
+    _wait(lambda: len(rt4k.lines) == 1)
+    assert rt4k.lines[0].endswith('ver')
+    assert not rt4k.frames
+
+
+def test_baud_is_the_speed_the_client_set(rt4k: FakeRT4K, client: int) -> None:
+    """The fake reads the line speed back from the pty."""
+    for rate in (2000000, 1000000, 500000, 115200):
+        port.set_baud(client, rate)
+        assert rt4k.baud == rate
+
+
+def test_the_isolation_fixture_hides_the_real_machine(tmp_path: Path) -> None:
+    """Without the rt4k fixture nothing is found, and the paths are under the test's directory."""
+    assert port.find_tty() == (None, None)
+    assert port.DEV.startswith(str(tmp_path))
+    assert port.SYS_TTY.startswith(str(tmp_path))
+    assert port.LOCK.startswith(str(tmp_path))
+
+
+def test_stop_releases_the_thread_and_the_descriptors() -> None:
+    """Starting and stopping a fake leaves no thread and no open descriptor behind."""
+    threads = threading.active_count()
+    descriptors = len(os.listdir('/proc/self/fd'))
+    fake = FakeRT4K()
+    fake.start()
+    assert threading.active_count() == threads + 1
+    fake.stop()
+    fake.stop()
+    assert threading.active_count() == threads
+    assert len(os.listdir('/proc/self/fd')) == descriptors
+
+
+def test_stop_ends_a_reply_nobody_is_reading(client: int, rt4k: FakeRT4K) -> None:
+    """A large reply the client never reads does not keep the thread alive."""
+    os.write(client, b'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4\r')
+    time.sleep(0.1)
+    rt4k.stop()
+    assert not rt4k.running

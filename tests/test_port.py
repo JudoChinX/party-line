@@ -21,16 +21,12 @@ Builder = Callable[..., None]
 
 
 @pytest.fixture(name='sysfs')
-def _sysfs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Builder:
-    """Point the module at an empty fake /dev and /sys/class/tty; return a function that adds a tty to them."""
-    dev = tmp_path / 'dev'
-    sys_tty = tmp_path / 'sys-tty'
+def _sysfs(tmp_path: Path) -> Builder:
+    """Return a function that adds a tty to the empty fake /dev and /sys/class/tty the isolation fixture made."""
+    dev = Path(port.DEV)
+    sys_tty = Path(port.SYS_TTY)
     usb = tmp_path / 'usb'
-    dev.mkdir()
-    sys_tty.mkdir()
     usb.mkdir()
-    monkeypatch.setattr(port, 'DEV', str(dev))
-    monkeypatch.setattr(port, 'SYS_TTY', str(sys_tty))
 
     def add(name: str, vid: str = '0403', pid: str = '6001', majmin: str = _NULL, nodes: tuple = ()) -> None:
         """Add a tty to the fake sysfs; make a /dev symlink to /dev/null for each name in nodes."""
@@ -185,12 +181,11 @@ def _clock() -> Clock:
 
 @pytest.fixture(name='locks')
 def _locks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Point the lock at a temporary path and /proc at a directory that lists only this process."""
+    """Point /proc at a directory that lists only this process; the lock is already under tmp_path."""
     proc = tmp_path / 'proc'
     proc.mkdir()
     (proc / str(os.getpid())).mkdir()
     monkeypatch.setattr(port, 'PROC', str(proc))
-    monkeypatch.setattr(port, 'LOCK', str(tmp_path / 'rt4k-serial.lock'))
     return tmp_path
 
 
