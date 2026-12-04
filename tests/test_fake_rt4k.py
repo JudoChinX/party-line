@@ -153,7 +153,7 @@ def test_a_frame_split_across_reads_is_still_one_frame(rt4k: FakeRT4K, client: i
     """The fake waits for the rest of a frame."""
     frame = rtl1.encode_frame(1, rtl1.TYPE_DATA, 0, b'payload')
     os.write(client, frame[:5])
-    time.sleep(0.05)
+    _wait(lambda: rt4k.written == frame[:5])
     assert not rt4k.frames
     os.write(client, frame[5:])
     _wait(lambda: len(rt4k.frames) == 1)
@@ -199,6 +199,6 @@ def test_stop_releases_the_thread_and_the_descriptors() -> None:
 def test_stop_ends_a_reply_nobody_is_reading(client: int, rt4k: FakeRT4K) -> None:
     """A large reply the client never reads does not keep the thread alive."""
     os.write(client, b'get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4\r')
-    time.sleep(0.1)
+    _wait(lambda: len(rt4k.lines) == 1)
     rt4k.stop()
     assert not rt4k.running
