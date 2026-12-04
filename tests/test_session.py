@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import Callable
 from typing import Iterator
+from typing import TypeVar
 
 import pytest
 
@@ -18,6 +19,7 @@ from party_line import session
 from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
+_T = TypeVar('_T')
 SNAP = commands.BY_NAME['snap-status']
 VER = commands.BY_NAME['ver']
 
@@ -146,6 +148,11 @@ def _wait(condition: Callable[[], bool]) -> None:
     while not condition() and time.monotonic() < deadline:
         time.sleep(0.005)
     assert condition()
+
+
+def _transfer(link: session.Session, work: Callable[[], _T]) -> _T:
+    """Run work at the transfer speed, through the session's own bracket."""
+    return getattr(link, '_transfer')(work)
 
 
 def _fds() -> int:
@@ -311,7 +318,7 @@ def test_a_file_that_is_not_there_is_missing(rt4k: FakeRT4K, link: session.Sessi
 
 def test_a_transfer_runs_at_transfer_speed_and_comes_back(rt4k: FakeRT4K, link: session.Session) -> None:
     """Both ends are at 1 M inside the bracket and at 2 M after it, each switch confirmed."""
-    inside = link.transfer(lambda: (rt4k.baud, rt4k.rate, link.baud))
+    inside = _transfer(link, lambda: (rt4k.baud, rt4k.rate, link.baud))
     assert inside == (session.TRANSFER_BAUD,) * 3
     assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
     assert rt4k.lines == ['baud 1000000', 'baud ok', 'baud 2000000', 'baud ok']
@@ -325,7 +332,7 @@ def test_the_speed_comes_back_when_the_work_fails(rt4k: FakeRT4K, link: session.
         raise KeyError('boom')
 
     with pytest.raises(KeyError):
-        link.transfer(fail)
+        _transfer(link, fail)
     assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
 
 
@@ -336,7 +343,7 @@ def test_a_failed_return_is_noted_and_does_not_replace_the_result(rt4k: FakeRT4K
         rt4k.faults.confirm = False
         return 'done'
 
-    assert link.transfer(work) == 'done'
+    assert _transfer(link, work) == 'done'
     assert len(link.notes) == 1
     assert 'did not confirm 2000000' in link.notes[0]
     assert (rt4k.baud, rt4k.rate, link.baud) == (session.TRANSFER_BAUD,) * 3
@@ -350,7 +357,7 @@ def test_a_failed_return_does_not_hide_the_works_error(rt4k: FakeRT4K, link: ses
         raise KeyError('first')
 
     with pytest.raises(KeyError, match='first'):
-        link.transfer(work)
+        _transfer(link, work)
     assert len(link.notes) == 1
 
 
@@ -360,7 +367,7 @@ def test_an_unconfirmed_switch_reverts_after_the_units_window_and_raises(
     """The unit takes its old speed back after its 5 s window; the session waits that out and does too."""
     rt4k.faults.confirm = False
     with pytest.raises(session.SessionError, match='did not confirm 1000000'):
-        link.transfer(lambda: pytest.fail('the work must not run'))
+        _transfer(link, lambda: pytest.fail('the work must not run'))
     assert session.BAUD_REVERT_S in sleeps
     assert session.BAUD_REVERT_S > 5.0
     assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
@@ -373,7 +380,7 @@ def test_a_unit_that_will_not_switch_is_an_error_and_the_speed_is_unchanged(
     rt4k.faults.silent = True
     _faster(monkeypatch, 100)
     with pytest.raises(session.SessionError, match='would not switch'):
-        link.transfer(lambda: pytest.fail('the work must not run'))
+        _transfer(link, lambda: pytest.fail('the work must not run'))
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
@@ -987,7 +994,7 @@ def test_a_line_that_refuses_the_climb_back_is_noted_and_the_result_stands(
 ) -> None:
     """A PortError from the climb is a note, not the end of a transfer that worked."""
     _refuse_run_speed(monkeypatch)
-    assert link.transfer(lambda: 'done') == 'done'
+    assert _transfer(link, lambda: 'done') == 'done'
     assert len(link.notes) == 1
     assert 'could not return' in link.notes[0]
 
@@ -1002,7 +1009,7 @@ def test_a_line_that_refuses_the_climb_back_does_not_hide_the_works_error(
         raise KeyError('first')
 
     with pytest.raises(KeyError, match='first'):
-        link.transfer(fail)
+        _transfer(link, fail)
     assert len(link.notes) == 1
 
 
