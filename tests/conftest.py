@@ -25,7 +25,9 @@ def _isolated_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 def _rt4k() -> Iterator[FakeRT4K]:
     """A started fake RT4K, attached as the renamed node, found by port.find_tty()."""
     fake = FakeRT4K()
-    fake.attach(port.DEV, port.SYS_TTY)
-    fake.start()
-    yield fake
-    fake.stop()
+    try:
+        fake.attach(port.DEV, port.SYS_TTY)
+        fake.start()
+        yield fake
+    finally:
+        fake.stop()
