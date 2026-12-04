@@ -18,7 +18,7 @@ from party_line import rtl1
 BUILD_TAG = 'b1123h'
 FRAME_BYTES = 2048
 FIXTURES = Path(__file__).parent / 'fixtures'
-POLL_S = 0.02
+POLL_S = 0.002
 NONCE = 0x5B16
 PREFIX = '[COM] '
 
@@ -95,6 +95,15 @@ class Faults:
 
 
 @dataclass
+class _Link:
+    """What the unit is in the middle of: a speed switch not yet confirmed, a transfer, a read being handled."""
+
+    previous: Optional[int] = None
+    send: Optional[_Send] = None
+    busy: bool = False
+
+
+@dataclass
 class _Send:
     """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement."""
 
@@ -159,8 +168,7 @@ class FakeRT4K:
         os.set_blocking(self._master, False)
         tty.setraw(self._slave)
         self._buffer = b''
-        self._previous: Optional[int] = None
-        self._send_state: Optional[_Send] = None
+        self._link = _Link()
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -168,6 +176,10 @@ class FakeRT4K:
     def baud(self) -> int:
         """The speed the client set on the line, as the pty reports it; 0 if it is not one the package uses."""
         return _SPEEDS.get(termios.tcgetattr(self._slave)[5], 0)
+
+    def idle(self, heard: int) -> bool:
+        """Whether the unit has taken in all `heard` bytes the client has written and has nothing left to do with them."""
+        return not self._link.busy and len(self.written) == heard
 
     @property
     def running(self) -> bool:
@@ -189,15 +201,15 @@ class FakeRT4K:
         """The handshake: `baud <n>` switches the unit's speed at once and `baud ok` confirms it."""
         lines = []
         if line == 'baud ok':
-            if self._previous is None:
+            if self._link.previous is None:
                 lines = [f'{PREFIX}no baud switch pending']
             elif self.faults.confirm:
                 lines = [f'{PREFIX}baud confirmed {self.rate}']
             else:
-                self.rate = self._previous
-            self._previous = None
+                self.rate = self._link.previous
+            self._link.previous = None
         else:
-            self._previous = self.rate
+            self._link.previous = self.rate
             self.rate = int(line.split()[1])
             lines = [f"{PREFIX}baud switching to {self.rate} -- send 'baud ok' within 5000 ms"]
         return lines
@@ -217,7 +229,7 @@ class FakeRT4K:
             ]
         if self.faults.bad_nonce is not None:
             ready = re.sub(r' nonce=\S+', f' nonce={self.faults.bad_nonce}' if self.faults.bad_nonce else '', ready)
-        self._send_state = _Send(nonce, frames)
+        self._link.send = _Send(nonce, frames)
         self._send(f'{ready}\n'.encode('latin-1'))
         if self.faults.eio:
             self._unplug()
@@ -266,18 +278,18 @@ class FakeRT4K:
 
     def _heard(self, frame: rtl1.Frame) -> None:
         """React to a frame from the client: an ACK of the last frame sent releases the next one."""
-        state = self._send_state
+        state = self._link.send
         if state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
             if frame.seq == state.frames[state.sent - 1].seq:
                 self._next_frame()
         elif state is not None and frame.kind == rtl1.TYPE_ABORT:
-            self._send_state = None
+            self._link.send = None
             echo = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
             self._send(f'{PREFIX}Bad Command: '.encode('latin-1') + echo + b'\n')
 
     def _next_frame(self) -> None:
         """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
-        state = self._send_state
+        state = self._link.send
         stalled = state is not None and state.sent == self.faults.stall_after
         if stalled:
             self.faults.stall_after = None
@@ -291,7 +303,7 @@ class FakeRT4K:
                 data = data[:-1] + bytes([data[-1] ^ 0xFF])
             self._send(data)
         else:
-            self._send_state = None
+            self._link.send = None
 
     def _reply(self, line: str) -> bytes:
         """What the unit sends for a line."""
@@ -312,9 +324,10 @@ class FakeRT4K:
     def _serve(self) -> None:
         """The responder thread: read, record, answer, until stopped or unplugged."""
         while not self._stop.is_set() and self._master >= 0:
-            if self.faults.trickle and self._send_state is not None:
+            if self.faults.trickle and self._link.send is not None:
                 self._send(b'\x00')
             if select.select([self._master], [], [], POLL_S)[0]:
+                self._link.busy = True
                 data = os.read(self._master, 65536)
                 self.written += data
                 if self.baud == self.rate:
@@ -322,6 +335,7 @@ class FakeRT4K:
                     self._consume()
                 else:
                     self._buffer = b''  # the line is at another speed: only noise reaches the unit
+                self._link.busy = False
 
     def _serve_get(self, offset: int, length: int, path: str) -> None:
         """Answer a ranged `get` from the files: one window, or the unit's error for a file that is not there."""
