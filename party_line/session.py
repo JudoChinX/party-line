@@ -35,6 +35,8 @@ TRANSFER_BAUD = 1000000
 _BAD_COMMAND = 'Bad Command'
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DRAIN_S = 0.1
+_LISTING_FIRST_S = 3.0
+_LISTING_IDLE_S = 2.0
 _MAX_LINE_BYTES = 4096
 _MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
 _READ_BYTES = 65536
@@ -133,6 +135,23 @@ def _ends(command: commands.Command) -> Callable[[str], bool]:
 def _is_abort_echo(text: str) -> bool:
     """Whether the unit is echoing an abort frame back as a refused command; it says nothing about the next one."""
     return text.startswith(_BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
+
+
+def _listed(lines: list[str]) -> list[str]:
+    """The lines of a folder listing, once they are known to end in `ls end`.
+
+    Raises:
+        NoReplyError: If there are none.
+        RefusedError: If the unit refused the listing.
+        SessionError: If the listing stopped short of its end.
+    """
+    if not lines:
+        raise NoReplyError('no reply to ls')
+    if any(text.startswith(('ls err', _BAD_COMMAND)) for text in lines):
+        raise RefusedError(f'the unit refused ls: {lines[-1]}', lines)
+    if not lines[-1].startswith('ls end'):
+        raise SessionError('the listing stopped before `ls end`')
+    return lines
 
 
 def _now() -> float:
@@ -293,10 +312,13 @@ class Session:
             self._fd = -1
 
     def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
-        """Send one text command and return what the unit answered.
+        """Send one text or listing command and return what the unit answered.
+
+        A listing runs at TRANSFER_BAUD, because long ones overrun the unit's serial chip at RUN_BAUD, and ends at
+        the unit's `ls end` line, which is kept.
 
         Args:
-            command: The row to send; its kind must be KIND_TEXT.
+            command: The row to send; its kind must be KIND_TEXT or KIND_LISTING.
             value: The command's argument, if it takes one.
             **fields: Named parts of the wire text.
 
@@ -305,16 +327,29 @@ class Session:
 
         Raises:
             commands.ValidationError: If the argument or a field is not safe to send; nothing is sent.
-            ValueError: If the command is not a text command.
+            ValueError: If the command is neither.
             NoReplyError: If the unit says nothing.
             MissingError: If the unit says the file is not there.
             RefusedError: If the unit refuses the command or answers it with something else.
-            SessionError: If the reply never ends.
+            SessionError: If the reply never ends, or a listing stops short.
         """
         wire = command.render(value, **fields)
-        if command.kind != commands.KIND_TEXT:
-            raise ValueError(f'{command.name} is not a text command')
-        return Reply(_checked(command, self._exchange(wire, until=_ends(command))))
+        if command.kind == commands.KIND_TEXT:
+            return Reply(_checked(command, self._exchange(wire, until=_ends(command))))
+        if command.kind != commands.KIND_LISTING:
+            raise ValueError(f'{command.name} is not a text or listing command')
+        return Reply(
+            _listed(
+                self.transfer(
+                    lambda: self._exchange(
+                        wire,
+                        until=lambda text: text.startswith(('ls end', 'ls err', _BAD_COMMAND)),
+                        first=_LISTING_FIRST_S,
+                        idle=_LISTING_IDLE_S,
+                    )
+                )
+            )
+        )
 
     def start(self) -> None:
         """Find the speed the unit is at and what it is, and bring it to RUN_BAUD.
