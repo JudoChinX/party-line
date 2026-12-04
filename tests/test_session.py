@@ -706,3 +706,110 @@ def test_the_attempts_are_counted_for_each_window(
     rt4k.faults.corrupt_sha = 3
     assert link.fetch(GET, '/big.bin').content == rt4k.files['/big.bin']
     assert len(_gets(rt4k)) == 3 + 3
+
+
+def test_a_file_over_the_cap_is_refused_before_any_data(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A total over MAX_FILE is RefusedError at the ready line: one abort, nothing acknowledged, speed restored."""
+    _quicker(monkeypatch)
+    rt4k.files['/huge.bin'] = b'abc'
+    rt4k.faults.claim_total = session.MAX_FILE + 1
+    with pytest.raises(session.RefusedError, match='over the'):
+        link.fetch(GET, '/huge.bin')
+    assert len(_aborts(rt4k)) == 1
+    assert not _acks(rt4k)
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_file_exactly_at_the_cap_is_not_refused(rt4k: FakeRT4K, link: session.Session) -> None:
+    """MAX_FILE itself is allowed; the refusal starts one byte above it."""
+    rt4k.files['/edge.bin'] = b'abc'
+    rt4k.faults.claim_total = session.MAX_FILE
+    assert link.fetch(GET, '/edge.bin', 0, 1).content == b'a'
+    assert not _aborts(rt4k)
+
+
+_nonce_cases = {
+    'one_over_16_bits': {'text': '0x10000'},
+    'very_long': {'text': '0x' + 'F' * 2000},
+    'not_hex': {'text': 'xyz'},
+    'missing': {'text': ''},
+}
+
+
+@pytest.mark.parametrize('case', _nonce_cases.values(), ids=_nonce_cases.keys())
+def test_a_nonce_that_cannot_be_used_is_a_session_error(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, case: dict
+) -> None:
+    """Too big, not a number or absent: SessionError, never OverflowError, and the stream is let run out."""
+    _quicker(monkeypatch)
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.bad_nonce = case['text']
+    with pytest.raises(session.SessionError, match='nonce') as caught:
+        link.fetch(GET, '/a.bin')
+    assert not isinstance(caught.value, OverflowError)
+    assert not _aborts(rt4k)
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_frames_with_another_nonce_are_refused_and_aborted(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A valid nonce that the frames do not carry: abort at every attempt, then give up."""
+    _quicker(monkeypatch)
+    rt4k.files['/a.bin'] = b'abc'
+    rt4k.faults.bad_nonce = '0x1234'
+    with pytest.raises(session.SessionError, match='another transfer'):
+        link.fetch(GET, '/a.bin')
+    assert [frame.nonce for frame in _aborts(rt4k)] == [0x1234] * session.WINDOW_ATTEMPTS
+    assert not _acks(rt4k)
+
+
+def test_a_sequence_gap_is_aborted_at_the_gap(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second frame says 2 where 1 is due: the first is acknowledged, the second is not, and the abort names 1."""
+    _quicker(monkeypatch)
+    rt4k.faults.seq_gap = True
+    with pytest.raises(session.SessionError, match='sequence 2, wanted 1'):
+        link.download(OSD)
+    assert _acks(rt4k) == [(0xBFAD, 0)] * session.WINDOW_ATTEMPTS
+    assert [frame.seq for frame in _aborts(rt4k)] == [1] * session.WINDOW_ATTEMPTS
+
+
+def test_a_damaged_checksum_is_aborted_and_not_acknowledged(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A frame whose CRC is wrong is not acknowledged."""
+    _quicker(monkeypatch)
+    rt4k.faults.bad_crc = True
+    with pytest.raises(session.SessionError, match='failed its checksum'):
+        link.download(OSD)
+    assert _acks(rt4k) == [(0xBFAD, 0)] * session.WINDOW_ATTEMPTS
+
+
+def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A byte every moment keeps the stall timer fresh; the window deadline ends it."""
+    _quicker(monkeypatch)
+    monkeypatch.setattr(session, 'WINDOW_MAX_S', 0.2)
+    monkeypatch.setattr(session, 'STALL_S', 5.0)
+    rt4k.faults.trickle = True
+    with pytest.raises(session.SessionError, match='took longer than'):
+        link.download(OSD)
+    assert len(_aborts(rt4k)) == session.WINDOW_ATTEMPTS
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_unit_that_sends_more_than_a_window_is_cut_off(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Data past WINDOW bytes in one window is a failed window, not memory without a limit."""
+    _quicker(monkeypatch)
+    rt4k.files['/big.bin'] = _bytes(session.WINDOW + 10000)
+    rt4k.faults.ignore_length = True
+    with pytest.raises(session.SessionError, match='more than 262144 bytes'):
+        link.fetch(GET, '/big.bin')
+    assert len(_aborts(rt4k)) == session.WINDOW_ATTEMPTS
