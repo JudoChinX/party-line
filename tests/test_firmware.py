@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 
 from party_line import firmware
@@ -40,6 +42,19 @@ _gate_cases = {
     'empty': {'text': '', 'reads': False, 'shot': False},
 }
 
+_MEASURED = 'struct size=22876 poke_limit=22504 pad0=9696 ver=109'
+
+_layout_cases = {
+    'measured': {'firmware': '1.99.21', 'line': _MEASURED, 'matches': True},
+    'other_pad': {'firmware': '1.99.21', 'line': _MEASURED.replace('pad0=9696', 'pad0=9692'), 'matches': False},
+    'other_firmware': {'firmware': '1.99.19', 'line': _MEASURED, 'matches': False},
+    'newer_firmware': {'firmware': '1.99.22', 'line': _MEASURED, 'matches': False},
+    'trailing_space': {'firmware': '1.99.21', 'line': _MEASURED + ' ', 'matches': False},
+    'prefix_only': {'firmware': '1.99.21', 'line': 'struct size=22876', 'matches': False},
+    'empty_line': {'firmware': '1.99.21', 'line': '', 'matches': False},
+    'empty_firmware': {'firmware': '', 'line': _MEASURED, 'matches': False},
+}
+
 
 @pytest.mark.parametrize('case', _parse_cases.values(), ids=_parse_cases.keys())
 def test_parse_version(case: dict) -> None:
@@ -63,3 +78,21 @@ def test_gates(case: dict) -> None:
     """Test each gate opens at its boundary version and stays shut for an unparseable one."""
     assert firmware.supports_reads(case['text']) is case['reads']
     assert firmware.supports_shot(case['text']) is case['shot']
+
+
+@pytest.mark.parametrize('case', _layout_cases.values(), ids=_layout_cases.keys())
+def test_layout_for(case: dict) -> None:
+    """Test a layout is returned only when firmware and struct line both equal a measured row exactly."""
+    layout = firmware.layout_for(case['firmware'], case['line'])
+    assert (layout is not None) is case['matches']
+    if case['matches']:
+        assert layout == firmware.LAYOUTS[0]
+
+
+@pytest.mark.parametrize('layout', firmware.LAYOUTS, ids=[row.firmware for row in firmware.LAYOUTS])
+def test_layout_numbers_agree_with_struct_line(layout: firmware.Layout) -> None:
+    """Test each row's size and poke_limit are the numbers inside its own struct string."""
+    fields = dict(re.findall(r'(\w+)=(\d+)', layout.struct))
+    assert layout.size == int(fields['size'])
+    assert layout.poke_limit == int(fields['poke_limit'])
+    assert firmware.parse_version(layout.firmware) is not None
