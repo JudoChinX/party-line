@@ -21,6 +21,7 @@ from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 _T = TypeVar('_T')
+CEILING_S = 5.0
 _real_now = getattr(session, '_now')
 _real_sleep = getattr(session, '_sleep')
 SNAP = commands.BY_NAME['snap-status']
@@ -36,7 +37,7 @@ def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 @pytest.fixture(name='clock', autouse=True)
-def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     """Run the session on virtual time, which passes only when the fake unit has nothing more to say.
 
     A wait that ends because the unit answered costs what the answer costs; a wait that would end in silence
@@ -44,16 +45,23 @@ def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> N
     does, never by how fast the machine is.
     """
     if 'rt4k' not in request.fixturenames:
-        return
+        return SimpleNamespace(now=[0.0], settle=lambda: None)
     unit: FakeRT4K = request.getfixturevalue('rt4k')
     now = [0.0]
     written = [0]
     read = getattr(session.Session, '_read')
     write = getattr(session.Session, '_write')
 
+    def settle() -> None:
+        ceiling = time.monotonic() + CEILING_S
+        while not unit.idle(written[0]):
+            assert time.monotonic() < ceiling, 'the fake unit never finished handling what it was sent'
+
     def virtual_read(link: session.Session, timeout: float) -> bytes:
+        ceiling = time.monotonic() + CEILING_S
         data = read(link, 0.001)
         while not data and not unit.idle(written[0]):
+            assert time.monotonic() < ceiling, 'the fake unit is busy and says nothing: its thread has probably died'
             data = read(link, 0.001)
         if not data and unit.idle(written[0]):
             data = read(link, 0.01)
@@ -67,6 +75,7 @@ def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(session, '_now', lambda: now[0])
     monkeypatch.setattr(session.Session, '_read', virtual_read)
     monkeypatch.setattr(session.Session, '_write', counted_write)
+    return SimpleNamespace(now=now, settle=settle)
 
 
 @pytest.fixture(name='link')
@@ -656,13 +665,16 @@ def test_a_window_that_comes_back_empty_before_the_end_is_an_error(rt4k: FakeRT4
         link.fetch(GET, '/a.bin')
 
 
-def test_a_total_that_is_not_a_number_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_total_that_is_not_a_number_is_an_error(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """The size comes from the unit and is read as a plain decimal or not at all."""
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.claim_total = -1
     with pytest.raises(session.SessionError, match='no usable total'):
         link.fetch(GET, '/a.bin')
-    _wait(lambda: len(_aborts(rt4k)) == 1)
+    clock.settle()
+    assert len(_aborts(rt4k)) == 1
 
 
 def _aborts(rt4k: FakeRT4K) -> list[rtl1.Frame]:
@@ -755,14 +767,17 @@ _nonce_cases = {
 
 
 @pytest.mark.parametrize('case', _nonce_cases.values(), ids=_nonce_cases.keys())
-def test_a_nonce_that_cannot_be_used_is_a_session_error(rt4k: FakeRT4K, link: session.Session, case: dict) -> None:
+def test_a_nonce_that_cannot_be_used_is_a_session_error(
+    rt4k: FakeRT4K, link: session.Session, case: dict, clock: SimpleNamespace
+) -> None:
     """Too big, not a number or absent: SessionError, never OverflowError, and the stream is let run out."""
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = case['text']
     with pytest.raises(session.SessionError, match='nonce') as caught:
         link.fetch(GET, '/a.bin')
     assert not isinstance(caught.value, OverflowError)
-    _wait(lambda: len(_aborts(rt4k)) == 1)
+    clock.settle()
+    assert len(_aborts(rt4k)) == 1
     assert [frame.nonce for frame in _aborts(rt4k)] == [0x5B16]
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
@@ -835,14 +850,18 @@ def _interrupt_after_two_acks(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch, u
 
 
 def test_ctrl_c_in_the_middle_of_a_window_aborts_the_transfer(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K,
+    link: session.Session,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: SimpleNamespace,
 ) -> None:
     """The abort frame goes out, Ctrl-C still reaches the caller, and the unit is brought back to 2 M."""
     rt4k.files[MENU] = _profile()
     _interrupt_after_two_acks(rt4k, monkeypatch)
     with pytest.raises(KeyboardInterrupt):
         link.fetch(GET, MENU)
-    _wait(lambda: len(_aborts(rt4k)) == 1)
+    clock.settle()
+    assert len(_aborts(rt4k)) == 1
     assert [frame.nonce for frame in _aborts(rt4k)] == [0x5B16]
     assert _aborts(rt4k)[0].seq >= 2
     assert (rt4k.baud, rt4k.rate, link.baud) == (session.RUN_BAUD,) * 3
@@ -893,27 +912,33 @@ def test_no_breath_is_taken_after_a_ready_line(link: session.Session, sleeps: li
 
 
 def test_a_total_too_long_to_be_a_number_of_bytes_is_a_refusal_with_an_abort(
-    rt4k: FakeRT4K, link: session.Session
+    rt4k: FakeRT4K,
+    link: session.Session,
+    clock: SimpleNamespace,
 ) -> None:
     """Ten digits is over the cap, not a garbled number: refused, and the unit is told to stop."""
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.claim_total = 10**10
     with pytest.raises(session.RefusedError, match='over the'):
         link.fetch(GET, '/a.bin')
-    _wait(lambda: len(_aborts(rt4k)) == 1)
+    clock.settle()
+    assert len(_aborts(rt4k)) == 1
     assert not _acks(rt4k)
 
 
 def test_a_nonce_nobody_can_use_and_no_frame_sends_no_abort(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
 ) -> None:
-    """With no frame to take a nonce from, the session waits out the unit's own timeout and sends nothing."""
-    monkeypatch.setattr(session, '_SESSION_TIMEOUT_S', 0.03)
+    """With no frame to take a nonce from, the session waits out the unit's own 5 s timeout and sends nothing."""
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = '0x10000'
-    rt4k.faults.trickle = True
+    rt4k.faults.stall_after = 0
+    before = clock.now[0]
     with pytest.raises(session.SessionError, match='nonce'):
         link.fetch(GET, '/a.bin')
+    assert getattr(session, '_SESSION_TIMEOUT_S') == 5.0
+    assert clock.now[0] - before >= 5.0
+    clock.settle()
     assert not _aborts(rt4k)
 
 
