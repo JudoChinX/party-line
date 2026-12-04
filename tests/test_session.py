@@ -921,3 +921,8 @@ def test_a_nonce_nobody_can_use_and_no_frame_sends_no_abort(
     with pytest.raises(session.SessionError, match='nonce'):
         link.fetch(GET, '/a.bin')
     assert not _aborts(rt4k)
+
+
+def test_every_offset_in_the_largest_file_can_be_named_on_the_wire() -> None:
+    """A read of a file up to MAX_FILE long never needs an offset the allowlist refuses."""
+    assert session.MAX_FILE <= commands.MAX_FIELD_NUMBER
