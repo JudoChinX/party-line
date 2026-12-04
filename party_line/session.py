@@ -7,26 +7,46 @@ the unit sends can hold the caller past a deadline.
 from __future__ import annotations
 
 import os
+import re
 import select
 import time
 from typing import Callable
 from typing import Optional
 
 from party_line import commands
+from party_line import firmware
+from party_line import port
 
+LADDER = (2000000, 1000000, 500000)
 MAX_REPLY_LINES = 1024
 MAX_REPLY_S = 30.0
 PACING_S = 0.03
 REPLY_FIRST_S = 0.6
 REPLY_IDLE_S = 0.18
 REPLY_PREFIXES = ('[COM] ', '[MCU] ')
+RUN_BAUD = 2000000
+TRANSFER_BAUD = 1000000
 
+_CONFIRMED = re.compile(r'baud confirmed (\d+)')
+_DRAIN_S = 0.1
 _MAX_LINE_BYTES = 4096
 _READ_BYTES = 65536
+_RESYNC_S = 0.02
+_SETTLE_S = 0.12
+_SWITCH_SETTLE_S = 0.08
+_SWITCHING = re.compile(r'baud switching to (\d+)')
 
 
 class SessionError(RuntimeError):
     """The conversation with the unit failed."""
+
+
+class NoReplyError(SessionError):
+    """The unit answered nothing at any speed."""
+
+
+class UnsupportedError(SessionError):
+    """The unit's firmware is too old to talk to, or did not say what it is."""
 
 
 def _clean(raw: bytes) -> str:
@@ -42,6 +62,12 @@ def _clean(raw: bytes) -> str:
 def _now() -> float:
     """The monotonic clock every deadline reads; replaced in tests."""
     return time.monotonic()
+
+
+def _says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
+    """Whether the last of the lines matches the pattern and names this rate."""
+    found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
+    return found is not None and int(found.group(1)) == rate
 
 
 def _sleep(seconds: float) -> None:
@@ -122,6 +148,30 @@ class Session:
         _sleep(PACING_S)
         return lines
 
+    def _drain(self, timeout: float) -> None:
+        """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
+        end = _now() + timeout
+        while _now() < end:
+            self._read(end - _now())
+        self._buffer = b''
+
+    def _negotiate(self, rate: int) -> None:
+        """Move both ends to rate with the firmware's switch and confirm handshake.
+
+        Raises:
+            SessionError: If the unit refuses the speed or does not confirm it.
+        """
+        if rate != self.baud:
+            lines = self._exchange(f'baud {rate}', until=lambda text: text.startswith(('baud', 'Bad Command')))
+            if not _says(lines, _SWITCHING, rate):
+                raise SessionError(f'the unit would not switch to {rate} baud: {lines!r}')
+            port.set_baud(self._fd, rate)
+            self.baud = rate
+            _sleep(_SWITCH_SETTLE_S)
+            lines = self._exchange('baud ok', until=lambda text: text.startswith(('baud', 'no baud', 'Bad Command')))
+            if not _says(lines, _CONFIRMED, rate):
+                raise SessionError(f'the unit did not confirm {rate} baud: {lines!r}')
+
     def _read(self, timeout: float) -> bytes:
         """Whatever the port has within timeout seconds; empty if nothing came."""
         data = b''
@@ -131,6 +181,11 @@ class Session:
             except BlockingIOError:
                 pass
         return data
+
+    def _ver(self) -> dict[str, str]:
+        """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
+        lines = self._exchange('ver', until=lambda text: text.startswith(('Build tag', 'Bad Command')))
+        return commands.parse_ver(lines)
 
     def _write(self, data: bytes) -> None:
         """Write every byte, waiting only while the kernel's buffer is full."""
@@ -170,3 +225,57 @@ class Session:
             SessionError: If the reply never ends.
         """
         return self._exchange(command.render(value, **fields), until)
+
+    def start(self) -> None:
+        """Find the speed the unit is at and what it is, and bring it to RUN_BAUD.
+
+        A run that died mid-transfer leaves the unit below RUN_BAUD, so the ladder is walked, not assumed.
+
+        Raises:
+            NoReplyError: If `ver` is not answered at any speed.
+            UnsupportedError: If the firmware cannot be read or is older than MIN_READ.
+            SessionError: If the climb back to RUN_BAUD fails.
+            port.PortError: If the line refuses a speed.
+        """
+        found: dict[str, str] = {}
+        for rate in LADDER:
+            if 'firmware' not in found:
+                port.set_baud(self._fd, rate)
+                self.baud = rate
+                _sleep(_SETTLE_S)
+                self._write(b'\r\n')
+                _sleep(_RESYNC_S)
+                self._drain(_DRAIN_S)
+                found = self._ver()
+        if 'firmware' not in found:
+            raise NoReplyError('no reply to ver at any speed: the unit is off, asleep or not connected')
+        self.model = found['model']
+        self.firmware = found['firmware']
+        if not firmware.supports_reads(self.firmware):
+            raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.75.0 or not a version')
+        self._negotiate(RUN_BAUD)
+
+
+def connect() -> tuple[Session, Optional[str]]:
+    """Find the unit's port, open it and find the unit.
+
+    Returns:
+        The session, and the port's warning, if it has one.
+
+    Raises:
+        port.NotFoundError: If the unit's port is not there.
+        NoReplyError: If the unit answers at no speed.
+        UnsupportedError: If its firmware is too old.
+        SessionError: If the conversation fails.
+        OSError: If the port cannot be opened or breaks.
+    """
+    path, warning = port.find_tty()
+    if path is None:
+        raise port.NotFoundError('the RT4K is not plugged in: no FT232R serial port found')
+    link = Session(port.open_tty(path))
+    try:
+        link.start()
+    except BaseException:
+        link.close()
+        raise
+    return link, warning
