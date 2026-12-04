@@ -50,35 +50,51 @@ def _faster(monkeypatch: pytest.MonkeyPatch, factor: int) -> None:
 def test_the_prefix_the_return_and_the_trailing_spaces_are_stripped(rt4k: FakeRT4K, link: session.Session) -> None:
     """Parsers see the text, nothing around it."""
     rt4k.replies['snap'] = ['[COM] one  \r', '[MCU] two', 'three', '[COM] ']
-    assert link.exchange(SNAP) == ['one', 'two', 'three']
+    assert link.send(SNAP).lines == ['one', 'two', 'three']
     assert rt4k.written == b'snap\r'
 
 
-def test_until_ends_the_reply_at_the_line_it_accepts(rt4k: FakeRT4K, link: session.Session) -> None:
-    """Lines after the accepted one are not part of the reply."""
-    rt4k.replies['snap'] = ['[COM] a', '[COM] b', '[COM] c']
-    assert link.exchange(SNAP, until=lambda text: text == 'b') == ['a', 'b']
+def test_a_refusal_ends_the_reply_at_once(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Lines after a `Bad Command` are not waited for or kept."""
+    rt4k.replies['snap'] = ['[COM] Bad Command: snap', '[COM] c']
+    with pytest.raises(session.RefusedError) as caught:
+        link.send(SNAP)
+    assert caught.value.lines == ['Bad Command: snap']
 
 
-def test_a_unit_that_says_nothing_gives_an_empty_reply(
+def test_an_echoed_abort_frame_is_not_a_refusal(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The unit echoes a frame it did not want as a bad command; that is about the last transfer, not this command."""
+    rt4k.replies['snap'] = ['[COM] Bad Command: \xa5Z\x01\x02', '[COM] snap state 0 row 0 lost 0']
+    assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
+
+
+def test_a_unit_that_says_nothing_is_no_reply(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Silence is not an error here; the caller decides what it means."""
+    """Silence to a command is its own error."""
     rt4k.silent = True
     _faster(monkeypatch, 100)
-    assert link.exchange(VER) == []
+    with pytest.raises(session.NoReplyError):
+        link.send(VER)
 
 
 def test_a_reply_is_paced_before_the_next_command(sleeps: list[float], link: session.Session) -> None:
     """The unit gets a breath after every reply."""
-    link.exchange(VER, until=lambda text: text.startswith('Build'))
+    link.send(VER)
     assert sleeps == [session.PACING_S]
 
 
 def test_a_command_that_fails_validation_sends_nothing(rt4k: FakeRT4K, link: session.Session) -> None:
     """The allowlist's checks run before the tty is touched."""
     with pytest.raises(commands.ValidationError):
-        link.exchange(commands.BY_NAME['ls'], '/a/../b')
+        link.send(commands.BY_NAME['stat'], '/a/../b')
+    assert rt4k.written == b''
+
+
+def test_a_command_that_is_not_text_is_not_sent_as_text(rt4k: FakeRT4K, link: session.Session) -> None:
+    """Downloads have their own methods; send refuses them before the tty is touched."""
+    with pytest.raises(ValueError, match='not a text command'):
+        link.send(commands.BY_NAME['osd'])
     assert rt4k.written == b''
 
 
@@ -86,7 +102,7 @@ def test_a_babbling_unit_is_cut_off_by_the_line_cap(rt4k: FakeRT4K, link: sessio
     """More than MAX_REPLY_LINES lines is an error, not a hang."""
     rt4k.babble = True
     with pytest.raises(session.SessionError, match='lines'):
-        link.exchange(VER)
+        link.send(VER)
 
 
 def test_a_babbling_unit_is_cut_off_by_the_clock(
@@ -97,14 +113,14 @@ def test_a_babbling_unit_is_cut_off_by_the_clock(
     monkeypatch.setattr(session, 'MAX_REPLY_LINES', 10**9)
     monkeypatch.setattr(session, 'MAX_REPLY_S', 0.2)
     with pytest.raises(session.SessionError, match='did not end'):
-        link.exchange(VER)
+        link.send(VER)
 
 
 def test_a_line_that_is_far_too_long_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
     """A line longer than the unit ever sends is refused, whether or not it ends."""
     rt4k.replies['snap'] = ['x' * 5000]
     with pytest.raises(session.SessionError, match='longer'):
-        link.exchange(SNAP)
+        link.send(SNAP)
 
 
 def test_close_releases_the_port_once(rt4k: FakeRT4K) -> None:
@@ -228,3 +244,61 @@ def test_a_port_that_refuses_a_speed_is_closed(rt4k: FakeRT4K, monkeypatch: pyte
     with pytest.raises(port.PortError):
         session.connect()
     assert _fds() == before
+
+
+_send_cases = {
+    'ver': {'name': 'ver', 'value': None, 'wire': 'ver'},
+    'profile': {'name': 'profile', 'value': None, 'wire': 'prof get'},
+    'input': {'name': 'input', 'value': None, 'wire': 'input'},
+    'output': {'name': 'output', 'value': None, 'wire': 'output'},
+    'struct': {'name': 'struct', 'value': None, 'wire': 'struct'},
+    'stat': {'name': 'stat', 'value': '/profile/DV1/MENU.rt4', 'wire': 'stat /profile/DV1/MENU.rt4'},
+    'stat_spaced': {'name': 'stat', 'value': '/screenshots/snap 0.png', 'wire': 'stat /screenshots/snap 0.png'},
+    'load': {
+        'name': 'load',
+        'value': 'DV1/MENU.rt4',
+        'wire': 'prof load DV1/MENU.rt4',
+        'reply': ['[COM] prof load ok DV1/MENU.rt4'],
+    },
+    'remote': {'name': 'remote', 'value': 'menu', 'wire': 'remote menu', 'reply': ['[COM] Serial Remote: menu']},
+    'wake': {'name': 'wake', 'value': None, 'wire': 'pwr on'},
+}
+
+
+@pytest.mark.parametrize('case', _send_cases.values(), ids=_send_cases.keys())
+def test_each_text_command_gets_the_reply_the_unit_gave(rt4k: FakeRT4K, link: session.Session, case: dict) -> None:
+    """The wire text goes out as the row renders it, and the reply comes back parsed from the unit's own lines."""
+    if 'reply' in case:
+        rt4k.replies[case['wire']] = case['reply']
+    command = commands.BY_NAME[case['name']]
+    reply = link.send(command, case['value'])
+    assert rt4k.lines == [case['wire']]
+    assert reply.lines
+    assert reply.content == b''
+    assert command.parse(reply.lines) is not None
+
+
+def test_wake_succeeds_on_the_bad_command_the_unit_answers_with(link: session.Session) -> None:
+    """The sleeping unit answers `Bad Command: pwr on`; for that command it is the success reply."""
+    assert link.send(commands.BY_NAME['wake']).lines == ['Bad Command: pwr on']
+
+
+def test_other_commands_that_get_a_bad_command_are_refused(link: session.Session) -> None:
+    """A unit that does not know `prof load` says so, and the lines come with the error."""
+    with pytest.raises(session.RefusedError) as caught:
+        link.send(commands.BY_NAME['load'], 'DV1/MENU.rt4')
+    assert caught.value.lines == ['Bad Command: prof load DV1/MENU.rt4']
+
+
+def test_a_reply_that_lacks_what_the_command_expects_is_refused(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`prof load` is only done when the unit says `prof load ok`."""
+    rt4k.replies['prof load DV1/MENU.rt4'] = ['[COM] prof load err=2']
+    with pytest.raises(session.RefusedError, match='refused load'):
+        link.send(commands.BY_NAME['load'], 'DV1/MENU.rt4')
+
+
+def test_a_file_that_is_not_there_is_missing(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`stat err=2 NOSUCH` is MissingError, not a refusal."""
+    rt4k.replies['stat /gone.bin'] = ['[COM] stat err=2 NOSUCH']
+    with pytest.raises(session.MissingError, match='NOSUCH'):
+        link.send(commands.BY_NAME['stat'], '/gone.bin')

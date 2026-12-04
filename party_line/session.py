@@ -10,12 +10,15 @@ import os
 import re
 import select
 import time
+from dataclasses import dataclass
+from dataclasses import field
 from typing import Callable
 from typing import Optional
 
 from party_line import commands
 from party_line import firmware
 from party_line import port
+from party_line import rtl1
 
 LADDER = (2000000, 1000000, 500000)
 MAX_REPLY_LINES = 1024
@@ -27,9 +30,11 @@ REPLY_PREFIXES = ('[COM] ', '[MCU] ')
 RUN_BAUD = 2000000
 TRANSFER_BAUD = 1000000
 
+_BAD_COMMAND = 'Bad Command'
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DRAIN_S = 0.1
 _MAX_LINE_BYTES = 4096
+_MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
 _READ_BYTES = 65536
 _RESYNC_S = 0.02
 _SETTLE_S = 0.12
@@ -45,8 +50,58 @@ class NoReplyError(SessionError):
     """The unit answered nothing at any speed."""
 
 
+class MissingError(SessionError):
+    """The unit says the file or folder is not on its card."""
+
+
+class RefusedError(SessionError):
+    """The unit refused a command, or answered it with something else.
+
+    Attributes:
+        lines: What the unit said, prefixes stripped.
+    """
+
+    def __init__(self, message: str, lines: list[str]) -> None:
+        """Keep what the unit said with the message."""
+        super().__init__(message)
+        self.lines = lines
+
+
 class UnsupportedError(SessionError):
     """The unit's firmware is too old to talk to, or did not say what it is."""
+
+
+@dataclass
+class Reply:
+    """What the unit answered.
+
+    Attributes:
+        lines: The reply lines, prefixes stripped; for a download, those before the data.
+        content: The bytes of a download; empty for a text command.
+        ready: The fields of a download's ready line.
+    """
+
+    lines: list[str]
+    content: bytes = b''
+    ready: dict[str, str] = field(default_factory=dict)
+
+
+def _checked(command: commands.Command, lines: list[str]) -> list[str]:
+    """The reply lines of a text command, once they are known to be an answer and not a refusal.
+
+    Raises:
+        NoReplyError: If there are none.
+        MissingError: If the unit says the file is not there.
+        RefusedError: If the unit refused the command, or its reply lacks what the command expects.
+    """
+    if not lines:
+        raise NoReplyError(f'no reply to {command.name}')
+    if any(_MISSING.fullmatch(text) for text in lines):
+        raise MissingError(lines[-1])
+    refused = not command.bad_command_ok and any(text.startswith(_BAD_COMMAND) for text in lines)
+    if refused or (command.expect is not None and not any(text.startswith(command.expect) for text in lines)):
+        raise RefusedError(f'the unit refused {command.name}: {lines[-1]}', lines)
+    return lines
 
 
 def _clean(raw: bytes) -> str:
@@ -57,6 +112,24 @@ def _clean(raw: bytes) -> str:
             text = text[len(prefix) :]
             break
     return text.rstrip(' ')
+
+
+def _ends(command: commands.Command) -> Callable[[str], bool]:
+    """Which line is the last of a command's reply, when a line can say so."""
+
+    def ends(text: str) -> bool:
+        return (
+            text.startswith(_BAD_COMMAND)
+            or bool(command.expect and text.startswith(command.expect))
+            or _MISSING.fullmatch(text) is not None
+        )
+
+    return ends
+
+
+def _is_abort_echo(text: str) -> bool:
+    """Whether the unit is echoing an abort frame back as a refused command; it says nothing about the next one."""
+    return text.startswith(_BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
 
 
 def _now() -> float:
@@ -136,7 +209,7 @@ class Session:
         while not done and _now() < min(deadline, limit):
             self._buffer += self._read(min(deadline, limit) - _now())
             found, self._buffer = _split(self._buffer)
-            for text in found:
+            for text in (text for text in found if not _is_abort_echo(text)):
                 if not done:
                     lines.append(text)
                     deadline = _now() + idle
@@ -202,19 +275,12 @@ class Session:
             os.close(self._fd)
             self._fd = -1
 
-    def exchange(
-        self,
-        command: commands.Command,
-        value: Optional[str] = None,
-        until: Optional[Callable[[str], bool]] = None,
-        **fields: object,
-    ) -> list[str]:
-        """Send one allowlisted command and collect its reply lines.
+    def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
+        """Send one text command and return what the unit answered.
 
         Args:
-            command: The row to send.
+            command: The row to send; its kind must be KIND_TEXT.
             value: The command's argument, if it takes one.
-            until: Ends the reply early at the first line it accepts.
             **fields: Named parts of the wire text.
 
         Returns:
@@ -222,9 +288,16 @@ class Session:
 
         Raises:
             commands.ValidationError: If the argument or a field is not safe to send; nothing is sent.
+            ValueError: If the command is not a text command.
+            NoReplyError: If the unit says nothing.
+            MissingError: If the unit says the file is not there.
+            RefusedError: If the unit refuses the command or answers it with something else.
             SessionError: If the reply never ends.
         """
-        return self._exchange(command.render(value, **fields), until)
+        wire = command.render(value, **fields)
+        if command.kind != commands.KIND_TEXT:
+            raise ValueError(f'{command.name} is not a text command')
+        return Reply(_checked(command, self._exchange(wire, until=_ends(command))))
 
     def start(self) -> None:
         """Find the speed the unit is at and what it is, and bring it to RUN_BAUD.
