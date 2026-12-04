@@ -1,0 +1,446 @@
+"""The unit's named settings and how each is stored in its live settings block.
+
+Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21: its offset is where
+the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and scale are what
+the unit's menu shows for the stored number. Values are little-endian.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Optional
+
+from party_line.commands import ValidationError
+
+MAX_INPUT_CHARS = 32
+
+_FORMATS = {'u8': (1, False), 'i8': (1, True), 'i16': (2, True), 'i32': (4, True)}
+_NUMBER = re.compile(r'-?[0-9]+(?:\.[0-9]+)?')
+_TOLERANCE = 1e-6
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One named setting.
+
+    Attributes:
+        name: Its dotted name, from the menu page it is on, e.g. 'advanced.crt_effects.tube.shape'.
+        offset: Where it starts in the live settings block.
+        fmt: How it is stored: 'u8', 'i8', 'i16' or 'i32', little-endian.
+        labels: For a setting that is a choice, the stored number to the label the menu shows; None for a number.
+        base: For a number, what a stored 0 is shown as.
+        scale: For a number, what each step of the stored value adds to what is shown.
+        unit: For a number, the unit the menu shows after it, if any.
+        desc: Where it lives in the menu.
+    """
+
+    name: str
+    offset: int
+    fmt: str
+    labels: Optional[dict[int, str]] = None
+    base: float = 0.0
+    scale: float = 1.0
+    unit: str = ''
+    desc: str = ''
+
+
+SETTINGS = (
+    Setting(
+        'advanced.hdmi_receiver.mister_dv1.auto_decimate',
+        7800,
+        'u8',
+        labels={0: 'Infoframe', 1: 'Measure', 2: 'Off'},
+        desc='Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Decimate',
+    ),
+    Setting(
+        'advanced.hdmi_receiver.mister_dv1.auto_crop',
+        7804,
+        'u8',
+        labels={0: 'On', 1: 'Off'},
+        desc='Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Crop',
+    ),
+    Setting(
+        'advanced.crt_effects.tube.shape',
+        9652,
+        'u8',
+        labels={0: 'Flat', 1: 'Cylindrical', 2: 'Spherical'},
+        desc='Advanced -> Advanced CRT Effects -> Tube Shape',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.style',
+        9653,
+        'u8',
+        labels={0: 'Off', 1: 'Classic', 2: 'Scatter', 3: 'No Bezel', 4: 'Consumer', 5: 'PVM', 6: 'Slim', 7: 'Rounded'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Style',
+    ),
+    Setting(
+        'advanced.crt_effects.glass.glow',
+        9654,
+        'i8',
+        unit='notch',
+        desc='Advanced -> Advanced CRT Effects -> Glass Glow (notches from 2.3 %)',
+    ),
+    Setting(
+        'advanced.crt_effects.glass.glow_blur',
+        9655,
+        'u8',
+        labels={0: 'Normal', 1: 'Extra'},
+        desc='Advanced -> Advanced CRT Effects -> Glow Blur',
+    ),
+    Setting(
+        'advanced.crt_effects.tube.vertical_bow',
+        9656,
+        'i16',
+        base=60.0,
+        desc='Advanced -> Advanced CRT Effects -> Vertical Bow',
+    ),
+    Setting(
+        'advanced.crt_effects.tube.horizontal_bow',
+        9658,
+        'i16',
+        base=50.0,
+        desc='Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.reflection',
+        9660,
+        'i16',
+        base=70.0,
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Reflection (to 200 % since 1.99.11)',
+    ),
+    Setting(
+        'advanced.crt_effects.tube.h_convergence',
+        9662,
+        'i16',
+        scale=0.001,
+        unit='px',
+        desc='Advanced -> Advanced CRT Effects -> H. Convergence',
+    ),
+    Setting(
+        'advanced.crt_effects.tube.v_convergence',
+        9664,
+        'i16',
+        scale=0.001,
+        unit='line',
+        desc='Advanced -> Advanced CRT Effects -> V. Convergence',
+    ),
+    Setting(
+        'advanced.crt_effects.glass.breathing',
+        9667,
+        'i8',
+        base=1.0,
+        scale=0.1,
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Breathing',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.encoding',
+        9668,
+        'u8',
+        labels={0: 'Off', 1: 'On'},
+        desc='Advanced -> Advanced CRT Effects -> Encoding',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.standard',
+        9669,
+        'u8',
+        labels={0: 'NTSC', 1: 'PAL'},
+        desc='Advanced -> Advanced CRT Effects -> Standard',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.cycles_per_line',
+        9670,
+        'u8',
+        labels={0: '227.5 Standard', 1: '227.333 NES/SNES', 2: '228 Genesis'},
+        desc='Advanced -> Advanced CRT Effects -> Cycles/Line',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.comb_filter',
+        9671,
+        'u8',
+        labels={0: 'Notch', 1: '1-Line Comb', 2: 'Adaptive Comb'},
+        desc='Advanced -> Advanced CRT Effects -> Comb Filter',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.lock_phase',
+        9672,
+        'u8',
+        labels={0: 'Off', 1: 'On'},
+        desc='Advanced -> Advanced CRT Effects -> Lock Phase',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.luma_bandwidth',
+        9673,
+        'u8',
+        labels={0: 'Full', 1: '3.4 MHz', 2: '2.5 MHz', 3: '1.5 MHz'},
+        desc='Advanced -> Advanced CRT Effects -> Luma Bandwidth',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.rf_noise',
+        9674,
+        'u8',
+        labels={0: 'Off', 1: 'Light', 2: 'Medium', 3: 'Heavy'},
+        desc='Advanced -> Advanced CRT Effects -> RF Noise',
+    ),
+    Setting(
+        'advanced.crt_effects.composite.chroma_bandwidth',
+        9675,
+        'i8',
+        labels={-1: '1.8 MHz', 0: '1.3 MHz', 1: '1.0 MHz', 2: '0.6 MHz'},
+        desc='Advanced -> Advanced CRT Effects -> Chroma Bandwidth',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.size',
+        9676,
+        'u8',
+        labels={0: '4:3', 1: '16:9', 2: 'Crop'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Size',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.brightness',
+        9677,
+        'i8',
+        base=40.0,
+        scale=5.0,
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Brightness',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.zoom',
+        9678,
+        'i8',
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Zoom (-30..+12)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.extended',
+        9690,
+        'u8',
+        labels={0: 'Off', 1: 'On'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Extended Bezel',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.mitre_base',
+        9691,
+        'u8',
+        labels={0: 'Default', 2: '1/32', 3: '1/16', 4: '1/8', 5: '1/4', 6: '1/2', 7: 'Full'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Base',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.face_shading',
+        9692,
+        'u8',
+        labels={0: 'Default', 2: 'Light', 3: 'Medium', 4: 'Strong'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Face Shading',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.grain',
+        9693,
+        'u8',
+        labels={0: 'Default', 2: 'Light', 3: 'Medium', 4: 'Strong'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Grain',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.edge_reflect_tb',
+        9694,
+        'u8',
+        base=-1.0,
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (5 % steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.edge_reflect_lr',
+        9695,
+        'u8',
+        base=-1.0,
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (5 % steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.tube_corner',
+        9683,
+        'u8',
+        base=-1.0,
+        unit='px',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (2 px steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.inner_border',
+        9684,
+        'u8',
+        base=-1.0,
+        unit='px',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Inner Border (-1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.mitre_light',
+        9685,
+        'u8',
+        base=-1.0,
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (5-unit steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.outer_rim',
+        9686,
+        'u8',
+        labels={0: 'Default', 1: 'Hard', 2: 'Soft'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Outer Rim',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.refl_spread',
+        9687,
+        'u8',
+        labels={0: 'Default', 2: '1x', 3: '2x', 4: '4x'},
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Spread',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.refl_inset',
+        9688,
+        'u8',
+        base=-1.0,
+        unit='px',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.thickness',
+        9689,
+        'u8',
+        base=-1.0,
+        unit='px',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (2 px steps; -1 = style default)',
+    ),
+    Setting(
+        'advanced.crt_effects.bezel.details.corner_dimming',
+        9666,
+        'u8',
+        unit='%',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Corner Dimming (0 = Off)',
+    ),
+    Setting(
+        'advanced.bfi.color.blending_mode',
+        6280,
+        'u8',
+        labels={0: 'Solid', 1: 'Alpha', 2: 'Solid Color', 3: 'Alpha Color', 4: 'CRT Beam', 5: 'Variable MPRT'},
+        desc='Advanced -> Black Frame Insertion -> BFI Color -> Blending Mode',
+    ),
+    Setting(
+        'advanced.bfi.variable_mprt.gain',
+        7900,
+        'i32',
+        desc='Advanced -> Black Frame Insertion -> Variable MPRT -> Gain',
+    ),
+    Setting(
+        'advanced.bfi.rolling.beam_steepness',
+        7868,
+        'u8',
+        labels={
+            0: 'Smooth',
+            1: 'Sharp 1',
+            2: 'Sharp 2',
+            3: 'Sharp 3',
+            4: 'Sharp 4',
+            5: 'Sharp 5',
+            6: 'Sharp 6',
+            7: 'Hard',
+        },
+        desc='Advanced -> Black Frame Insertion -> Rolling BFI -> Beam Steepness',
+    ),
+    Setting(
+        'advanced.bfi.rolling.motion_clarity',
+        7870,
+        'i16',
+        desc='Advanced -> Black Frame Insertion -> Rolling BFI -> Motion Clarity (-12..12)',
+    ),
+    Setting('output.input_crop.left_trim', 1300, 'i16', desc='Advanced -> Scaling/Cropping -> Input Crop -> Left Trim'),
+    Setting(
+        'output.input_crop.right_trim', 1044, 'i16', desc='Advanced -> Scaling/Cropping -> Input Crop -> Right Trim'
+    ),
+    Setting(
+        'advanced.hdmi_receiver.mister_dv1.target_decimate',
+        7888,
+        'u8',
+        labels={0: 'Off', 1: '720', 2: '1024', 3: '1280', 4: '1440', 5: '1600'},
+        desc='Advanced -> HDMI Receiver -> MiSTer DV1 -> Target Decimate',
+    ),
+    Setting(
+        'advanced.bfi.rolling.multi_frame_glow',
+        9121,
+        'u8',
+        labels={0: 'Off', 1: 'On'},
+        desc='Advanced -> Black Frame Insertion -> Rolling BFI -> Multi-frame Glow',
+    ),
+)
+
+
+def _bounds(setting: Setting) -> tuple[int, int]:
+    """The smallest and largest stored number the setting's format holds."""
+    size, signed = _FORMATS[setting.fmt]
+    bits = 8 * size
+    return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+
+
+def _show(number: float) -> str:
+    """A number as the menu shows it: no trailing zeros, no trailing point, no negative zero."""
+    text = f'{number:.6f}'.rstrip('0').rstrip('.')
+    return '0' if text == '-0' else text
+
+
+def decode(setting: Setting, data: bytes) -> str:
+    """Turn the stored bytes of a setting into what the menu shows.
+
+    Args:
+        setting: The setting.
+        data: Its stored bytes, as many as `width` says.
+
+    Returns:
+        The label, or the number without a trailing '.0'; 'unknown(<n>)' for a stored number the menu has no
+        label for.
+
+    Raises:
+        ValidationError: If there are not exactly `width` bytes.
+    """
+    if len(data) != width(setting):
+        raise ValidationError(f'{setting.name} is {width(setting)} bytes, not {len(data)}')
+    raw = int.from_bytes(data, 'little', signed=_FORMATS[setting.fmt][1])
+    if setting.labels is None:
+        return _show(setting.base + raw * setting.scale)
+    return setting.labels.get(raw, f'unknown({raw})')
+
+
+def encode(setting: Setting, value: str) -> bytes:
+    """Turn what a person typed into the bytes to store.
+
+    Args:
+        setting: The setting.
+        value: A label (in any case), or for a number a plain decimal in the menu's units.
+
+    Returns:
+        The stored bytes, `width` of them.
+
+    Raises:
+        ValidationError: If the value is too long, is not a label or a finite decimal number, is off the
+            setting's grid of steps, or is out of its range.
+    """
+    text = value.strip()
+    refused = ValidationError(f'{setting.name} cannot take {value[:MAX_INPUT_CHARS]!r}')
+    low, high = _bounds(setting)
+    if len(value) > MAX_INPUT_CHARS:
+        raise refused
+    if setting.labels is not None:
+        found = [raw for raw, label in setting.labels.items() if label.lower() == text.lower()]
+        raw = found[0] if found else None
+    elif _NUMBER.fullmatch(text):
+        steps = (float(text) - setting.base) / setting.scale
+        raw = round(steps) if abs(steps - round(steps)) <= _TOLERANCE else None
+    else:
+        raw = None
+    if raw is None or not low <= raw <= high:
+        raise refused
+    return raw.to_bytes(width(setting), 'little', signed=_FORMATS[setting.fmt][1])
+
+
+def width(setting: Setting) -> int:
+    """How many bytes the setting takes in the block."""
+    return _FORMATS[setting.fmt][0]
