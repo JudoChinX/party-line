@@ -16,13 +16,17 @@ from typing import Any
 from typing import Callable
 from typing import Optional
 
+DATA_FIELD = 'data'
 KIND_DOWNLOAD = 'download'
 KIND_LISTING = 'listing'
 KIND_TEXT = 'text'
 LISTING_ENTRY = 'ent '
 LISTING_TRUNCATED = 'ls truncated'
+MAX_DATA_BYTES = 64
+MAX_FIELD_NUMBER = 0xFFFFFF
 MAX_NUMBER_DIGITS = 9
 MAX_PATH_LENGTH = 200
+NUMBER_FIELDS = frozenset(['length', 'offset'])
 PROFILE_SUFFIX = '.rt4'
 REMOTE_KEYS = frozenset(
     ['adc', 'aud', 'back', 'buffer', 'col', 'diag', 'down', 'gain', 'genlock', 'input', 'left', 'menu', 'ok']
@@ -41,6 +45,7 @@ Parser = Callable[..., Data]
 
 _BUILD = re.compile(r'Build tag: (\S+)')
 _FIELD = re.compile(r'(\w+)=(\S+)')
+_HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
 _PRINTABLE_CELLS = range(32, 127)
 _PRINTABLE_PATH = re.compile(r'[\x20-\x7e]{1,%d}' % MAX_PATH_LENGTH)
@@ -59,6 +64,16 @@ def _check_path(path: str) -> None:
         raise ValidationError(f'path must be 1-{MAX_PATH_LENGTH} printable ASCII characters: {path!r}')
     if '..' in _SEPARATORS.split(path):
         raise ValidationError(f'path may not contain a ".." segment: {path!r}')
+
+
+def _check_field(name: str, field: Any) -> Any:
+    """Return a named wire field if it is safe to format into the wire text."""
+    if name in NUMBER_FIELDS:
+        if not isinstance(field, int) or isinstance(field, bool) or not 0 <= field <= MAX_FIELD_NUMBER:
+            raise ValidationError(f'{name} must be an integer from 0 to {MAX_FIELD_NUMBER}: {field!r}')
+    elif name != DATA_FIELD or not isinstance(field, str) or not _HEX_DATA.fullmatch(field):
+        raise ValidationError(f'{name} is not a field the wire text can take, or its value is unsafe: {field!r}')
+    return field
 
 
 def _fields(line: str) -> Data:
@@ -314,26 +329,32 @@ class Command:
     echo: Optional[str] = None
     bad_command_ok: bool = False
 
-    def render(self, value: Optional[str] = None) -> str:
-        """Build the exact text sent to the RT4K, validating the argument first.
+    def render(self, value: Optional[str] = None, **fields: Any) -> str:
+        """Build the exact text sent to the RT4K, validating the argument and fields first.
 
         Args:
             value: The argument, or None for commands that take none.
+            **fields: Named parts of the wire text: offset and length (ints in
+                0..0xFFFFFF) and data (2-128 lower-case hex characters).
 
         Returns:
             The wire text, without the trailing carriage return.
 
         Raises:
-            ValidationError: If the argument is missing, unexpected or unsafe.
+            ValidationError: If the argument or a field is missing, unexpected or unsafe.
         """
         if self.arg is None:
             if value is not None:
                 raise ValidationError(f'{self.name} takes no argument')
-            return self.wire
-        if value is None or self.validate is None:
-            raise ValidationError(f'{self.name} needs {self.arg}')
-        self.validate(value)
-        return self.wire.format(value)
+        else:
+            if value is None or self.validate is None:
+                raise ValidationError(f'{self.name} needs {self.arg}')
+            self.validate(value)
+        checked = {name: _check_field(name, field) for name, field in fields.items()}
+        try:
+            return self.wire.format(value, **checked)
+        except KeyError as error:
+            raise ValidationError(f'{self.name} needs the field {error}') from None
 
 
 COMMANDS = (

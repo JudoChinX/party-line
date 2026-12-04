@@ -122,6 +122,82 @@ def test_render_refuses(name: str, value: str) -> None:
         commands.BY_NAME[name].render(value)
 
 
+_ranged = commands.Command(
+    'x',
+    'x -o {offset} -l {length} -- {}',
+    commands.KIND_TEXT,
+    'A test row.',
+    commands.parse_nothing,
+    'PATH',
+    commands.validate_card_path,
+)
+_peek = commands.Command('x', 'x 0x{offset:x} {length}', commands.KIND_TEXT, 'A test row.', commands.parse_nothing)
+
+
+def test_render_fills_named_fields_beside_the_argument() -> None:
+    """Test a row with an argument formats it positionally and the fields by name."""
+    assert _ranged.render('/a.rt4', offset=0, length=262144) == 'x -o 0 -l 262144 -- /a.rt4'
+
+
+def test_render_fills_named_fields_without_an_argument() -> None:
+    """Test a row without an argument still formats its fields, in hex where the wire says so."""
+    assert _peek.render(offset=0x100, length=64) == 'x 0x100 64'
+
+
+def test_render_refuses_a_missing_field() -> None:
+    """Test a field the wire text names but the caller left out is a ValidationError, not a KeyError."""
+    with pytest.raises(commands.ValidationError):
+        _peek.render(offset=0x100)
+
+
+_field_refuse_cases = {
+    'string_offset': {'offset': '0', 'length': 64},
+    'negative_offset': {'offset': -1, 'length': 64},
+    'offset_too_big': {'offset': 0x1000000, 'length': 64},
+    'bool_length': {'offset': 0, 'length': True},
+    'float_length': {'offset': 0, 'length': 1.5},
+    'unknown_field': {'offset': 0, 'length': 64, 'extra': 1},
+}
+
+
+@pytest.mark.parametrize('fields', list(_field_refuse_cases.values()), ids=list(_field_refuse_cases))
+def test_render_refuses_unsafe_fields(fields: dict[str, object]) -> None:
+    """Test only an int in 0..0xFFFFFF reaches the wire as offset or length, and no other name does."""
+    with pytest.raises(commands.ValidationError):
+        _peek.render(**fields)
+
+
+def test_render_takes_the_largest_field() -> None:
+    """Test the top of the range is accepted."""
+    assert _peek.render(offset=0xFFFFFF, length=0xFFFFFF) == 'x 0xffffff 16777215'
+
+
+_data_row = commands.Command('x', 'x {data}', commands.KIND_TEXT, 'A test row.', commands.parse_nothing)
+
+_data_refuse_cases = {
+    'carriage_return': '00\rrm x',
+    'upper_case': 'AB',
+    'odd_length': '000',
+    'empty': '',
+    'not_hex': 'zz',
+    'too_long': '00' * 65,
+    'trailing_newline': '00\n',
+    'not_text': 0,
+}
+
+
+@pytest.mark.parametrize('data', list(_data_refuse_cases.values()), ids=list(_data_refuse_cases))
+def test_render_refuses_unsafe_data(data: object) -> None:
+    """Test data is 2-128 lower-case hex characters of even length and nothing else."""
+    with pytest.raises(commands.ValidationError):
+        _data_row.render(data=data)
+
+
+def test_render_takes_the_longest_data() -> None:
+    """Test 64 bytes of hex pass."""
+    assert _data_row.render(data='ab' * 64) == 'x ' + 'ab' * 64
+
+
 def test_every_argument_row_has_a_validator() -> None:
     """Test no row can put an unchecked argument on the wire."""
     assert all(command.validate is not None for command in commands.COMMANDS if command.arg is not None)
