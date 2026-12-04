@@ -46,7 +46,7 @@ Data = dict[str, Any]
 Parser = Callable[..., Data]
 
 _BUILD = re.compile(r'Build tag: (\S+)')
-_FIELD = re.compile(r'(\w+)=(\S+)')
+_FIELD = re.compile(r'(?<!\w)(\w+)=(\S+)')
 _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
 _PRINTABLE_CELLS = range(32, 127)
