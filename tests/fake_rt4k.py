@@ -1,0 +1,195 @@
+"""A fake RT4K on a pty, for tests: it answers the lines the unit answered in the captures, and records everything sent."""
+
+from __future__ import annotations
+
+import os
+import select
+import termios
+import threading
+import tty
+from pathlib import Path
+from typing import Optional
+
+from party_line import rtl1
+
+BUILD_TAG = 'b1123h'
+FIXTURES = Path(__file__).parent / 'fixtures'
+POLL_S = 0.02
+PREFIX = '[COM] '
+
+# Each capture holds only what the unit sent, so each is named by the wire line that drew it out: the `sent`
+# value recorded for a text step, or the line the capture script sent. Then how many leading lines to skip.
+_CAPTURES = {
+    'text01-struct': ('struct', 0),
+    'text02-prof': ('prof get', 0),
+    'text03-input': ('input', 0),
+    'text04-output': ('output', 0),
+    'text05-snap': ('snap', 0),
+    'text06-baud': ('baud', 0),
+    'text07-banner': ('banner', 0),
+    'text08-osd2': ('osd2 state', 0),
+    'text09-get': ('get -h', 0),
+    'text10-sget': ('sget -h', 0),
+    'text11-stat': ('stat /profile/DV1/MENU.rt4', 0),
+    'text12-stat': ('stat /rt4kup.bin', 0),
+    'text13-stat': ('stat /image/KH - JVC D-Series - D200.bmp', 0),
+    'text14-peek': ('peek 0x0 32', 0),
+    'text15-peek': ('peek 0x40 8', 0),
+    'text16-peek': ('peek 0x100 64', 0),
+    'ls-root': ('ls /', 0),
+    'ls-screenshots': ('ls /screenshots', 0),
+    'osd-acked-1M': ('osd -a', 0),
+    'get-profile': ('get -a -o 0 -l 262144 -- /profile/DV1/MENU.rt4', 0),
+    # This capture began with a `ver` reply, two lines, before the reply to `stat`.
+    'stat-spaced': ('stat /screenshots/snap 0.png', 2),
+}
+_SPEEDS = {
+    termios.B38400: 38400,
+    termios.B115200: 115200,
+    termios.B500000: 500000,
+    termios.B1000000: 1000000,
+    termios.B2000000: 2000000,
+}
+
+
+def _capture(stem: str, skip: int) -> list[str]:
+    """The lines of a capture, after skipping some; binary parts survive a latin-1 round trip."""
+    lines = (FIXTURES / f'{stem}.raw').read_bytes().decode('latin-1').split('\n')
+    if lines[-1] == '':
+        lines.pop()
+    return lines[skip:]
+
+
+class FakeRT4K:
+    """The unit as the package sees it: a tty that answers lines from a table and records what it is sent.
+
+    Attributes:
+        replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
+            newline on the wire. Loaded from the captures; a test may add to it or change it.
+        files: File contents by path, for the transfers later tests drive.
+        firmware: The version `ver` reports.
+        written: Every byte received.
+        lines: The text lines received, in order, without their terminator.
+        frames: The RTL1 frames received, in order.
+    """
+
+    def __init__(self) -> None:
+        """Open a pty pair, load the captured replies and set the slave to raw mode."""
+        self.replies = {line: _capture(stem, skip) for stem, (line, skip) in _CAPTURES.items()}
+        self.files: dict[str, bytes] = {}
+        self.firmware = '1.99.21'
+        self.written = b''
+        self.lines: list[str] = []
+        self.frames: list[rtl1.Frame] = []
+        self._master, self._slave = os.openpty()
+        os.set_blocking(self._master, False)
+        tty.setraw(self._slave)
+        self._buffer = b''
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+
+    @property
+    def baud(self) -> int:
+        """The speed the client set on the line, as the pty reports it; 0 if it is not one the package uses."""
+        return _SPEEDS.get(termios.tcgetattr(self._slave)[5], 0)
+
+    @property
+    def running(self) -> bool:
+        """Whether the responder thread is alive."""
+        return self._thread is not None and self._thread.is_alive()
+
+    def _consume(self) -> None:
+        """Handle every complete frame or line in the buffer."""
+        progress = True
+        while progress and self._buffer:
+            if self._buffer[:2] == rtl1.MAGIC or self._buffer == rtl1.MAGIC[:1]:
+                progress = self._consume_frame()
+            else:
+                progress = self._consume_line()
+
+    def _consume_frame(self) -> bool:
+        """Record one frame if it is all here; drop the magic if its length cannot be a frame's."""
+        progress = False
+        if len(self._buffer) >= rtl1.HEADER_LENGTH:
+            length = int.from_bytes(self._buffer[4:6], 'little')
+            end = rtl1.HEADER_LENGTH + length + rtl1.CRC_LENGTH
+            if length > rtl1.MAX_PAYLOAD:
+                self._buffer = self._buffer[len(rtl1.MAGIC) :]
+                progress = True
+            elif len(self._buffer) >= end:
+                self.frames.extend(rtl1.Decoder().feed(self._buffer[:end]))
+                self._buffer = self._buffer[end:]
+                progress = True
+        return progress
+
+    def _consume_line(self) -> bool:
+        """Answer one line if its terminator is here; a bare terminator is not a line."""
+        ends = [self._buffer.find(terminator) for terminator in (b'\r', b'\n') if terminator in self._buffer]
+        progress = bool(ends)
+        if progress:
+            end = min(ends)
+            line = self._buffer[:end].decode('latin-1')
+            self._buffer = self._buffer[end + 1 :]
+            if line:
+                self.lines.append(line)
+                self._send(self._reply(line))
+        return progress
+
+    def _reply(self, line: str) -> bytes:
+        """What the unit sends for a line."""
+        if line == 'ver':
+            lines = [f'{PREFIX}RT4KPRO, FW Version: {self.firmware}', f'{PREFIX}Build tag: {BUILD_TAG}']
+        else:
+            lines = self.replies.get(line, [f'{PREFIX}Bad Command: {line}'])
+        return ('\n'.join(lines) + '\n').encode('latin-1')
+
+    def _send(self, data: bytes) -> None:
+        """Write to the client, waiting for it to read when the pty is full, but not past stop()."""
+        while data and not self._stop.is_set():
+            if select.select([], [self._master], [], POLL_S)[1]:
+                data = data[os.write(self._master, data) :]
+
+    def _serve(self) -> None:
+        """The responder thread: read, record, answer, until stopped."""
+        while not self._stop.is_set():
+            if select.select([self._master], [], [], POLL_S)[0]:
+                data = os.read(self._master, 65536)
+                self.written += data
+                self._buffer += data
+                self._consume()
+
+    def attach(self, dev: str, sys_tty: str) -> None:
+        """Appear as the unit: a renamed node in dev and the sysfs entries find_tty reads.
+
+        Args:
+            dev: The directory standing in for /dev.
+            sys_tty: The directory standing in for /sys/class/tty; its USB parent goes beside it.
+        """
+        node = Path(os.ttyname(self._slave))
+        usb = Path(sys_tty + '-usb') / '1-1'
+        device = usb / '1-1:1.0' / 'ttyUSB0'
+        device.mkdir(parents=True)
+        (usb / 'idVendor').write_text('0403\n')
+        (usb / 'idProduct').write_text('6001\n')
+        entry = Path(sys_tty) / 'ttyUSB0'
+        entry.mkdir()
+        number = node.stat().st_rdev
+        (entry / 'dev').write_text(f'{os.major(number)}:{os.minor(number)}\n')
+        (entry / 'device').symlink_to(device)
+        (Path(dev) / 'rt4k-serial').symlink_to(node)
+
+    def start(self) -> None:
+        """Start answering."""
+        self._thread = threading.Thread(target=self._serve, name='fake-rt4k', daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        """Stop the thread and close both ends of the pty; safe to call twice."""
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+            self._thread = None
+        for descriptor in (self._master, self._slave):
+            if descriptor >= 0:
+                os.close(descriptor)
+        self._master = self._slave = -1

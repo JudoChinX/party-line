@@ -1,0 +1,6 @@
+[COM] baud switching to 1000000 -- send 'baud ok' within 5000 ms
+[COM] baud confirmed 1000000
+[COM] ent t=F sz=1377663 mt=1577836800 nm=snap 0.png
+[COM] ls end 1
+[COM] baud switching to 2000000 -- send 'baud ok' within 5000 ms
+[COM] baud confirmed 2000000
