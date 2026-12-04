@@ -886,3 +886,9 @@ def test_a_unit_unplugged_mid_command_is_an_os_error(rt4k: FakeRT4K, link: sessi
     with pytest.raises(OSError):
         link.send(VER)
     link.close()
+
+
+def test_no_breath_is_taken_after_a_ready_line(link: session.Session, sleeps: list[float]) -> None:
+    """The unit follows a ready line at once with a frame to acknowledge, so the only pauses are the speed switches'."""
+    link.download(OSD)
+    assert sleeps.count(session.PACING_S) == 4
