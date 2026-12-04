@@ -1,0 +1,275 @@
+"""Tests for the command line: its subcommands, its output and its exit codes."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import runpy
+import sys
+from typing import Any
+from typing import Callable
+
+import pytest
+
+from party_line import api
+from party_line import cli
+from party_line import port
+from tests.fake_rt4k import FakeRT4K
+
+MENU = '/profile/DV1/MENU.rt4'
+SUBCOMMANDS = {
+    'ver',
+    'profile',
+    'input',
+    'output',
+    'osd',
+    'ls',
+    'stat',
+    'get',
+    'struct',
+    'remote',
+    'load',
+    'wake',
+    'status',
+}
+
+EXPECTED_CODES = {
+    'busy': 2,
+    'invalid_argument': 2,
+    'io': 2,
+    'no_reply': 1,
+    'not_found': 2,
+    'protocol': 1,
+    'refused': 1,
+    'unsupported': 2,
+    'verify_failed': 1,
+}
+
+
+def _subcommands() -> set[str]:
+    """The names the parser takes as commands."""
+    parser = cli.build_parser()
+    actions = [action for action in getattr(parser, '_actions') if isinstance(action, argparse.Action)]
+    return {name for action in actions if getattr(action, 'choices', None) for name in action.choices}
+
+
+def _hold_lock() -> None:
+    """Make the lock look held by this process's parent."""
+    os.mkdir(port.LOCK)
+    with open(os.path.join(port.LOCK, 'pid'), 'w', encoding='ascii') as handle:
+        handle.write(str(os.getppid()))
+
+
+def _reply(wire: str, lines: list[str]) -> Callable[[FakeRT4K], None]:
+    """A setup that changes what the unit answers to one line."""
+
+    def setup(rt4k: FakeRT4K) -> None:
+        rt4k.replies[wire] = lines
+
+    return setup
+
+
+def _fault(name: str) -> Callable[[FakeRT4K], None]:
+    """A setup that turns one of the fake's faults on."""
+
+    def setup(rt4k: FakeRT4K) -> None:
+        setattr(rt4k.faults, name, True)
+
+    return setup
+
+
+def _firmware(rt4k: FakeRT4K) -> None:
+    """A unit whose firmware is too old to read."""
+    rt4k.firmware = '1.74.0'
+
+
+def _nothing(_rt4k: FakeRT4K) -> None:
+    """A unit as it is."""
+
+
+def test_the_subcommands_are_the_commands_that_may_be_run_and_status() -> None:
+    """Internal rows have no subcommand; the others have one each."""
+    assert _subcommands() == SUBCOMMANDS
+
+
+def test_the_exit_codes_cover_every_error_code() -> None:
+    """Every code the API can give has an exit status, 1 for what the unit said and 2 for what the caller did."""
+    assert EXPECTED_CODES == cli.EXIT_CODES
+
+
+_exit_cases: dict[str, dict[str, Any]] = {
+    'unplugged': {'setup': _fault('eio'), 'args': ['ver'], 'code': 'io'},
+    'silent': {'setup': _fault('silent'), 'args': ['ver'], 'code': 'no_reply'},
+    'old_firmware': {'setup': _firmware, 'args': ['ver'], 'code': 'unsupported'},
+    'babbling': {'setup': _fault('babble'), 'args': ['ver'], 'code': 'protocol'},
+    'refused': {'setup': _reply('input', ['[COM] Bad Command: input']), 'args': ['input'], 'code': 'refused'},
+    'missing_file': {'setup': _nothing, 'args': ['get', '/gone'], 'code': 'refused'},
+    'bad_argument': {'setup': _nothing, 'args': ['stat', '/a/../b'], 'code': 'invalid_argument'},
+}
+
+
+@pytest.mark.parametrize('case', _exit_cases.values(), ids=list(_exit_cases))
+def test_a_failure_exits_with_its_code_and_says_so_on_stderr(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], case: dict[str, Any]
+) -> None:
+    """The text is `rt4k: <code>: <message>` on stderr, nothing on stdout, and the status is the table's."""
+    case['setup'](rt4k)
+    assert cli.main(case['args']) == EXPECTED_CODES[case['code']]
+    seen = capsys.readouterr()
+    assert seen.out == ''
+    assert seen.err.startswith(f'rt4k: {case["code"]}: ')
+    assert port.lock_holder() is None
+
+
+def test_no_unit_is_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
+    """Without a port the command says the unit is not plugged in."""
+    assert cli.main(['ver']) == 2
+    assert capsys.readouterr().err.startswith('rt4k: not_found: ')
+
+
+def test_a_busy_port_is_exit_2(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another tool's lock is reported once the CLI's wait is over, which the test makes zero."""
+    monkeypatch.setattr(api, 'LOCK_WAIT_S', 0.0)
+    _hold_lock()
+    assert cli.main(['ver']) == 2
+    assert capsys.readouterr().err.startswith('rt4k: busy: ')
+    assert rt4k.written == b''
+
+
+@pytest.mark.parametrize('args', [['stat', '/a/../b'], ['remote', 'rm -rf /'], ['load', 'x'], ['get', '/a/../b']])
+def test_a_refused_argument_never_opens_the_port(rt4k: FakeRT4K, args: list[str]) -> None:
+    """The argument is checked before the lock, so nothing is sent."""
+    assert cli.main(args) == 2
+    assert rt4k.written == b''
+
+
+_usage_cases = {
+    'no_command': [],
+    'an_unknown_command': ['nothing'],
+    'an_internal_command': ['peek'],
+    'a_missing_argument': ['ls'],
+    'an_extra_argument': ['ver', 'x'],
+    'an_unknown_flag': ['--nope', 'ver'],
+}
+
+
+@pytest.mark.parametrize('args', _usage_cases.values(), ids=list(_usage_cases))
+def test_a_usage_error_is_exit_2_and_sends_nothing(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """The parser's own refusal is turned into the status, with its usage on stderr."""
+    assert cli.main(args) == 2
+    assert 'usage: rt4k' in capsys.readouterr().err
+    assert rt4k.written == b''
+
+
+def test_help_is_exit_0(capsys: pytest.CaptureFixture[str]) -> None:
+    """--help lists the subcommands."""
+    assert cli.main(['--help']) == 0
+    assert 'status' in capsys.readouterr().out
+
+
+def test_a_text_reply_prints_its_lines(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Text mode is the unit's own words, prefix stripped."""
+    assert rt4k.running
+    assert cli.main(['ver']) == 0
+    seen = capsys.readouterr()
+    assert seen.out == 'RT4KPRO, FW Version: 1.99.21\nBuild tag: b1123h\n'
+    assert seen.err == ''
+
+
+def test_the_screen_prints_as_rows(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`osd` prints the rows of text, not the ready line."""
+    assert rt4k.running
+    assert cli.main(['osd']) == 0
+    seen = capsys.readouterr().out
+    assert 'ready' not in seen and len(seen.splitlines()) > 1
+
+
+def test_a_command_with_no_lines_prints_nothing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """An empty reply is not an empty line."""
+    rt4k.replies['output'] = ['[COM] ']
+    assert cli.main(['output']) == 1
+    assert capsys.readouterr().out == ''
+
+
+def test_status_prints_the_four_replies(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """One conversation, five lines."""
+    assert rt4k.running
+    assert cli.main(['status']) == 0
+    assert capsys.readouterr().out.splitlines()[-3:] == [
+        'prof loaded=1 dir=/profile file=DV1/MENU.rt4',
+        'input=0 HDMI ic=2 model=0',
+        'output sel=0 live=0 model=0',
+    ]
+
+
+def test_json_is_the_results_one_line(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`--json` prints exactly `Result.to_json`, for a success."""
+    assert rt4k.running
+    assert cli.main(['--json', 'profile']) == 0
+    seen = capsys.readouterr()
+    parsed = json.loads(seen.out)
+    assert seen.out.count('\n') == 1 and seen.err == ''
+    assert (parsed['command'], parsed['ok'], parsed['data']['file']) == ('profile', True, 'DV1/MENU.rt4')
+
+
+def test_json_of_a_failure_is_on_stdout_with_the_exit_code(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The error is in the JSON, not on stderr."""
+    rt4k.faults.silent = True
+    assert cli.main(['--json', 'ver']) == 1
+    seen = capsys.readouterr()
+    assert json.loads(seen.out)['error']['code'] == 'no_reply' and seen.err == ''
+
+
+def test_a_file_goes_to_stdout_as_it_is(rt4k: FakeRT4K, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
+    """Without -o the bytes are written raw; nothing else is."""
+    rt4k.files[MENU] = bytes(range(256)) * 3
+    assert cli.main(['get', MENU]) == 0
+    assert capsysbinary.readouterr().out == bytes(range(256)) * 3
+
+
+def test_a_file_in_json_is_base64(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """With --json the content is in `data`, as `parse_file` gives it."""
+    rt4k.files[MENU] = b'hello'
+    assert cli.main(['--json', 'get', MENU]) == 0
+    data = json.loads(capsys.readouterr().out)['data']
+    assert (base64.b64decode(data['content_base64']), data['size']) == (b'hello', 5)
+
+
+def test_a_warning_goes_to_stderr(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The port's warning is said once, apart from the reply."""
+    path, _ = port.find_tty()
+    assert rt4k.running
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'the udev rule is not active'))
+    assert cli.main(['ver']) == 0
+    seen = capsys.readouterr()
+    assert seen.err == 'rt4k: warning: the udev rule is not active\n'
+    assert seen.out.startswith('RT4KPRO')
+
+
+def test_main_without_arguments_reads_the_process_arguments(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """None means sys.argv."""
+    assert rt4k.running
+    monkeypatch.setattr(sys, 'argv', ['rt4k', 'input'])
+    assert cli.main() == 0
+    assert capsys.readouterr().out == 'input=0 HDMI ic=2 model=0\n'
+
+
+def test_python_dash_m_runs_the_command_line(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The package is runnable, and exits with the command's status."""
+    monkeypatch.setattr(sys, 'argv', ['party_line', 'ver'])
+    with pytest.raises(SystemExit) as stopped:
+        runpy.run_module('party_line', run_name='__main__')
+    assert stopped.value.code == 2
+    assert 'not_found' in capsys.readouterr().err
