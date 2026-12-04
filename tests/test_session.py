@@ -21,61 +21,10 @@ from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 _T = TypeVar('_T')
-CEILING_S = 5.0
 _real_now = getattr(session, '_now')
 _real_sleep = getattr(session, '_sleep')
 SNAP = commands.BY_NAME['snap-status']
 VER = commands.BY_NAME['ver']
-
-
-@pytest.fixture(name='sleeps', autouse=True)
-def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Every wait the session asks for is recorded and costs no time."""
-    waited: list[float] = []
-    monkeypatch.setattr(session, '_sleep', waited.append)
-    return waited
-
-
-@pytest.fixture(name='clock', autouse=True)
-def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
-    """Run the session on virtual time, which passes only when the fake unit has nothing more to say.
-
-    A wait that ends because the unit answered costs what the answer costs; a wait that would end in silence
-    ends at once, by the clock moving on by the whole wait. So deadlines and stalls are decided by what the unit
-    does, never by how fast the machine is.
-    """
-    if 'rt4k' not in request.fixturenames:
-        return SimpleNamespace(now=[0.0], settle=lambda: None)
-    unit: FakeRT4K = request.getfixturevalue('rt4k')
-    now = [0.0]
-    written = [0]
-    read = getattr(session.Session, '_read')
-    write = getattr(session.Session, '_write')
-
-    def settle() -> None:
-        ceiling = time.monotonic() + CEILING_S
-        while not unit.idle(written[0]):
-            assert time.monotonic() < ceiling, 'the fake unit never finished handling what it was sent'
-
-    def virtual_read(link: session.Session, timeout: float) -> bytes:
-        ceiling = time.monotonic() + CEILING_S
-        data = read(link, 0.001)
-        while not data and not unit.idle(written[0]):
-            assert time.monotonic() < ceiling, 'the fake unit is busy and says nothing: its thread has probably died'
-            data = read(link, 0.001)
-        if not data and unit.idle(written[0]):
-            data = read(link, 0.01)
-        now[0] += 0.005 if data else max(0.0, timeout)
-        return data
-
-    def counted_write(link: session.Session, data: bytes) -> None:
-        written[0] += len(data)
-        write(link, data)
-
-    monkeypatch.setattr(session, '_now', lambda: now[0])
-    monkeypatch.setattr(session.Session, '_read', virtual_read)
-    monkeypatch.setattr(session.Session, '_write', counted_write)
-    return SimpleNamespace(now=now, settle=settle)
 
 
 @pytest.fixture(name='link')
