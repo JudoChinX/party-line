@@ -178,7 +178,7 @@ def test_encode_refuses_what_does_not_fit(case: tuple[catalog.Setting, str]) -> 
 
 def test_a_value_of_thirty_two_characters_is_not_too_long() -> None:
     """The cap is on the length of the input, and a 32-digit number is then out of range, not too long."""
-    with pytest.raises(commands.ValidationError, match='cannot take'):
+    with pytest.raises(commands.ValidationError, match='in steps of 1'):
         catalog.encode(BIG, '1' * catalog.MAX_INPUT_CHARS)
     assert catalog.encode(BOW, '0' * 30 + '60') == (0).to_bytes(2, 'little')
 
@@ -189,3 +189,82 @@ def test_the_rows_are_plain_data() -> None:
     assert first == dataclasses.replace(first)
     with pytest.raises(dataclasses.FrozenInstanceError):
         first.offset = 0
+
+
+def test_lookup_takes_an_exact_name() -> None:
+    """The full dotted name finds its setting."""
+    first = catalog.SETTINGS[0]
+    assert catalog.lookup(first.name) is first
+
+
+def test_lookup_takes_the_last_parts_of_a_name_when_one_setting_ends_so() -> None:
+    """A short name works when exactly one setting's name ends with it after a dot."""
+    assert catalog.lookup('bezel.style').name == 'advanced.crt_effects.bezel.style'
+    assert catalog.lookup('auto_crop').name == 'advanced.hdmi_receiver.mister_dv1.auto_crop'
+
+
+def test_lookup_of_an_ambiguous_name_lists_what_it_matches(monkeypatch: pytest.MonkeyPatch) -> None:
+    """With two settings ending the same way, neither is chosen and both are named."""
+    rows = (catalog.Setting('a.x.size', 0, 'u8'), catalog.Setting('b.x.size', 1, 'u8'), catalog.Setting('c.y', 2, 'u8'))
+    monkeypatch.setattr(catalog, 'SETTINGS', rows)
+    with pytest.raises(commands.ValidationError, match=r'a\.x\.size, b\.x\.size'):
+        catalog.lookup('size')
+
+
+def test_lookup_of_an_exact_name_wins_over_a_suffix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A name that is whole is that setting, though another setting ends with it."""
+    rows = (catalog.Setting('size', 0, 'u8'), catalog.Setting('b.size', 1, 'u8'))
+    monkeypatch.setattr(catalog, 'SETTINGS', rows)
+    assert catalog.lookup('size') is rows[0]
+
+
+def test_lookup_of_an_unknown_name_offers_the_names_that_contain_it() -> None:
+    """A misspelt tail still points at the settings it resembles, and never more than the cap."""
+    with pytest.raises(commands.ValidationError, match='advanced.crt_effects.bezel.style'):
+        catalog.lookup('bezel.styl')
+    with pytest.raises(commands.ValidationError) as many:
+        catalog.lookup('advanced')
+    assert str(many.value).count('advanced.') == catalog.MAX_CANDIDATES
+
+
+@pytest.mark.parametrize('name', ['', 'nonsense', 'Bezel.Style', 'bezel..style', 'set list'])
+def test_lookup_of_a_name_nothing_matches_says_so(name: str) -> None:
+    """No match, and nothing to offer, is an error that points at the listing."""
+    with pytest.raises(commands.ValidationError, match='rt4k set list'):
+        catalog.lookup(name)
+
+
+def test_the_error_for_a_choice_names_its_labels() -> None:
+    """A refused label says what the choices are."""
+    with pytest.raises(commands.ValidationError, match='one of Flat, Cylindrical'):
+        catalog.encode(SHAPE, 'Square')
+
+
+_range_messages = {
+    'a_unit_after_the_number': (
+        catalog.Setting('x.pct', 0, 'u8', base=-1.0, unit='%'),
+        '12 %',
+        '-1 to 254 in steps of 1 %',
+    ),
+    'an_off_grid_fraction': (CONVERGENCE, '0.0005', '-32.768 to 32.767 in steps of 0.001 px'),
+    'words': (BOW, 'abc', '-32708 to 32827 in steps of 1 px'),
+    'out_of_range': (SMALL, '99', '-11.8 to 13.7 in steps of 0.1 %'),
+    'a_unitless_number': (BIG, 'x', '-2147483648 to 2147483647 in steps of 1'),
+}
+
+
+@pytest.mark.parametrize('case', _range_messages.values(), ids=list(_range_messages))
+def test_the_error_for_a_number_names_its_range_step_and_unit(case: tuple[catalog.Setting, str, str]) -> None:
+    """An out-of-range or off-grid value says what would have been taken."""
+    setting, value, said = case
+    with pytest.raises(commands.ValidationError, match=said) as caught:
+        catalog.encode(setting, value)
+    assert setting.name in str(caught.value)
+
+
+def test_limits_and_choices() -> None:
+    """What the listing shows: the labels of a choice, the range and step of a number."""
+    assert catalog.choices(SHAPE) == ['Flat', 'Cylindrical']
+    assert catalog.choices(BOW) is None
+    assert catalog.limits(BOW) == (-32708.0, 32827.0, 1.0)
+    assert catalog.limits(SHAPE) is None

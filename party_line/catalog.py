@@ -13,6 +13,7 @@ from typing import Optional
 
 from party_line.commands import ValidationError
 
+MAX_CANDIDATES = 10
 MAX_INPUT_CHARS = 32
 
 _FORMATS = {'u8': (1, False), 'i8': (1, True), 'i16': (2, True), 'i32': (4, True)}
@@ -381,10 +382,28 @@ def _bounds(setting: Setting) -> tuple[int, int]:
     return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
 
 
+def _refusal(setting: Setting, value: str) -> ValidationError:
+    """The error for a value the setting cannot take: it says what it can."""
+    shown = value[:MAX_INPUT_CHARS]
+    bounds = limits(setting)
+    if bounds is None:
+        return ValidationError(f'{setting.name} takes one of {", ".join(choices(setting) or [])}, not {shown!r}')
+    low, high, step = (_show(number) for number in bounds)
+    unit = f' {setting.unit}' if setting.unit else ''
+    return ValidationError(
+        f'{setting.name} takes a number from {low} to {high} in steps of {step}{unit}, not {shown!r}'
+    )
+
+
 def _show(number: float) -> str:
     """A number as the menu shows it: no trailing zeros, no trailing point, no negative zero."""
     text = f'{number:.6f}'.rstrip('0').rstrip('.')
     return '0' if text == '-0' else text
+
+
+def choices(setting: Setting) -> Optional[list[str]]:
+    """The labels a choice can take, in the order of their stored numbers; None for a number."""
+    return None if setting.labels is None else [label for _, label in sorted(setting.labels.items())]
 
 
 def decode(setting: Setting, data: bytes) -> str:
@@ -423,11 +442,8 @@ def encode(setting: Setting, value: str) -> bytes:
         ValidationError: If the value is too long, is not a label or a finite decimal number, is off the
             setting's grid of steps, or is out of its range.
     """
-    text = value.strip()
-    refused = ValidationError(f'{setting.name} cannot take {value[:MAX_INPUT_CHARS]!r}')
+    text = value.strip() if len(value) <= MAX_INPUT_CHARS else ''
     low, high = _bounds(setting)
-    if len(value) > MAX_INPUT_CHARS:
-        raise refused
     if setting.labels is not None:
         found = [raw for raw, label in setting.labels.items() if label.lower() == text.lower()]
         raw = found[0] if found else None
@@ -437,8 +453,42 @@ def encode(setting: Setting, value: str) -> bytes:
     else:
         raw = None
     if raw is None or not low <= raw <= high:
-        raise refused
+        raise _refusal(setting, value)
     return raw.to_bytes(width(setting), 'little', signed=_FORMATS[setting.fmt][1])
+
+
+def limits(setting: Setting) -> Optional[tuple[float, float, float]]:
+    """The least and greatest value a number can be shown as, and the step between values; None for a choice."""
+    if setting.labels is not None:
+        return None
+    low, high = _bounds(setting)
+    return setting.base + low * setting.scale, setting.base + high * setting.scale, setting.scale
+
+
+def lookup(name: str) -> Setting:
+    """Find a setting by its full name, or by the end of its name when only one setting ends so.
+
+    Args:
+        name: A setting's dotted name, or its last parts, e.g. 'bezel.style'.
+
+    Returns:
+        The setting.
+
+    Raises:
+        ValidationError: If no setting or more than one fits; the message lists up to MAX_CANDIDATES that do, or
+            that contain the name.
+    """
+    found = [row for row in SETTINGS if row.name == name] or [row for row in SETTINGS if row.name.endswith('.' + name)]
+    if len(found) == 1:
+        return found[0]
+    shown = name[:MAX_INPUT_CHARS]
+    near = found or [row for row in SETTINGS if name and name in row.name]
+    named = ', '.join(row.name for row in near[:MAX_CANDIDATES])
+    if found:
+        raise ValidationError(f'{shown!r} fits more than one setting: {named}')
+    if near:
+        raise ValidationError(f'no setting is called {shown!r}; did you mean: {named}')
+    raise ValidationError(f'no setting is called {shown!r}; `rt4k set list` shows them all')
 
 
 def width(setting: Setting) -> int:
