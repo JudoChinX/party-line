@@ -7,8 +7,8 @@ with CRC-16/CCITT-FALSE over nonce..payload.
 from __future__ import annotations
 
 import binascii
+import re
 from dataclasses import dataclass
-from typing import Optional
 
 CRC_INIT = 0xFFFF
 CRC_LENGTH = 2
@@ -20,6 +20,10 @@ TYPE_ACK = 4
 TYPE_DATA = 3
 TYPE_NAK = 5
 TYPE_RESPONSE = 2
+
+# A magic followed by the nonce, a length low byte and a length high byte small enough to be a frame's.
+_CANDIDATE = re.compile(rb'\xa5\x5a.{3}[\x00-\x08]', re.DOTALL)
+_CANDIDATE_LENGTH = 6
 
 
 @dataclass(frozen=True)
@@ -39,6 +43,18 @@ class Frame:
     seq: int
     payload: bytes
     crc_ok: bool
+
+
+def _unfinished(buffer: bytes, position: int) -> int:
+    """Where the end of the buffer starts, if it could be the beginning of a header not yet all here."""
+    return next(
+        (
+            index
+            for index in range(max(position, len(buffer) - _CANDIDATE_LENGTH + 1), len(buffer))
+            if MAGIC.startswith(buffer[index : index + 2])
+        ),
+        len(buffer),
+    )
 
 
 def crc16(data: bytes) -> int:
@@ -81,39 +97,11 @@ class Decoder:
         """Start with an empty buffer."""
         self._buffer = b''
 
-    def _next(self) -> Optional[Frame]:
-        """Pop one complete frame off the buffer, or None if there is none yet."""
-        frame = None
-        while frame is None and self._sync():
-            length = int.from_bytes(self._buffer[4:6], 'little')
-            if length > MAX_PAYLOAD:
-                self._buffer = self._buffer[len(MAGIC) :]
-                continue
-            end = HEADER_LENGTH + length + CRC_LENGTH
-            if len(self._buffer) < end:
-                break
-            body = self._buffer[2 : HEADER_LENGTH + length]
-            frame = Frame(
-                nonce=int.from_bytes(self._buffer[2:4], 'little'),
-                kind=self._buffer[6],
-                seq=self._buffer[7],
-                payload=self._buffer[HEADER_LENGTH : HEADER_LENGTH + length],
-                crc_ok=int.from_bytes(self._buffer[end - CRC_LENGTH : end], 'little') == crc16(body),
-            )
-            self._buffer = self._buffer[end:]
-        return frame
-
-    def _sync(self) -> bool:
-        """Drop bytes before the next magic; True if a whole header is buffered."""
-        start = self._buffer.find(MAGIC)
-        if start < 0:
-            self._buffer = self._buffer[-1:] if self._buffer.endswith(MAGIC[:1]) else b''
-            return False
-        self._buffer = self._buffer[start:]
-        return len(self._buffer) >= HEADER_LENGTH
-
     def feed(self, data: bytes) -> list[Frame]:
         """Add bytes and return every frame they complete.
+
+        The buffer is walked once by position and cut once at the end, so a long run of noise or of frames
+        in one read costs time in proportion to its length.
 
         Args:
             data: Bytes as read from the port.
@@ -121,10 +109,34 @@ class Decoder:
         Returns:
             Complete frames, in order.
         """
-        self._buffer += data
+        buffer = self._buffer + data
+        position = 0
         frames = []
-        frame = self._next()
-        while frame is not None:
-            frames.append(frame)
-            frame = self._next()
+        while position < len(buffer):
+            found = _CANDIDATE.search(buffer, position)
+            if found is None:
+                position = _unfinished(buffer, position)
+                break
+            position = found.start()
+            if len(buffer) - position < HEADER_LENGTH:
+                break
+            length = buffer[position + 4] | buffer[position + 5] << 8
+            end = position + HEADER_LENGTH + length + CRC_LENGTH
+            if length > MAX_PAYLOAD:
+                position += len(MAGIC)
+            elif len(buffer) < end:
+                break
+            else:
+                body = buffer[position + len(MAGIC) : end - CRC_LENGTH]
+                frames.append(
+                    Frame(
+                        nonce=int.from_bytes(body[0:2], 'little'),
+                        kind=body[4],
+                        seq=body[5],
+                        payload=body[HEADER_LENGTH - len(MAGIC) :],
+                        crc_ok=int.from_bytes(buffer[end - CRC_LENGTH : end], 'little') == crc16(body),
+                    )
+                )
+                position = end
+        self._buffer = buffer[position:]
         return frames
