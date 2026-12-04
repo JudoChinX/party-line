@@ -26,6 +26,7 @@ LISTING_TRUNCATED = 'ls truncated'
 MAX_DATA_BYTES = 64
 MAX_FIELD_NUMBER = 0xFFFFFF
 MAX_NUMBER_DIGITS = 9
+MAX_OSD_ROWS = 256
 MAX_PATH_LENGTH = 200
 NUMBER_FIELDS = frozenset(['length', 'offset'])
 PROFILE_SUFFIX = '.rt4'
@@ -176,10 +177,10 @@ def parse_osd(data: bytes, ready: dict[str, str]) -> Data:
         rows: one string per row, cut by stride and trimmed to width. NUL is a
         space and any other unprintable cell a dot. Without a usable width and
         stride, or with rows wider than their stride, there are no rows, and
-        never more rows than the data holds.
+        never more rows than the data holds or MAX_OSD_ROWS.
     """
     rows, width, stride = (_number(ready, key) for key in ('rows', 'width', 'stride'))
-    count = min(rows, (len(data) + stride - 1) // stride) if 0 < width <= stride else 0
+    count = min(rows, MAX_OSD_ROWS, (len(data) + stride - 1) // stride) if 0 < width <= stride else 0
     text = []
     for row in range(count):
         cells = data[row * stride : row * stride + width]

@@ -354,6 +354,12 @@ def test_osd_never_has_more_rows_than_the_data() -> None:
     assert commands.parse_osd(b'ABCDE', {'rows': '9', 'width': '2', 'stride': '2'}) == {'rows': ['AB', 'CD', 'E']}
 
 
+def test_osd_has_at_most_256_rows() -> None:
+    """Test a ready line claiming more rows than the cap gets the cap, however much data follows."""
+    result = commands.parse_osd(b'A' * 4096, {'rows': '9999', 'width': '1', 'stride': '1'})
+    assert len(result['rows']) == commands.MAX_OSD_ROWS == 256
+
+
 def test_parse_file() -> None:
     """Test get's data describes the bytes: size, SHA-256 and base64."""
     assert commands.BY_NAME['get'].parse(b'hi', {}) == {
