@@ -1,4 +1,4 @@
-# retrothink
+# Party Line
 
 Control a **RetroTINK 4K** from the **MiSTer** it is scaling, over the RT4K's
 USB serial port. You don't need a microcontroller, a Raspberry Pi or any other
@@ -52,7 +52,7 @@ RT4K needs about 5 V 2 A. A MiSTer USB port can't supply that. So:
 From a workstation that can ssh to the MiSTer as root:
 
 ```sh
-git clone https://github.com/JudoChinX/retrothink.git && cd retrothink
+git clone https://github.com/JudoChinX/party-line.git && cd party-line
 ./install.sh root@<your-mister>
 ```
 
