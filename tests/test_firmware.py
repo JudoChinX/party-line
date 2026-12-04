@@ -1,0 +1,65 @@
+"""Tests for firmware version parsing and feature gates."""
+
+from __future__ import annotations
+
+import pytest
+
+from party_line import firmware
+
+_parse_cases = {
+    'three_parts': {'text': '1.99.21', 'expected': (1, 99, 21)},
+    'two_parts': {'text': '1.75', 'expected': (1, 75)},
+    'four_parts': {'text': '1.2.3.4', 'expected': (1, 2, 3, 4)},
+    'leading_zero': {'text': '1.099.021', 'expected': (1, 99, 21)},
+    'nine_digits': {'text': '1.123456789', 'expected': (1, 123456789)},
+    'superscript': {'text': '1.9²', 'expected': None},
+    'arabic_indic_digits': {'text': '1.٣', 'expected': None},
+    'empty': {'text': '', 'expected': None},
+    'one_part': {'text': '1', 'expected': None},
+    'five_parts': {'text': '1.2.3.4.5', 'expected': None},
+    'empty_part': {'text': '1..2', 'expected': None},
+    'trailing_dot': {'text': '1.2.', 'expected': None},
+    'letters': {'text': '1.99.x', 'expected': None},
+    'sign': {'text': '1.-9', 'expected': None},
+    'space': {'text': '1. 9', 'expected': None},
+    'ten_digits': {'text': '1.1234567890', 'expected': None},
+    'huge_part': {'text': '1.' + '9' * 5000, 'expected': None},
+}
+
+_gate_cases = {
+    'read_below': {'text': '1.74.9', 'reads': False, 'shot': False},
+    'read_boundary': {'text': '1.75.0', 'reads': True, 'shot': False},
+    'shot_below': {'text': '1.99.8', 'reads': True, 'shot': False},
+    'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True},
+    'measured': {'text': '1.99.21', 'reads': True, 'shot': True},
+    'two_parts_at_boundary': {'text': '1.75', 'reads': True, 'shot': False},
+    'two_parts_below_shot': {'text': '1.99', 'reads': True, 'shot': False},
+    'four_parts_past_shot': {'text': '1.99.9.1', 'reads': True, 'shot': True},
+    'newer_major': {'text': '2.0', 'reads': True, 'shot': True},
+    'garbled': {'text': '1.9²', 'reads': False, 'shot': False},
+    'empty': {'text': '', 'reads': False, 'shot': False},
+}
+
+
+@pytest.mark.parametrize('case', _parse_cases.values(), ids=_parse_cases.keys())
+def test_parse_version(case: dict) -> None:
+    """Test a version parses to its numbers, or to None when any part is not plain ASCII digits."""
+    assert firmware.parse_version(case['text']) == case['expected']
+
+
+def test_versions_compare_numerically() -> None:
+    """Test parsed versions order by number, not by text."""
+    newest = firmware.parse_version('1.99.21')
+    middle = firmware.parse_version('1.99.9')
+    oldest = firmware.parse_version('1.75.0')
+    assert newest is not None
+    assert middle is not None
+    assert oldest is not None
+    assert newest > middle > oldest
+
+
+@pytest.mark.parametrize('case', _gate_cases.values(), ids=_gate_cases.keys())
+def test_gates(case: dict) -> None:
+    """Test each gate opens at its boundary version and stays shut for an unparseable one."""
+    assert firmware.supports_reads(case['text']) is case['reads']
+    assert firmware.supports_shot(case['text']) is case['shot']
