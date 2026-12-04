@@ -284,3 +284,14 @@ def test_an_ack_for_another_frame_releases_nothing(rt4k: FakeRT4K, client: int) 
     _read(client, len(rt4k.osd[0]) + 1 + rtl1.HEADER_LENGTH + 2048 + rtl1.CRC_LENGTH)
     os.write(client, rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ACK, 9))
     _nothing_else_was_sent(client)
+
+
+def test_peek_serves_the_live_block_in_rows_of_thirty_two(rt4k: FakeRT4K, client: int) -> None:
+    """Rows are `peek <5 hex digits> <upper-case hex>`, each address continuing the last; a scripted reply wins."""
+    rt4k.block[0x100:0x122] = bytes(range(34))
+    os.write(client, b'peek 0x100 34\r')
+    expected = (
+        f'[COM] peek 00100 {bytes(range(32)).hex().upper()}\n[COM] peek 00120 {bytes([32, 33]).hex().upper()}\n'
+    ).encode('latin-1')
+    assert _read(client, len(expected)) == expected
+    assert len(rt4k.block) == 22876

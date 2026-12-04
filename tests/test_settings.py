@@ -1,0 +1,166 @@
+"""Tests for the typed settings: listing them, and reading them from a unit whose layout is known."""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+import pytest
+
+from party_line import api
+from party_line import catalog
+from party_line import firmware
+from party_line import port
+from party_line import settings
+from tests.fake_rt4k import FakeRT4K
+
+BEZEL = 'advanced.crt_effects.bezel.style'
+BOW = 'advanced.crt_effects.tube.vertical_bow'
+STRUCT = '[COM] struct size=22876 poke_limit=22504 pad0=9696 ver=109'
+STRUCT_MOVED = '[COM] struct size=22876 poke_limit=22504 pad0=9692 ver=109'
+
+
+def _words(rt4k: FakeRT4K) -> list[str]:
+    """The first word of each line sent to the unit, without the session's own."""
+    return [line.split()[0] for line in rt4k.lines if line.split()[0] not in ('ver', 'baud')]
+
+
+def _store(rt4k: FakeRT4K, name: str, raw: int) -> None:
+    """Put a stored number into the fake's live block where the setting lives."""
+    row = catalog.lookup(name)
+    size = catalog.width(row)
+    rt4k.block[row.offset : row.offset + size] = raw.to_bytes(size, 'little', signed=row.fmt.startswith('i'))
+
+
+def test_the_listing_describes_every_setting_without_a_unit() -> None:
+    """No port is looked for and no lock is taken; every setting has its description and its line."""
+    result = settings.listing()
+    assert (result.command, result.ok, result.error) == ('set list', True, None)
+    assert list(result.data['settings']) == [row.name for row in catalog.SETTINGS]
+    assert len(result.raw) == len(catalog.SETTINGS)
+    assert not os.path.exists(port.LOCK)
+
+
+def test_the_listing_of_a_choice_has_its_labels_and_no_range() -> None:
+    """A choice lists its labels, and its range and step are null."""
+    entry = settings.listing().data['settings'][BEZEL]
+    assert entry['values'][:3] == ['Off', 'Classic', 'Scatter']
+    assert (entry['minimum'], entry['maximum'], entry['step'], entry['unit']) == (None, None, None, '')
+    assert entry['desc'] == 'Advanced -> Advanced CRT Effects -> Bezel Style'
+
+
+def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
+    """A number lists the least and greatest shown value, the step and the unit, and no labels."""
+    entry = settings.listing().data['settings']['advanced.crt_effects.tube.h_convergence']
+    assert entry == {
+        'values': None,
+        'minimum': -32.768,
+        'maximum': 32.767,
+        'step': 0.001,
+        'unit': 'px',
+        'desc': entry['desc'],
+    }
+    line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.tube.h_convergence'))
+    assert '-32.768 to 32.767, step 0.001 px' in line and line.endswith(entry['desc'])
+
+
+def test_a_read_gives_the_settings_values_by_name(rt4k: FakeRT4K) -> None:
+    """Short names are accepted; the result is keyed by full name, in the order asked, with one line each."""
+    _store(rt4k, BEZEL, 5)
+    _store(rt4k, BOW, -5)
+    result = settings.read(['vertical_bow', 'bezel.style'], 1.0)
+    assert (result.command, result.ok, result.error) == ('set get', True, None)
+    assert result.data == {'settings': {BOW: '55', BEZEL: 'PVM'}}
+    assert result.raw == [f'{BOW} = 55', f'{BEZEL} = PVM']
+    assert _words(rt4k) == ['struct', 'peek', 'peek']
+    assert port.lock_holder() is None
+
+
+def test_a_setting_named_twice_is_read_once(rt4k: FakeRT4K) -> None:
+    """The same setting under two names is one reading."""
+    result = settings.read([BEZEL, 'bezel.style'], 1.0)
+    assert list(result.data['settings']) == [BEZEL]
+    assert _words(rt4k) == ['struct', 'peek']
+
+
+def test_an_unlabelled_stored_value_is_named_not_guessed(rt4k: FakeRT4K) -> None:
+    """A number the menu has no label for reads as unknown(<n>)."""
+    _store(rt4k, BEZEL, 200)
+    assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'unknown(200)'}}
+
+
+_unknown_layouts = {
+    'a_struct_line_that_moved': {'struct': [STRUCT_MOVED], 'firmware': '1.99.21'},
+    'another_firmware': {'struct': [STRUCT], 'firmware': '1.99.22'},
+    'no_struct_line': {'struct': ['[COM] nothing like it'], 'firmware': '1.99.21'},
+}
+
+
+@pytest.mark.parametrize('case', _unknown_layouts.values(), ids=list(_unknown_layouts))
+def test_an_unknown_layout_is_unsupported_and_nothing_is_peeked(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """Only the firmware check and `struct` are sent; no setting is read."""
+    rt4k.replies['struct'] = case['struct']
+    rt4k.firmware = case['firmware']
+    result = settings.read([BEZEL], 1.0)
+    assert (result.ok, (result.error or {}).get('code')) == (False, 'unsupported')
+    assert (result.error or {})['message'].startswith('unsupported firmware layout')
+    assert _words(rt4k) == ['struct']
+    assert port.lock_holder() is None
+
+
+_bad_names = {
+    'unknown': ['nonsense'],
+    'ambiguous': ['advanced'],
+    'the_second_unknown': [BEZEL, 'nonsense'],
+    'none': [],
+}
+
+
+@pytest.mark.parametrize('names', _bad_names.values(), ids=list(_bad_names))
+def test_a_name_that_does_not_resolve_sends_nothing(rt4k: FakeRT4K, names: list[str]) -> None:
+    """The names are resolved before the lock, the port or the unit is touched."""
+    result = settings.read(names, 1.0)
+    assert (result.ok, (result.error or {}).get('code')) == (False, 'invalid_argument')
+    assert rt4k.written == b''
+
+
+_garbled = {
+    'not_a_peek_row': ['[COM] garbage'],
+    'the_wrong_offset': ['[COM] peek 00000 05'],
+    'too_few_bytes': ['[COM] peek 025b5 '],
+    'too_many_bytes': ['[COM] peek 025b5 0505'],
+}
+
+
+@pytest.mark.parametrize('lines', _garbled.values(), ids=list(_garbled))
+def test_a_reply_that_is_not_the_settings_bytes_is_a_protocol_error_naming_it(rt4k: FakeRT4K, lines: list[str]) -> None:
+    """A garbled or short reply never raises and never becomes a value."""
+    row = catalog.lookup(BEZEL)
+    rt4k.replies[f'peek 0x{row.offset:x} 1'] = lines
+    result = settings.read([BEZEL], 1.0)
+    assert (result.ok, (result.error or {}).get('code')) == (False, 'protocol')
+    assert BEZEL in (result.error or {})['message']
+
+
+def test_a_setting_past_the_layouts_poke_limit_is_refused_before_it_is_read(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is checked against the layout that matched, though the catalog test makes it hold."""
+    short = firmware.Layout('1.99.21', STRUCT[len('[COM] ') :], 22876, 100)
+    monkeypatch.setattr(firmware, 'LAYOUTS', (short,))
+    result = settings.read([BEZEL], 1.0)
+    assert (result.ok, (result.error or {}).get('code')) == (False, 'invalid_argument')
+    assert 'poke limit 100' in (result.error or {})['message']
+    assert _words(rt4k) == ['struct']
+
+
+def test_a_busy_port_is_busy(rt4k: FakeRT4K) -> None:
+    """The lock is the same as every other command's."""
+    os.mkdir(port.LOCK)
+    with open(os.path.join(port.LOCK, 'pid'), 'w', encoding='ascii') as handle:
+        handle.write(str(os.getppid()))
+    assert settings.read([BEZEL], 0.0).error == {
+        'code': api.BUSY,
+        'message': f'the RT4K is in use by process {os.getppid()}',
+    }
+    assert rt4k.written == b''

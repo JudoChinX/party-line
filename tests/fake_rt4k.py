@@ -15,6 +15,7 @@ from typing import Optional
 
 from party_line import rtl1
 
+BLOCK_SIZE = 22876
 BUILD_TAG = 'b1123h'
 FRAME_BYTES = 2048
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -48,6 +49,7 @@ _CAPTURES = {
 }
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
+_PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
 _SPEEDS = {
     termios.B38400: 38400,
     termios.B115200: 115200,
@@ -145,6 +147,7 @@ class FakeRT4K:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
+        block: The live settings block, zeros until a test sets it; `peek` serves it.
         osd: The ready line and frames an acknowledged `osd -a` sends, recorded from the unit.
         firmware: The version `ver` reports.
         rate: The speed the unit listens and talks at; bytes sent at any other speed are lost. Changed by the
@@ -159,6 +162,7 @@ class FakeRT4K:
         """Open a pty pair, load the captured replies and set the slave to raw mode."""
         self.replies = {line: _capture(stem, skip) for stem, (line, skip) in _CAPTURES.items()}
         self.files: dict[str, bytes] = {}
+        self.block = bytearray(BLOCK_SIZE)
         self.osd = _osd_capture()
         self.firmware = '1.99.21'
         self.rate = 2000000
@@ -238,6 +242,16 @@ class FakeRT4K:
         else:
             self._next_frame()
 
+    def _block(self, line: str) -> list[str]:
+        """The rows `peek` sends from the live block, 32 bytes each, as the unit sends them; none for any other line."""
+        found = _PEEK.fullmatch(line)
+        offset, length = (int(found.group(1), 16), int(found.group(2))) if found else (0, 0)
+        data = bytes(self.block[offset : offset + length])
+        return [
+            f'{PREFIX}peek {offset + start:05x} {data[start : start + 32].hex().upper()}'
+            for start in range(0, len(data), 32)
+        ]
+
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
         progress = True
@@ -316,7 +330,9 @@ class FakeRT4K:
         elif line == 'ver':
             lines = [f'{PREFIX}RT4KPRO, FW Version: {self.firmware}', f'{PREFIX}Build tag: {BUILD_TAG}']
         else:
-            lines = self.replies.get(line, [f'{PREFIX}Bad Command: {line}'])
+            lines = (
+                self.replies[line] if line in self.replies else self._block(line) or [f'{PREFIX}Bad Command: {line}']
+            )
         return ('\n'.join(lines) + '\n').encode('latin-1')
 
     def _send(self, data: bytes) -> None:

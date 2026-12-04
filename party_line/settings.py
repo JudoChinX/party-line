@@ -1,0 +1,145 @@
+"""Named settings of the unit: list them, read them and write them in the live settings block.
+
+Writing pokes the unit's memory, so the settings are only touched on a firmware whose block layout has been
+measured: before anything is read or written the unit's `struct` reply must equal a known layout's, exactly.
+Every name and value is resolved and encoded before the port is opened.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from party_line import api
+from party_line import catalog
+from party_line import commands
+from party_line import firmware
+from party_line import session
+
+LIST = 'set list'
+READ = 'set get'
+
+
+def _checked(rows: list[catalog.Setting], layout: firmware.Layout) -> None:
+    """Refuse a setting that does not lie wholly below the first offset a poke may not reach.
+
+    The catalog's own test makes this unreachable for every known layout; it is checked again here because a
+    poke past the limit is the one thing that must never be sent.
+
+    Raises:
+        commands.ValidationError: If a setting reaches past the layout's poke limit.
+    """
+    for row in rows:
+        if row.offset + catalog.width(row) > layout.poke_limit:
+            raise commands.ValidationError(f'{row.name} is past the poke limit {layout.poke_limit}')
+
+
+def _layout(link: session.Session) -> Optional[firmware.Layout]:
+    """The known layout the unit's `struct` reply and firmware equal, or None."""
+    reply = link.send(commands.BY_NAME['struct'])
+    return next((found for found in (firmware.layout_for(link.firmware, line) for line in reply.lines) if found), None)
+
+
+def _peek(link: session.Session, row: catalog.Setting) -> Optional[bytes]:
+    """The stored bytes of a setting, or None if the unit's reply is not exactly those bytes at that offset."""
+    reply = link.send(commands.BY_NAME['peek'], offset=row.offset, length=catalog.width(row))
+    found = commands.parse_peek(reply.lines)
+    ok = bool(found) and found['offset'] == row.offset and len(found['data']) == catalog.width(row)
+    return found['data'] if ok else None
+
+
+def _refused(name: str, error: commands.ValidationError) -> api.Result:
+    """The Result for a name or value that is not safe to send; nothing was opened."""
+    return api.Result(name, False, error={'code': api.INVALID_ARGUMENT, 'message': str(error)})
+
+
+def _resolve(names: list[str]) -> list[catalog.Setting]:
+    """The settings the names stand for, each once, in the order first named.
+
+    Raises:
+        commands.ValidationError: If there are none or a name fits no setting or more than one.
+    """
+    rows: list[catalog.Setting] = []
+    for name in names:
+        row = catalog.lookup(name)
+        if row not in rows:
+            rows.append(row)
+    if not rows:
+        raise commands.ValidationError('no setting is named')
+    return rows
+
+
+def _shown(rows: list[catalog.Setting], values: list[str]) -> dict[str, str]:
+    """The settings' names to the values they were found to have."""
+    return {row.name: value for row, value in zip(rows, values)}
+
+
+def _unsupported(name: str, link: session.Session) -> api.Result:
+    """The Result for a unit whose settings block is not laid out as any measured firmware's."""
+    return api.Result(
+        name,
+        False,
+        error={'code': api.UNSUPPORTED, 'message': f'unsupported firmware layout: firmware {link.firmware!r}'},
+    )
+
+
+def listing() -> api.Result:
+    """Describe every setting the package knows; the unit is not touched.
+
+    Returns:
+        A Result whose `data` is {'settings': {name: {'values': [label, ...] or None for a number, 'minimum',
+        'maximum' and 'step' as numbers or None for a choice, 'unit': str, 'desc': str}}}; `raw` has one line for
+        each setting.
+    """
+    data = {}
+    raw = []
+    for row in catalog.SETTINGS:
+        labels = catalog.choices(row)
+        bounds = catalog.limits(row)
+        low, high, step = bounds if bounds is not None else (None, None, None)
+        data[row.name] = {
+            'values': labels,
+            'minimum': low,
+            'maximum': high,
+            'step': step,
+            'unit': row.unit,
+            'desc': row.desc,
+        }
+        unit = f' {row.unit}' if row.unit else ''
+        what = ' | '.join(labels) if labels is not None else f'{low} to {high}, step {step}{unit}'
+        raw.append(f'{row.name}  [{what}]  {row.desc}')
+    return api.Result(LIST, True, {'settings': data}, raw)
+
+
+def read(names: list[str], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Read the live value of settings.
+
+    Args:
+        names: Setting names, in full or by the end of the name; each is read once.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose `data` is {'settings': {name: value}}, `raw` the lines `name = value`. A name or a
+        layout that is not known is `invalid_argument` or `unsupported` and nothing but `ver` and `struct` is
+        sent; a reply that is not the setting's bytes is `protocol`, naming the setting.
+    """
+    try:
+        rows = _resolve(names)
+    except commands.ValidationError as error:
+        return _refused(READ, error)
+
+    def act(link: session.Session) -> api.Result:
+        layout = _layout(link)
+        if layout is None:
+            return _unsupported(READ, link)
+        _checked(rows, layout)
+        values = []
+        for row in rows:
+            stored = _peek(link, row)
+            if stored is None:
+                raise session.SessionError(f'the unit did not give the bytes of {row.name}')
+            values.append(catalog.decode(row, stored))
+        return api.Result(
+            READ, True, {'settings': _shown(rows, values)}, [f'{r.name} = {v}' for r, v in zip(rows, values)]
+        )
+
+    return api.with_session(READ, wait_s, act)
