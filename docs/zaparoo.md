@@ -37,10 +37,10 @@ went from 0 of 40 good exchanges to 30 of 30.
   `user-startup.sh` copies it into `/run/udev/rules.d/` (tmpfs), reloads udev
   and re-triggers the FT232R at every boot. This happens **before** Zaparoo
   starts. `install.sh` sets that up.
-- `rt4k-serial.py` finds the RT4K by vid:pid through sysfs. If it finds the
-  kernel name instead of `/dev/rt4k-serial`, it prints a warning that the rule
-  is not active. That warning is the first thing to check if the link goes
-  flaky.
+- `rt4k` finds the RT4K by vid:pid through sysfs. If it finds the kernel name
+  instead of `/dev/rt4k-serial`, it prints `rt4k: warning: ...` on stderr to say
+  the rule is not active. That warning is the first thing to check if the link
+  goes flaky.
 
 **Why not pin the reader and turn auto-detect off?** It would work, but it
 fails the wrong way round. If the pin ever misses, tag scanning dies, and on
