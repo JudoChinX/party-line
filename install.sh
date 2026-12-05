@@ -27,6 +27,8 @@ STARTUP="$FAT/linux/user-startup.sh"
 BACKUP="$STARTUP.party-line-bak"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCH_RUNNING='[p]ython3 -m party_line watch'
+V1_WATCH_RUNNING='[r]t4k-dv1-watch.sh'
+V1_INOTIFY_RUNNING='[i]notifywait -q -m -e close_write --format %f /tmp'
 
 # Every marker pair this installer writes or replaces: "<opening line>|<closing line>".
 PAIRS='# >>> party-line: udev >>>|# <<< party-line: udev <<<
@@ -40,6 +42,7 @@ TMP3="$STARTUP.party-line-tmp3.$$"
 TMP4="$STARTUP.party-line-tmp4.$$"
 WITH_WATCHER=0
 UNINSTALL=0
+V1_WATCHER=0
 
 usage() {
     sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
@@ -131,14 +134,42 @@ strip_into() {
     fi
 }
 
+# Succeed if a process matches PATTERN: a bracketed one such as '[p]ython3 ...',
+# which cannot match the grep that looks for it. BusyBox has no pgrep.
+is_running() {
+    # shellcheck disable=SC2009 # BusyBox on the MiSTer has no pgrep.
+    ps w | grep -q "$1"
+}
+
+# Kill every process matching PATTERN (see is_running).
+stop_process() {
+    # shellcheck disable=SC2009 # BusyBox on the MiSTer has no pgrep.
+    ps w | grep "$1" | while read -r pid _; do
+        kill "$pid" 2>/dev/null || true
+    done
+}
+
+# Wait up to 5 s, polling once a second, for PATTERN's processes to be gone.
+wait_gone() {
+    waited=0
+    while is_running "$1"; do
+        [ "$waited" -lt 5 ] || return 1
+        waited=$((waited + 1))
+        sleep 1
+    done
+}
+
 stop_watcher() {
-    if command -v pkill >/dev/null 2>&1; then
-        pkill -f 'python3 -m party_line watch' || true
-    else
-        # shellcheck disable=SC2009 # BusyBox on the MiSTer has no pgrep.
-        ps w | grep "$WATCH_RUNNING" | while read -r pid _; do
-            kill "$pid" 2>/dev/null || true
-        done
+    stop_process "$WATCH_RUNNING"
+}
+
+# The earlier version's watcher is a shell loop and an inotifywait child; its
+# block going from user-startup.sh does not stop either.
+stop_v1_watcher() {
+    if is_running "$V1_WATCH_RUNNING" || is_running "$V1_INOTIFY_RUNNING"; then
+        stop_process "$V1_WATCH_RUNNING"
+        stop_process "$V1_INOTIFY_RUNNING"
+        echo "stopped the earlier version's watcher, which was still running"
     fi
 }
 
@@ -167,6 +198,7 @@ uninstall() {
     fi
     if [ "$LIVE" -eq 1 ]; then
         stop_watcher
+        [ "$V1_WATCHER" -eq 0 ] || stop_v1_watcher
         rm -f /run/udev/rules.d/99-rt4k-serial.rules
     fi
     if [ -f "$DEST/dv1-map.ini" ]; then
@@ -230,8 +262,14 @@ build_startup() {
 go_live() {
     sh "$HERE/mister/user-startup.udev.sh" || true
     stop_watcher
+    [ "$V1_WATCHER" -eq 0 ] || stop_v1_watcher
     if [ "$WITH_WATCHER" -eq 1 ]; then
-        (sh "$DEST/rt4k" watch >/dev/null 2>&1 &)
+        # The old watcher may still be exiting; never run two.
+        if wait_gone "$WATCH_RUNNING"; then
+            (sh "$DEST/rt4k" watch >/dev/null 2>&1 &)
+        else
+            echo "the old watcher is still running; not starting another. Reboot, or run this again."
+        fi
     fi
     if [ -e /dev/rt4k-serial ]; then
         echo "RT4K found at /dev/rt4k-serial. Try: sh $DEST/rt4k ver"
@@ -254,6 +292,9 @@ done
 [ "$UNINSTALL" -eq 0 ] || [ "$WITH_WATCHER" -eq 0 ] || usage
 
 rm -f "$STARTUP".party-line-tmp[1-4].*
+if [ -f "$STARTUP" ] && grep -q '^# >>> retrothink: DV1 fallback watcher >>>' "$STARTUP"; then
+    V1_WATCHER=1
+fi
 trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4"' EXIT
 trap 'exit 1' HUP INT TERM
 
