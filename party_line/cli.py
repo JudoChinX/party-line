@@ -9,6 +9,7 @@ from typing import Optional
 from party_line import api
 from party_line import commands
 from party_line import settings
+from party_line import shot
 
 EXIT_CODES = {
     api.BUSY: 2,
@@ -51,12 +52,31 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     """Run the command the arguments name, other than the refusal of an output file."""
     if args.command == 'set':
         return _set(args.plan)
+    return _picture(args) if _picture_asked(args) else _plain(args)
+
+
+def _plain(args: argparse.Namespace) -> api.Result:
+    """Run a command that is neither `set` nor a part of a screenshot."""
     value = getattr(args, 'value', None)
     return (
         api.status(api.LOCK_WAIT_S)
         if args.command == 'status'
         else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
     )
+
+
+def _picture(args: argparse.Namespace) -> api.Result:
+    """Read part or a scaled copy of a screenshot, as `get --rows` or `get --step` asks."""
+    try:
+        rows = None if args.rows is None else shot.parse_rows(args.rows)
+    except commands.ValidationError as error:
+        return api.failure(args.command, error)
+    return shot.get(args.value, rows, 1 if args.step is None else args.step, api.LOCK_WAIT_S)
+
+
+def _picture_asked(args: argparse.Namespace) -> bool:
+    """Whether the arguments ask for part of a screenshot or a scaled copy of one."""
+    return getattr(args, 'rows', None) is not None or getattr(args, 'step', None) is not None
 
 
 def _plan(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, list[str]]:
@@ -77,11 +97,17 @@ def _plan(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, list[
     return action, rest
 
 
-def _refused(name: str, output: Optional[str]) -> Optional[api.Result]:
-    """The Result for an output file that could not be written, found before the port is opened; else None."""
+def _refused(args: argparse.Namespace, output: Optional[str]) -> Optional[api.Result]:
+    """The Result for an output file that cannot be written, or for part of a picture asked for with no file for it.
+
+    Found before the port is opened; None when there is nothing to refuse.
+    """
+    name = args.command
     try:
         if output is not None:
             api.check_output(output)
+        elif _picture_asked(args):
+            raise commands.ValidationError('--rows and --step need -o FILE')
     except commands.ValidationError as error:
         return api.Result(name, False, error={'code': api.INVALID_ARGUMENT, 'message': str(error)})
     return None
@@ -90,7 +116,7 @@ def _refused(name: str, output: Optional[str]) -> Optional[api.Result]:
 def _run(args: argparse.Namespace) -> api.Result:
     """Run what the arguments ask for, and save a download to the file they name, if they name one."""
     output = getattr(args, 'output', None)
-    result = _refused(args.command, output) or _dispatch(args)
+    result = _refused(args, output) or _dispatch(args)
     return _saved(result, output) if output is not None and result.ok else result
 
 
@@ -130,6 +156,9 @@ def build_parser() -> argparse.ArgumentParser:
                 sub.add_argument('value', metavar=command.arg)
             if command.kind == commands.KIND_RANGED:
                 sub.add_argument('-o', '--output', metavar='FILE', help='write the file here, not to stdout')
+            if command.name == 'get':
+                sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
+                sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')

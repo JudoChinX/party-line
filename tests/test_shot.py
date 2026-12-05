@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import struct
 from typing import Any
+from typing import Optional
 
 import pytest
 
+from party_line import commands
+from party_line import session
 from party_line import shot
 from tests import pngs
+from tests.fake_rt4k import FakeRT4K
+
+CARD = '/screenshots/snap 0.png'
 
 
 def _png(width: int = 5, height: int = 4, hdr: bool = False) -> bytes:
@@ -127,3 +133,191 @@ def test_rows_that_do_not_make_a_picture_are_refused(case: tuple[int, list[bytes
     """A width and rows that disagree, or are out of range, are a ValueError."""
     with pytest.raises(ValueError):
         shot.build_png(case[0], case[1], False)
+
+
+def _card(rt4k: FakeRT4K, width: int, height: int, hdr: bool = False) -> list[bytes]:
+    """Put a stored capture on the fake's card, and return its rows."""
+    rows = pngs.pixels(width, height)
+    rt4k.files[CARD] = pngs.stored_png(rows, hdr)
+    return rows
+
+
+def _gets(rt4k: FakeRT4K) -> list[str]:
+    """The ranged reads the fake was sent."""
+    return [line for line in rt4k.lines if line.startswith('get ')]
+
+
+def _means(row: bytes, step: int) -> bytes:
+    """The mean of each run of `step` pixels of a row, worked out a pixel at a time."""
+    pixels = [row[at : at + 3] for at in range(0, len(row), 3)]
+    runs = [pixels[at : at + step] for at in range(0, len(pixels), step)]
+    return bytes(sum(pixel[channel] for pixel in run) // len(run) for run in runs for channel in range(3))
+
+
+def test_a_whole_capture_is_read_as_it_is_stored(rt4k: FakeRT4K) -> None:
+    """No rows and no step: the bytes on the card, in one read."""
+    _card(rt4k, 8, 8)
+    result = shot.get(CARD, None, 1)
+    assert result.ok and result.content == rt4k.files[CARD]
+    assert result.data == {'path': CARD, 'size': len(rt4k.files[CARD])}
+    assert len(_gets(rt4k)) == 1
+
+
+def test_a_band_reads_only_the_header_and_one_run(rt4k: FakeRT4K) -> None:
+    """Rows 10 up to 20 of 30: two reads, the second holding just those rows, and a picture of them."""
+    rows = _card(rt4k, 8, 30)
+    result = shot.get(CARD, (10, 20), 1)
+    assert result.ok
+    assert pngs.decoded(result.content) == (8, rows[10:20], False)
+    reads = _gets(rt4k)
+    assert len(reads) == 2
+    assert reads[0].startswith(f'get -a -o 0 -l {shot.HEAD_BYTES} -- ')
+    assert reads[1].startswith(f'get -a -o {shot.row_offset(shot.Header(8, 30, 41, False), 10) - 6} -l {10 * 30} -- ')
+
+
+def test_the_last_row_can_be_read_alone(rt4k: FakeRT4K) -> None:
+    """A band of one row at the end of the file."""
+    rows = _card(rt4k, 4, 6)
+    assert pngs.decoded(shot.get(CARD, (5, 6), 1).content) == (4, rows[5:], False)
+
+
+_steps: dict[str, dict[str, Any]] = {
+    'a_quarter': {'width': 8, 'height': 8, 'step': 4, 'rows': None, 'hdr': False},
+    'a_width_that_leaves_a_short_run': {'width': 5, 'height': 7, 'step': 2, 'rows': None, 'hdr': False},
+    'a_band_of_a_scaled_copy': {'width': 9, 'height': 12, 'step': 3, 'rows': (3, 10), 'hdr': True},
+    'the_most_it_allows': {'width': 20, 'height': 20, 'step': 16, 'rows': None, 'hdr': False},
+    'a_step_of_one_with_a_band': {'width': 3, 'height': 5, 'step': 1, 'rows': (1, 4), 'hdr': False},
+}
+
+
+@pytest.mark.parametrize('case', _steps.values(), ids=list(_steps))
+def test_a_scaled_copy_is_the_mean_of_each_run_of_pixels_in_every_nth_row(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """Averaged, not decimated: each output pixel is the per-channel integer mean of its run in a kept row."""
+    rows = _card(rt4k, case['width'], case['height'], case['hdr'])
+    first, last = case['rows'] or (0, case['height'])
+    result = shot.get(CARD, case['rows'], case['step'])
+    expected = [_means(row, case['step']) for row in rows[first : last : case['step']]]
+    assert result.ok
+    assert pngs.decoded(result.content) == (-(-case['width'] // case['step']), expected, case['hdr'])
+    assert len(_gets(rt4k)) == 1 + len(expected) * (case['step'] > 1) + (case['step'] == 1)
+
+
+def test_a_scaled_picture_of_eight_by_eight_is_two_by_two(rt4k: FakeRT4K) -> None:
+    """Step 4 of 8x8: rows 0 and 4, two pixels each, every one the mean of four."""
+    rows = _card(rt4k, 8, 8)
+    width, found, _ = pngs.decoded(shot.get(CARD, None, 4).content)
+    assert (width, len(found)) == (2, 2)
+    assert found[0][:3] == bytes(sum(rows[0][pixel * 3 + channel] for pixel in range(4)) // 4 for channel in range(3))
+
+
+def test_a_size_the_header_does_not_account_for_is_an_error(rt4k: FakeRT4K) -> None:
+    """The unit's `total` must equal the size the header implies, for a band and for the whole file."""
+    _card(rt4k, 8, 8)
+    rt4k.faults.claim_total = len(rt4k.files[CARD]) - 1
+    for rows in (None, (0, 4)):
+        result = shot.get(CARD, rows, 1)
+        assert (result.ok, (result.error or {})['code']) == (False, 'protocol')
+        assert 'its header implies' in (result.error or {})['message']
+
+
+def test_a_file_shorter_than_its_header_says_is_an_error(rt4k: FakeRT4K) -> None:
+    """The size is claimed right but the bytes are not there: no picture is made of what came."""
+    _card(rt4k, 8, 8)
+    whole = len(rt4k.files[CARD])
+    rt4k.files[CARD] = rt4k.files[CARD][: whole - 100]
+    rt4k.faults.claim_total = whole
+    for rows in (None, (6, 8)):
+        result = shot.get(CARD, rows, 1)
+        assert (result.ok, (result.error or {})['code']) == (False, 'protocol')
+
+
+@pytest.mark.parametrize('content', [bytes(400), b'x' * 10], ids=['not_a_png', 'shorter_than_a_header'])
+def test_a_file_that_is_not_a_capture_is_an_error(rt4k: FakeRT4K, content: bytes) -> None:
+    """Whatever the card holds under that name, a parse failure is a `protocol` failure, not a traceback."""
+    rt4k.files[CARD] = content
+    for rows in (None, (0, 1)):
+        result = shot.get(CARD, rows, 1)
+        assert (result.ok, (result.error or {})['code']) == (False, 'protocol')
+        assert 'laid out' in (result.error or {})['message']
+
+
+def test_a_capture_that_is_not_there_is_refused(rt4k: FakeRT4K) -> None:
+    """The unit's own `cannot open` is reported as it is."""
+    assert rt4k.running
+    result = shot.get(CARD, (0, 1), 1)
+    assert (result.ok, (result.error or {})['code']) == (False, 'refused')
+
+
+_bad_arguments: dict[str, tuple[str, Optional[tuple[int, int]], int]] = {
+    'a_card_path': ('/profile/DV1/MENU.rt4', None, 1),
+    'a_path_with_dots': ('/screenshots/../x.png', None, 1),
+    'step_zero': (CARD, None, 0),
+    'step_negative': (CARD, None, -1),
+    'step_over_the_limit': (CARD, None, 17),
+    'rows_reversed': (CARD, (5, 2), 1),
+    'rows_empty': (CARD, (3, 3), 1),
+    'rows_negative': (CARD, (-1, 3), 1),
+    'rows_past_any_picture': (CARD, (0, 8193), 1),
+}
+
+
+@pytest.mark.parametrize('case', _bad_arguments.values(), ids=list(_bad_arguments))
+def test_an_argument_that_is_not_allowed_never_opens_the_port(rt4k: FakeRT4K, case: Any) -> None:
+    """The path, rows and step are checked first: `invalid_argument`, nothing sent."""
+    result = shot.get(*case)
+    assert (result.ok, (result.error or {})['code']) == (False, 'invalid_argument')
+    assert rt4k.written == b''
+
+
+def test_rows_past_this_picture_are_refused_once_its_height_is_known(rt4k: FakeRT4K) -> None:
+    """Only the header has been read when the band is found to reach past the end."""
+    _card(rt4k, 8, 8)
+    result = shot.get(CARD, (4, 9), 1)
+    assert (result.ok, (result.error or {})['code']) == (False, 'invalid_argument')
+    assert len(_gets(rt4k)) == 1
+
+
+class _ShortLink:
+    """A session whose reads come back with fewer bytes than were asked for, as a unit changing its mind would."""
+
+    def __init__(self, content: bytes, total: int) -> None:
+        self._content = content
+        self._total = total
+
+    def fetch(self, _command: object, _path: str, offset: int = 0, length: Optional[int] = None) -> session.Reply:
+        """Part of the file, one byte short of what was asked for when a length was."""
+        end = len(self._content) - 1 if length is None else offset + length - 1
+        return session.Reply([], self._content[offset:end], {'total': str(self._total)})
+
+
+@pytest.mark.parametrize('case', [(None, 1), ((0, 2), 1), (None, 2)], ids=['whole', 'band', 'scaled'])
+def test_a_read_that_comes_back_the_wrong_length_is_an_error(case: tuple[Optional[tuple[int, int]], int]) -> None:
+    """Fewer bytes than a read asked for, whatever the unit said the file's size was, are never made into a picture."""
+    content = pngs.stored_png(pngs.pixels(8, 8))
+    with pytest.raises(session.SessionError, match='not the'):
+        shot.fetch_picture(_ShortLink(content, len(content)), CARD, *case)
+
+
+_rows_text: dict[str, tuple[str, Optional[tuple[int, int]]]] = {
+    'a_band': ('10:20', (10, 20)),
+    'from_the_top': ('0:1', (0, 1)),
+    'nothing': ('', None),
+    'no_colon': ('10', None),
+    'a_word': ('a:b', None),
+    'a_sign': ('-1:5', None),
+    'a_third_part': ('1:2:3', None),
+    'empty_ends': (':', None),
+    'a_plus': ('+1:5', None),
+    'arabic_indic_digits': ('\u0661:\u0662', None),
+}
+
+
+@pytest.mark.parametrize('case', _rows_text.values(), ids=list(_rows_text))
+def test_rows_are_two_decimal_numbers_around_a_colon(case: tuple[str, Optional[tuple[int, int]]]) -> None:
+    """`A:B` and nothing else."""
+    text, expected = case
+    if expected is None:
+        with pytest.raises(commands.ValidationError):
+            shot.parse_rows(text)
+    else:
+        assert shot.parse_rows(text) == expected

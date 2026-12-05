@@ -19,6 +19,7 @@ from party_line import catalog
 from party_line import cli
 from party_line import port
 from party_line import session
+from tests import pngs
 from tests.fake_rt4k import FakeRT4K
 
 MENU = '/profile/DV1/MENU.rt4'
@@ -509,3 +510,73 @@ def test_set_help_says_its_three_forms(capsys: pytest.CaptureFixture[str]) -> No
     """`set --help` shows the forms, and the main help lists the subcommand."""
     assert cli.main(['set', '--help']) == 0
     assert 'set get NAME' in capsys.readouterr().out
+
+
+CARD = '/screenshots/snap 0.png'
+
+
+def _capture(rt4k: FakeRT4K, width: int = 8, height: int = 12) -> list[bytes]:
+    """Put a stored screenshot on the fake's card and return its rows."""
+    rows = pngs.pixels(width, height)
+    rt4k.files[CARD] = pngs.stored_png(rows)
+    return rows
+
+
+def test_get_with_rows_writes_that_band_as_a_picture(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--rows A:B` with -o saves a PNG of those rows, and says nothing."""
+    rows = _capture(rt4k)
+    target = folder / 'band.png'
+    assert cli.main(['get', CARD, '-o', str(target), '--rows', '3:7']) == 0
+    assert pngs.decoded(target.read_bytes()) == (8, rows[3:7], False)
+    assert capsys.readouterr().out == ''
+    assert os.listdir(folder) == ['band.png']
+
+
+def test_get_with_a_step_writes_a_scaled_copy(rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """`--step N` with -o saves the averaged picture; --json has the size and not the bytes."""
+    _capture(rt4k)
+    target = folder / 'small.png'
+    assert cli.main(['--json', 'get', CARD, '-o', str(target), '--step', '4']) == 0
+    data = json.loads(capsys.readouterr().out)['data']
+    assert pngs.decoded(target.read_bytes())[0] == 2
+    assert data == {'path': CARD, 'size': target.stat().st_size}
+
+
+def test_get_of_a_screenshot_without_rows_or_step_is_the_plain_download(rt4k: FakeRT4K, folder: Path) -> None:
+    """Neither option: the file as the unit stores it."""
+    _capture(rt4k)
+    target = folder / 'whole.png'
+    assert cli.main(['get', CARD, '-o', str(target)]) == 0
+    assert target.read_bytes() == rt4k.files[CARD]
+
+
+_picture_refusals = {
+    'rows_without_a_file': ['get', CARD, '--rows', '1:2'],
+    'a_step_without_a_file': ['get', CARD, '--step', '2'],
+    'rows_of_something_that_is_not_a_screenshot': ['get', MENU, '--rows', '1:2', '-o', 'OUT'],
+    'a_step_of_something_that_is_not_a_screenshot': ['get', MENU, '--step', '1', '-o', 'OUT'],
+    'rows_that_are_not_numbers': ['get', CARD, '--rows', 'a:b', '-o', 'OUT'],
+    'rows_reversed': ['get', CARD, '--rows', '9:2', '-o', 'OUT'],
+    'a_step_of_zero': ['get', CARD, '--step', '0', '-o', 'OUT'],
+    'a_step_over_the_limit': ['get', CARD, '--step', '17', '-o', 'OUT'],
+}
+
+
+@pytest.mark.parametrize('args', _picture_refusals.values(), ids=list(_picture_refusals))
+def test_a_picture_asked_for_wrongly_is_exit_2_and_sends_nothing(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """Rows and a step are for a screenshot written to a file; anything else is refused before the port is opened."""
+    target = str(folder / 'out.png')
+    assert cli.main([target if word == 'OUT' else word for word in args]) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b'' and os.listdir(folder) == []
+
+
+def test_rows_past_the_picture_are_exit_2_and_leave_no_file(rt4k: FakeRT4K, folder: Path) -> None:
+    """The height is known only from the unit; the refusal comes after the header and writes nothing."""
+    _capture(rt4k)
+    assert cli.main(['get', CARD, '-o', str(folder / 'out.png'), '--rows', '0:13']) == 2
+    assert os.listdir(folder) == []
