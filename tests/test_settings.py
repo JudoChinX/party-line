@@ -67,15 +67,15 @@ def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
     entry = settings.listing().data['settings']['advanced.crt_effects.tube.h_convergence']
     assert entry == {
         'values': None,
-        'minimum': -32.768,
-        'maximum': 32.767,
-        'step': 0.001,
+        'minimum': None,
+        'maximum': None,
+        'step': None,
         'unit': 'px',
         'desc': entry['desc'],
         'writable': False,
     }
     line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.tube.h_convergence'))
-    assert '-32.768 to 32.767, step 0.001 px' in line and line.endswith('(read-only: its range is not known)')
+    assert '[range not known]' in line and line.endswith('(read-only)')
 
 
 def test_a_read_gives_the_settings_values_by_name(rt4k: FakeRT4K) -> None:
@@ -436,3 +436,21 @@ def test_a_poke_acknowledged_with_other_bytes_than_were_sent_is_verify_failed(
         assert list(result.data['settings']) == [BEZEL]
     else:
         assert 'apply full' in rt4k.lines
+
+
+def test_the_listing_of_a_read_only_number_shows_only_what_the_description_states() -> None:
+    """A step, a maximum and the unit appear; nothing is made up from the storage format."""
+    rows = settings.listing()
+    reflection = rows.data['settings']['advanced.crt_effects.bezel.reflection']
+    assert (reflection['minimum'], reflection['maximum'], reflection['step'], reflection['writable']) == (
+        None,
+        200.0,
+        None,
+        False,
+    )
+    stepped = rows.data['settings']['advanced.crt_effects.bezel.details.tube_corner']
+    assert (stepped['minimum'], stepped['maximum'], stepped['step']) == (None, None, 2.0)
+    lines = {line.split()[0]: line for line in rows.raw}
+    assert '[range not known, maximum 200.0 %]' in lines['advanced.crt_effects.bezel.reflection']
+    assert '[range not known, step 2.0 px]' in lines['advanced.crt_effects.bezel.details.tube_corner']
+    assert '-1 to' not in ''.join(rows.raw) and '254' not in ''.join(rows.raw)
