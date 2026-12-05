@@ -132,6 +132,15 @@ def _check(command: commands.Command, value: Optional[str], offset: int, length:
         raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
 
 
+def _claim(name: str, wait_s: float) -> Optional[Result]:
+    """Take the port lock; None once it is taken, else the failed Result: `busy` if another tool holds it."""
+    try:
+        taken = port.take_lock(wait_s)
+    except port.PortError as error:
+        return failure(name, error)
+    return None if taken else _busy(name)
+
+
 def _converse(name: str, action: Action) -> Result:
     """Find the unit, run the action on it and close the port, whatever happens.
 
@@ -318,8 +327,9 @@ def with_session(name: str, wait_s: float, action: Action) -> Result:
         port or the action's own arguments cause, the code of that failure. Ctrl-C and other interrupts pass
         through, with the lock released and the port closed.
     """
-    if not port.take_lock(wait_s):
-        return _busy(name)
+    refused = _claim(name, wait_s)
+    if refused is not None:
+        return refused
     try:
         return _converse(name, action)
     finally:

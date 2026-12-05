@@ -316,13 +316,17 @@ def take_lock(
         _now: A monotonic clock; replaced in tests.
 
     Returns:
-        True if this process now holds the lock.
+        True if this process now holds the lock; False if another tool holds it for the whole wait.
+
+    Raises:
+        PortError: If the lock cannot be created at all (the folder is not writable, say), which is not the same
+            as another tool holding it.
     """
     deadline = _now() + wait_s
     try:
         stage = _stage()
-    except OSError:
-        return False
+    except OSError as error:
+        raise PortError(f'the lock {LOCK} could not be created: {error}') from error
     claimed = _claim(stage)
     remaining = deadline - _now()
     while not claimed and remaining > 0:

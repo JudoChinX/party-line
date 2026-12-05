@@ -347,6 +347,21 @@ def test_an_argument_that_is_not_safe_never_touches_the_lock_or_the_port(
     assert rt4k.written == b''
 
 
+def test_a_lock_that_cannot_be_built_is_an_io_failure_not_a_busy_port(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unwritable folder for the lock is not another tool holding the port."""
+
+    def unstageable(_wait_s: float) -> bool:
+        raise port.PortError('the lock could not be created: no space left')
+
+    monkeypatch.setattr(port, 'take_lock', unstageable)
+    result = api.run('ver')
+    assert _code(result) == api.IO
+    assert 'could not be created' in str(result.error)
+    assert rt4k.written == b''
+
+
 def test_an_argument_the_session_finds_unsafe_is_invalid_too(rt4k: FakeRT4K) -> None:
     """A ValidationError raised under the lock is the same code, and the lock goes."""
     assert rt4k.running
