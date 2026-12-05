@@ -26,7 +26,6 @@ DEST="$FAT/party-line"
 STARTUP="$FAT/linux/user-startup.sh"
 BACKUP="$STARTUP.party-line-bak"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-CR="$(printf '\r')"
 WATCH_RUNNING='[p]ython3 -m party_line watch'
 
 # Every marker pair this installer writes or replaces: "<opening line>|<closing line>".
@@ -50,26 +49,56 @@ fail() {
     exit 1
 }
 
-# Succeed if FILE holds only whole blocks for the markers: each opening line is
-# closed before the next, and no closing line stands alone.
-blocks_whole() {
-    awk -v s="$2" -v e="$3" -v cr="$CR" '
-        { line = $0; sub(cr "$", "", line) }
-        line == s { if (open) bad = 1; open = 1; next }
-        line == e { if (!open) bad = 1; open = 0; next }
-        END { exit (bad || open) ? 1 : 0 }' "$1"
+# Print the sed commands that delete every block of FILE, one range per block, or
+# say why FILE cannot be trusted and fail. One pass both checks and chooses the
+# lines, so what is deleted is exactly what was checked: a marker line is the
+# marker text and at most one CR, only one block is open at a time, and each
+# closing line closes the block that is open.
+block_script() {
+    PAIRS="$PAIRS" LC_ALL=C awk '
+        function refuse(line, why) {
+            printf "install.sh: %s: line %d: %s\n", FILENAME, line, why > "/dev/stderr"
+            bad = 1
+            exit 1
+        }
+        BEGIN {
+            n = split(ENVIRON["PAIRS"], rows, "\n")
+            for (i = 1; i <= n; i++) {
+                split(rows[i], pair, "|")
+                opens[pair[1]] = i
+                closes[pair[2]] = i
+            }
+        }
+        {
+            line = $0
+            if (substr(line, length(line), 1) == "\r") line = substr(line, 1, length(line) - 1)
+        }
+        line in opens {
+            if (cur) refuse(NR, "a block opens inside the block opened at line " start "; fix it by hand first")
+            cur = opens[line]
+            start = NR
+            next
+        }
+        line in closes {
+            if (!cur) refuse(NR, "a closing marker with no opening one; fix it by hand first")
+            if (closes[line] != cur) refuse(NR, "a closing marker for another block than the one opened at line " start "; fix it by hand first")
+            print start "," NR "d"
+            cur = 0
+        }
+        END {
+            if (bad) exit 1
+            if (cur) refuse(start, "a block that is never closed; fix it by hand first")
+        }' "$1"
 }
 
-# Print FILE without any block this installer writes or v1 wrote.
-stripped() {
-    script=""
-    while IFS='|' read -r open close; do
-        blocks_whole "$1" "$open" "$close" || fail "$1 has an unmatched '$open' or '$close' line; fix it by hand first"
-        script="$script -e '/^$open$CR*\$/,/^$close$CR*\$/d'"
-    done <<EOF
-$PAIRS
-EOF
-    eval "sed $script \"\$1\""
+# Write FILE without any block this installer writes or v1 wrote to DEST.
+strip_into() {
+    script="$(block_script "$1")" || exit 1
+    if [ -n "$script" ]; then
+        sed "$script" "$1" >"$2"
+    else
+        cat "$1" >"$2"
+    fi
 }
 
 stop_watcher() {
@@ -93,7 +122,7 @@ replace_startup() {
 
 uninstall() {
     if [ -f "$STARTUP" ]; then
-        stripped "$STARTUP" >"$TMP1"
+        strip_into "$STARTUP" "$TMP1"
         replace_startup "$TMP1"
     fi
     if [ "$LIVE" -eq 1 ]; then
@@ -127,7 +156,7 @@ install_files() {
 # Build the whole new user-startup.sh in TMP1 and move it into place once.
 install_startup() {
     if [ -f "$STARTUP" ]; then
-        stripped "$STARTUP" >"$TMP2"
+        strip_into "$STARTUP" "$TMP2"
     else
         printf '#!/bin/sh\n' >"$TMP2"
     fi

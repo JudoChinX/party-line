@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess  # nosec B404
 from pathlib import Path
@@ -287,7 +288,7 @@ def test_a_broken_block_is_refused_and_nothing_changes(
     (card / 'linux' / 'user-startup.sh').write_bytes(original)
     done = install(*args)
     assert done.returncode == 1
-    assert 'unmatched' in done.stderr
+    assert re.search(r'line \d+', done.stderr)
     assert startup_bytes(card) == original
     assert [path.name for path in (card / 'linux').iterdir()] == ['user-startup.sh']
 
@@ -342,3 +343,46 @@ def test_must_run_from_the_repository(install: Install, repo: Path, card: Path) 
     assert done.returncode == 1
     assert 'copy of the party-line repository' in done.stderr
     assert not (card / 'party-line').exists()
+
+
+UDEV_CLOSE = '# <<< party-line: udev <<<'
+WATCH_V1_OPEN, WATCH_V1_CLOSE = V1_WATCH[0], V1_WATCH[2]
+USER_TAIL = ['user line A', 'user line B', 'zaparoo start']
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        ['keep1', WATCH_OPEN, UDEV_OPEN, WATCH_CLOSE, UDEV_CLOSE, *USER_TAIL],
+        [V1_UDEV[0], UDEV_OPEN, V1_UDEV[2], UDEV_CLOSE, *USER_TAIL],
+        ['keep1', UDEV_OPEN, WATCH_OPEN, WATCH_CLOSE, UDEV_CLOSE, *USER_TAIL],
+        ['keep1', WATCH_CLOSE, *USER_TAIL],
+        ['keep1', UDEV_OPEN, WATCH_CLOSE, *USER_TAIL],
+        ['keep1', UDEV_OPEN, UDEV_CLOSE, UDEV_CLOSE, *USER_TAIL],
+    ],
+    ids=['interleaved', 'interleaved-v1', 'nested', 'stray-close', 'wrong-close', 'double-close'],
+)
+@pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
+def test_overlapping_blocks_are_refused_untouched(
+    install: Install, card: Path, lines: list[str], args: list[str]
+) -> None:
+    """Blocks that overlap, nest or close wrongly stop the run, naming the line, with the file byte-identical."""
+    original = ('#!/bin/sh\n' + '\n'.join(lines) + '\n').encode()
+    (card / 'linux' / 'user-startup.sh').write_bytes(original)
+    done = install(*args)
+    assert done.returncode != 0
+    assert re.search(r'line \d+', done.stderr)
+    assert startup_bytes(card) == original
+    assert 'user-startup.sh updated' not in done.stdout
+
+
+def test_a_marker_with_two_carriage_returns_is_an_ordinary_line(install: Install, card: Path) -> None:
+    """A marker is its text and at most one CR; with two, it is not a marker, so everything is kept."""
+    lines = ['#!/bin/sh', UDEV_OPEN + '\r\r', 'body', UDEV_CLOSE, 'last']
+    original = ('\n'.join(lines) + '\n').encode()
+    (card / 'linux' / 'user-startup.sh').write_bytes(original)
+    assert install('--uninstall').returncode != 0
+    assert startup_bytes(card) == original
+    (card / 'linux' / 'user-startup.sh').write_bytes(original.replace(UDEV_CLOSE.encode(), b'tail text'))
+    assert install('--uninstall').returncode == 0
+    assert startup_bytes(card) == original.replace(UDEV_CLOSE.encode(), b'tail text')
