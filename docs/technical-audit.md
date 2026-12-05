@@ -158,7 +158,7 @@ The installer (`sh install.sh`, run by the user on the MiSTer):
 
 | Where | What |
 |---|---|
-| `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, `rt4k-serial.rules`, and with `--with-watcher` `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
+| `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, its launcher `rt4k.py`, `rt4k-serial.rules`, and with `--with-watcher` `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
 | `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. Replaced as a whole on every run, and so are the blocks an earlier version of the installer wrote. The file is built beside the original and moved into place, the card synced before and after. |
 | `/media/fat/linux/user-startup.sh.party-line-bak` | A copy of whatever `user-startup.sh` was there, made once, on the first install. Not made by `--uninstall`, not restored by it. |
 | `/media/fat/linux/user-startup.sh.party-line-tmp1.<pid>` to `tmp4` | Scratch files, removed on exit and cleared on the next run. |
@@ -170,8 +170,15 @@ The udev rule (not the package) renames the unit's `/dev/ttyUSB<n>` node to `/de
 plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
-starts `python3 -m party_line watch` in the background if none is running. The wrapper sets
-`PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is written to the card.
+starts the watcher (`rt4k watch`) in the background if none is running. The wrapper sets
+`PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is written to the card, and it runs
+`python3 /media/fat/party-line/rt4k.py`, the launcher: `import sys`, `from party_line.cli import main`,
+`sys.exit(main())`. A script puts its own folder first on `sys.path`, never the current directory, so as root it
+imports the installed package and never a `party_line/`, `json.py` or `sitecustomize.py` in the folder it is run from.
+The command line stays short (`python3 /media/fat/party-line/rt4k.py watch`) because the installer and the startup
+block find the running watcher by it in `ps` output, which BusyBox truncates.
+Tests: `test_wrapper_and_launcher_are_the_documented_files`, `test_wrapper_ignores_the_working_directory`,
+`test_the_watcher_is_found_only_as_the_wrapper_starts_it` and `test_the_launcher_imports_only_sys_and_the_command_line`.
 
 `--uninstall` removes the blocks, the rule copy and `/media/fat/party-line/` (including the map, saying so), stops the
 watcher, and leaves everything else as the user had it. Installing and then uninstalling gives back every byte of
@@ -187,7 +194,8 @@ checked to exist by `tests/test_docs.py`.
 that starts a process or reads the environment (`system`, `popen`, `exec*`, `spawn*`, `fork*`, `environ`, `getenv`,
 `putenv`, `unsetenv`), however `os` is imported or aliased. The scan reads names and attribute syntax; an attribute looked up by name at run
 time (`getattr`) would not be caught.
-- `test_no_module_imports_or_calls_what_the_audit_forbids` walks every module's syntax tree.
+- `test_no_module_imports_or_calls_what_the_audit_forbids` walks every module's syntax tree, and that of the
+  three-line launcher `mister/rt4k.py`, which imports only `sys` and `party_line.cli`.
 - `test_the_checker_finds_what_it_forbids` and `test_the_checker_passes_what_is_allowed` show that the walk fails on
   each forbidden thing, and passes the look-alikes (`re.compile`, `os.replace`).
 - `bandit -r party_line/ -lll` runs in CI as well.

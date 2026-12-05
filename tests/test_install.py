@@ -114,29 +114,57 @@ def _install(shell: list[str], bin_dir: Optional[str], repo: Path, card: Path, t
     return run
 
 
-def test_wrapper_runs_the_package(shell: list[str], tmp_path: Path) -> None:
-    """The wrapper, run by its absolute path, starts the package; `set list` needs no unit."""
-    shutil.copytree(ROOT / 'party_line', tmp_path / 'party_line', ignore=shutil.ignore_patterns('__pycache__'))
-    done = subprocess.run(  # nosec B603
-        [*shell, str(ROOT / 'mister' / 'rt4k'), 'set', 'list'],
-        cwd=tmp_path,
+WRAPPER_TEXT = '#!/bin/sh\nPYTHONDONTWRITEBYTECODE=1 exec python3 /media/fat/party-line/rt4k.py "$@"\n'
+LAUNCHER_TEXT = (
+    '"""Run the rt4k command line, importing the package from the folder this file is in."""\n\n'
+    'import sys\n\n'
+    'from party_line.cli import main\n\n'
+    'sys.exit(main())\n'
+)
+
+
+def test_wrapper_and_launcher_are_the_documented_files() -> None:
+    """The wrapper is two lines naming the installed launcher, and the launcher is its three statements."""
+    wrapper = ROOT / 'mister' / 'rt4k'
+    assert wrapper.read_text(encoding='utf-8') == WRAPPER_TEXT
+    assert wrapper.stat().st_mode & 0o111 == 0o111
+    assert (ROOT / 'mister' / 'rt4k.py').read_text(encoding='utf-8') == LAUNCHER_TEXT
+
+
+def test_wrapper_ignores_the_working_directory(shell: list[str], tmp_path: Path) -> None:
+    """A package, `json.py` or `sitecustomize.py` in the folder it is run from is never imported; the installed ones are."""
+    install = tmp_path / 'install'
+    work = tmp_path / 'work'
+    work.mkdir()
+    shutil.copytree(ROOT / 'party_line', install / 'party_line', ignore=shutil.ignore_patterns('__pycache__'))
+    shutil.copy(ROOT / 'mister' / 'rt4k.py', install)
+    (work / 'party_line').mkdir()
+    (work / 'party_line' / '__init__.py').write_text('raise SystemExit("decoy package imported")\n')
+    (work / 'json.py').write_text('raise SystemExit("decoy json imported")\n')
+    (work / 'sitecustomize.py').write_text('raise SystemExit("decoy sitecustomize imported")\n')
+    script = tmp_path / 'rt4k'
+    script.write_text(WRAPPER_TEXT.replace('/media/fat/party-line', str(install)))
+    control = subprocess.run(  # nosec B603
+        ['python3', '-c', 'import json'],
+        cwd=work,
+        env={'PATH': '/usr/bin:/bin', 'PYTHONDONTWRITEBYTECODE': '1'},
         capture_output=True,
         text=True,
         check=False,
         timeout=60,
     )
-    assert done.returncode == 0, done.stderr
-    assert 'advanced.crt_effects.tube.shape' in done.stdout
+    assert control.returncode != 0  # the decoys do shadow what a bare `python3 -c` would import
+    for args, code, where, text in (
+        (['set', 'list'], 0, 'stdout', 'advanced.crt_effects.tube.shape'),
+        (['--help'], 0, 'stdout', 'usage: rt4k '),
+        (['--bogus'], 2, 'stderr', 'rt4k: error: '),
+    ):
+        done = subprocess.run(  # nosec B603
+            [*shell, str(script), *args], cwd=work, capture_output=True, text=True, check=False, timeout=60
+        )
+        assert done.returncode == code, done.stderr
+        assert text in (done.stdout if where == 'stdout' else done.stderr)
     assert not list(tmp_path.rglob('__pycache__'))
-
-
-def test_wrapper_is_the_documented_script() -> None:
-    """The wrapper is exactly the two lines the installer promises."""
-    text = (ROOT / 'mister' / 'rt4k').read_text(encoding='utf-8')
-    assert text == (
-        '#!/bin/sh\nPYTHONPATH=/media/fat/party-line PYTHONDONTWRITEBYTECODE=1 exec python3 -m party_line "$@"\n'
-    )
-    assert (ROOT / 'mister' / 'rt4k').stat().st_mode & 0o111 == 0o111
 
 
 def startup_bytes(card: Path) -> bytes:
@@ -149,11 +177,12 @@ def test_installs_the_layout(install: Install, card: Path, repo: Path) -> None:
     done = install()
     assert done.returncode == 0, done.stderr
     dest = card / 'party-line'
-    assert sorted(path.name for path in dest.iterdir()) == ['party_line', 'rt4k', 'rt4k-serial.rules']
+    assert sorted(path.name for path in dest.iterdir()) == ['party_line', 'rt4k', 'rt4k-serial.rules', 'rt4k.py']
     assert sorted(path.name for path in (dest / 'party_line').iterdir()) == sorted(
         path.name for path in (repo / 'party_line').glob('*.py')
     )
     assert (dest / 'rt4k').read_bytes() == (ROOT / 'mister' / 'rt4k').read_bytes()
+    assert (dest / 'rt4k.py').read_bytes() == (ROOT / 'mister' / 'rt4k.py').read_bytes()
     assert (dest / 'rt4k-serial.rules').read_bytes() == (ROOT / 'mister' / 'rt4k-serial.rules').read_bytes()
     assert not list(card.rglob('__pycache__'))
 
@@ -531,7 +560,7 @@ def test_the_readme_describes_this_installer() -> None:
 
 PS_MATCHING_UNTIL = """n=$(cat {count} 2>/dev/null || echo 0)
 echo $((n + 1)) >{count}
-if [ "$n" -lt {until} ]; then echo "  123 root 9000 S    python3 -m party_line watch"; fi
+if [ "$n" -lt {until} ]; then echo "  123 root 9000 S    python3 /media/fat/party-line/rt4k.py watch"; fi
 echo "    1 root  100 S    init"
 """
 Live = Callable[[str], 'subprocess.CompletedProcess[str]']
@@ -588,7 +617,7 @@ def test_stopping_a_process_kills_only_the_matches(live: Live, stub: Callable[[s
     """The ps scan kills the processes whose line matches the pattern and leaves the rest."""
     stub(
         'ps',
-        'echo "  $(cat victim) root 9000 S    python3 -m party_line watch"\n'
+        'echo "  $(cat victim) root 9000 S    python3 /media/fat/party-line/rt4k.py watch"\n'
         'echo "  $(cat bystander) root 100 S    sleep 30"\n',
     )
     done = live(
@@ -600,6 +629,33 @@ def test_stopping_a_process_kills_only_the_matches(live: Live, stub: Callable[[s
     )
     assert done.returncode == 0, done.stderr
     assert done.stdout.split() == ['victim-dead', 'bystander-alive']
+
+
+WATCH_LINE = 'python3 /media/fat/party-line/rt4k.py watch'
+
+
+def test_the_watcher_is_found_only_as_the_wrapper_starts_it(live: Live, stub: Callable[[str, str], None]) -> None:
+    """The launcher's own command line is the watcher; a once-only run, an editor and a truncated line are not."""
+    stub(
+        'ps',
+        f'echo "  123 root 9000 S    {WATCH_LINE}"\n'
+        f'echo "  124 root 9000 S    {WATCH_LINE} --once"\n'
+        'echo "  125 root 9000 S    vi /media/fat/party-line/rt4k.py"\n'
+        f'echo "  126 root 9000 S    {WATCH_LINE[:-6]}"\n'
+        'echo "  127 root 9000 S    sh install.sh --with-watcher python3 /media/fat/party-line/rt4k.py watch x"\n'
+        'echo "  128 root 9000 S    python3 -m party_line watch"\n',
+    )
+    done = live('ps w | grep "$WATCH_RUNNING" | while read -r pid _; do echo "$pid"; done\n')
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ['123']
+
+
+def test_the_startup_block_looks_for_the_same_watcher_as_the_installer() -> None:
+    """The boot-time check and the installer's stop use one pattern."""
+    pattern = re.search(r"^WATCH_RUNNING='(.*)'$", (ROOT / 'install.sh').read_text(encoding='utf-8'), re.M)
+    assert pattern is not None
+    block = (ROOT / 'mister' / 'user-startup.watch.sh').read_text(encoding='utf-8')
+    assert f"grep -q '{pattern.group(1)}'" in block
 
 
 def test_going_live_waits_before_starting_the_new_watcher(

@@ -26,7 +26,9 @@ DEST="$FAT/party-line"
 STARTUP="$FAT/linux/user-startup.sh"
 BACKUP="$STARTUP.party-line-bak"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-WATCH_RUNNING='[p]ython3 -m party_line watch'
+# The wrapper's command line is kept this short on purpose: BusyBox `ps` truncates a long line, which would cut
+# off ` watch` and hide a running watcher from the pattern below.
+WATCH_RUNNING='[p]ython3 /media/fat/party-line/rt4k\.py watch$'
 V1_WATCH_RUNNING='[ /][s]h [^ ]*/rt4k-dv1-watch\.sh$'
 V1_INOTIFY_RUNNING='[i]notifywait -q -m -e close_write --format %f /tmp'
 
@@ -220,7 +222,7 @@ install_files() {
     for f in "$DEST"/party_line/*.py; do
         [ -e "$HERE/party_line/$(basename "$f")" ] || rm -f "$f"
     done
-    cp "$HERE/mister/rt4k" "$HERE/mister/rt4k-serial.rules" "$DEST/"
+    cp "$HERE/mister/rt4k" "$HERE/mister/rt4k.py" "$HERE/mister/rt4k-serial.rules" "$DEST/"
     chmod 755 "$DEST/rt4k" 2>/dev/null || true
     if [ "$WITH_WATCHER" -eq 1 ]; then
         if [ -f "$DEST/dv1-map.ini" ]; then
@@ -307,7 +309,7 @@ if [ "$UNINSTALL" -eq 1 ]; then
 fi
 
 [ -d "$FAT" ] || fail "$FAT not found -- is this a MiSTer?"
-{ [ -d "$HERE/party_line" ] && [ -f "$HERE/mister/rt4k" ]; } || fail "run this from a copy of the party-line repository"
+{ [ -d "$HERE/party_line" ] && [ -f "$HERE/mister/rt4k" ] && [ -f "$HERE/mister/rt4k.py" ]; } || fail "run this from a copy of the party-line repository"
 [ "$LIVE" -eq 0 ] || command -v python3 >/dev/null 2>&1 || fail "python3 not found"
 
 mkdir -p "$FAT/linux"
