@@ -512,3 +512,17 @@ def test_stale_temporary_files_are_cleared(install: Install, card: Path) -> None
         'user-startup.sh',
         'user-startup.sh.party-line-bak',
     ]
+
+
+def test_the_installer_is_executable() -> None:
+    """install.sh keeps its executable bit, as it had before."""
+    assert (ROOT / 'install.sh').stat().st_mode & 0o111 == 0o111
+
+
+def test_the_readme_describes_this_installer() -> None:
+    """The install section names the folder and the map this installer uses, and nothing from the earlier layout."""
+    text = (ROOT / 'README.md').read_text(encoding='utf-8')
+    assert 'retrothink' not in text
+    assert '/media/fat/party-line/' in text
+    assert 'dv1-map.ini' in text
+    assert 'sh install.sh --uninstall' in text
