@@ -184,6 +184,24 @@ def test_the_sessions_notes_join_the_warning(rt4k: FakeRT4K, monkeypatch: pytest
     assert port.lock_holder() is None
 
 
+def test_a_port_that_will_not_close_cleanly_is_a_note_and_the_result_stands(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unplugged unit can fail the close; the answer already in hand is kept, with a warning."""
+    assert rt4k.running
+    real = session.Session.close
+
+    def close(self: session.Session) -> None:
+        real(self)
+        raise OSError('Input/output error')
+
+    monkeypatch.setattr(session.Session, 'close', close)
+    result = api.run('ver')
+    assert result.ok is True and result.data['model']
+    assert result.warning == 'the port did not close cleanly: Input/output error'
+    _no_lock()
+
+
 def test_a_session_without_a_warning_has_none(rt4k: FakeRT4K) -> None:
     """No warning and no notes leave the field unset."""
     assert rt4k.running

@@ -158,7 +158,10 @@ def _converse(name: str, action: Action) -> Result:
     finally:
         if link is not None:
             said.extend(link.notes)
-            link.close()
+            try:
+                link.close()
+            except OSError as error:
+                said.append(f'the port did not close cleanly: {error}')
     result.warning = '; '.join(said) or None
     return result
 
