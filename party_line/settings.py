@@ -21,7 +21,7 @@ LIST = 'set list'
 READ = 'set get'
 WRITE = 'set'
 
-_ACKNOWLEDGED = re.compile(r'poke ok ([0-9]{1,9}) @ ([0-9]{1,9})')
+_ACKNOWLEDGED = re.compile(r'poke ok ([0-9]{1,9})(?=\s) @ ([0-9]{1,9})(?=\s|$)')
 _NOT_A_VALUE = 'unreadable'
 
 

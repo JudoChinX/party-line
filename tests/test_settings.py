@@ -412,6 +412,9 @@ _acknowledged = {
     'the_wrong_offset': ('[COM] poke ok 1 @ 9654', 'verify_failed'),
     'the_right_ones': ('[COM] poke ok 1 @ 9653', None),
     'the_right_ones_and_more': ('[COM] poke ok 1 @ 9653 crc 00', None),
+    'a_hexadecimal_offset': ('[COM] poke ok 1 @ 0x25b5', None),
+    'a_hexadecimal_count': ('[COM] poke ok 0x1 @ 9653', None),
+    'an_offset_with_letters_after': ('[COM] poke ok 1 @ 9653ab', None),
     'a_bare_ok': ('[COM] poke ok', None),
     'another_ending': ('[COM] poke ok done', None),
 }
