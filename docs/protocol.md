@@ -1,80 +1,223 @@
-# RT4K serial protocol, as measured
+# The RT4K serial protocol, as the package uses it
 
-RetroTINK has not published a spec for the extended interface; its firmware
-changelog still says "example software and documentation pending". This page
-covers only what `rt4k-serial.py` uses, and every line was measured on one
-RT4K Pro, firmware 1.75.0–1.86.0.
+RetroTINK has not published a specification for the RT4K's extended serial interface. This page describes only
+what the `party_line` package sends and expects, and says for each part how much is known. Replies marked
+"recorded" were captured from **one RT4K Pro on firmware 1.99.21** and are kept in `tests/fixtures/`. Where a
+reply was not recorded there, this page says so; the list is at the end,
+[Not confirmed on 1.99.21](#not-confirmed-on-19921).
+
+## Contents
+
+- [Transport](#transport)
+- [Speed](#speed)
+- [Text commands](#text-commands)
+- [RTL1 frames](#rtl1-frames)
+- [Acknowledged transfers](#acknowledged-transfers)
+- [Ranged reads of a file](#ranged-reads-of-a-file)
+- [The settings block](#the-settings-block)
+- [Screenshots](#screenshots)
+- [Not confirmed on 1.99.21](#not-confirmed-on-19921)
 
 ## Transport
 
-- USB: FTDI FT232R, `0403:6001`. **2,000,000 baud** 8N1 by default since
-  1.75.0 (115200 before that).
-- Commands end in `\r`. Replies are text lines prefixed `[COM] `. Lines
-  prefixed `[MCU] ` also appear.
-- Hold **one** descriptor open for the whole session, and don't toggle DTR
-  between commands.
-- Unknown input is echoed back as `Bad Command: <text>`. That echo is the best
-  link diagnostic there is: if it comes back garbled, the baud rate is wrong
-  (see [zaparoo.md](zaparoo.md)).
+- USB: the RT4K is an FTDI FT232R, USB id `0403:6001`. The package finds it through `/sys/class/tty` by that id
+  and prefers the node `/dev/rt4k-serial` (see [zaparoo.md](zaparoo.md)) to the kernel's `/dev/ttyUSB<n>`.
+- **2,000,000 baud**, 8 data bits, no parity, 1 stop bit. The package also sets hardware flow control, raw mode, and
+  reads that return at once, and leaves HUPCL off so that closing the port does not drop the unit's modem lines.
+- A command is text ended by `\r`. The package sends one at a time and waits for its reply before the next.
+- A reply is lines ended by `\n`. Each begins with `[COM] ` or `[MCU] `; the package strips either, and any
+  trailing spaces and `\r`.
+- A line the unit does not know comes back as `Bad Command: <the text>` (as the earlier notes recorded it on firmware
+  1.75.0 to 1.86.0; not recorded on 1.99.21).
+- The package holds one descriptor for the whole conversation and never toggles DTR.
 
-## Text commands
+## Speed
+
+At connect the package does not assume what speed the unit is at, because a run that died during a transfer leaves
+it below 2,000,000 baud. It tries 2,000,000, 1,000,000 and 500,000 in that order: at each it sets its line, waits
+0.12 s, sends `\r\n`, throws away what arrives for 0.1 s, and sends `ver`. The first speed at which `ver` answers
+with `FW Version:` is the unit's speed. If none does, the unit is off, asleep or disconnected. The package then
+brings the unit to 2,000,000 baud.
+
+A change of speed is a handshake the firmware defines:
 
 | Sent | Reply |
 |---|---|
-| `ver` | `RT4KPRO, FW Version: <v>`, then `Build tag: <tag>` |
-| `baud` | `baud 2000000 (ladder: 115200 500000 1000000 2000000)` |
-| `baud <n>` | `baud switching to <n> -- send 'baud ok' within 5000 ms`, then `baud ok` → `baud confirmed <n>`. If it is not confirmed, the firmware reverts |
-| `remote <key>` | `Serial Remote: <key>`. The keys are the remote's buttons: `menu`, `up`, `down`, `left`, `right`, `ok`, `back`, `prof1`–`prof12`, `res4k`, … |
-| `pwr on` | `Bad Command: pwr on` when the unit is already awake |
-| `SVS NEW INPUT=<n>` | *(silent)*. Loads `profile/SVS/S<n>_*.rt4` when Auto Load SVS is on |
-| `prof get` | `prof loaded=1 dir=/profile file=<path relative to /profile>` |
-| `prof load <path>` | `prof load ok`. The path is relative to `/profile`, may contain spaces, and is case-insensitive |
-| `ls [<dir>]` | one `ent t=F\|D sz=<bytes> mt=<unix> nm=<name>` per entry, then `ls end <n>`. **Stops at 512 entries** (`ls truncated at 512`) |
-| `stat <path>` | `stat t=F sz=<n> mt=… nm=<path>` or `stat err=2 NOSUCH` |
-| `rm <path>` | `rm ok` |
-| `input` / `output` | `input=0 HDMI ic=2 model=0` / `output sel=0 live=0 model=0` |
-| `banner`, `osd2 state` | the banner image path, and the secondary OSD plane's state |
+| `baud` | `baud 2000000 (ladder: 115200 500000 1000000 2000000)` (recorded; the package never sends a bare `baud`) |
+| `baud <n>` | `baud switching to <n> -- send 'baud ok' within 5000 ms` (recorded) |
+| `baud ok`, at the new speed | `baud confirmed <n>` (recorded) |
 
-`get` wants `-- <path>`. `ls`, `stat` and `rm` take the path bare.
+After the first reply the package changes its own line to `<n>`, waits 0.08 s and sends `baud ok`. A unit that is
+not told `baud ok` in time goes back to its old speed by itself; if the package does not see `baud confirmed <n>`
+it waits 5.3 s, sets its own line back and gives up. The package asks for 1,000,000 and 2,000,000 only; 500,000 is a speed it listens at while probing, never one it
+requests.
 
-Files written by `put` get an mtime of 2020-01-01, because the unit has no
-clock. Every profile is 23,004 bytes. So neither mtime nor size can tell two
-profiles apart; only the content hash can.
+Listings (`ls`) and every binary transfer run at **1,000,000 baud**, and the package returns to 2,000,000 afterwards.
+The reason is an overrun: an earlier measurement, with `TIOCGICOUNT` on firmware 1.75.0 to 1.86.0, found the unit's
+FT232R overrunning its 256-byte receive FIFO at 2,000,000 baud on every 2,048-byte frame and not at 1,000,000. It
+has not been repeated on 1.99.21. Short text commands stay at 2,000,000.
 
-## Binary transfers: RTL1 frames
+## Text commands
 
-`osd`, `osd2`, `font`, `get` and `put` switch to framed binary after a text
-`… ready … nonce=0x<n>` line:
+These are all the first words the package ever sends: `ver`, `prof`, `input`, `output`, `osd`, `ls`, `stat`, `get`,
+`remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`. The replies, with their prefixes
+stripped:
+
+| Sent | Reply | State |
+|---|---|---|
+| `ver` | `RT4KPRO, FW Version: 1.99.21`, then `Build tag: b1123h` | recorded |
+| `prof get` | `prof loaded=1 dir=/profile file=DV1/MENU.rt4` | recorded |
+| `input` | `input=0 HDMI ic=2 model=0` | recorded |
+| `output` | `output sel=0 live=0 model=0` | recorded |
+| `ls <dir>` | one `ent t=<F or D> sz=<bytes> mt=<unix time> nm=<name>` for each entry, then `ls end <n>`; at 1,000,000 baud | recorded |
+| `stat <path>` | `stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4`, or `stat err=2 NOSUCH` | recorded |
+| `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
+| `remote <key>` | `Serial Remote: <key>` | not recorded |
+| `prof load <path>` | `prof load ok` | not recorded |
+| `pwr on` | `Bad Command: pwr on` when the unit is already awake | not recorded |
+
+Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
+`/screenshots/`, where the unit's own names (`snap 0.png`) do. `prof load` takes a path relative to `/profile`,
+ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a character outside
+printable ASCII, or more than 200 characters. A button is one of the names in `commands.REMOTE_KEYS`. The earlier
+notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops `ls` at 512 entries and says so in an
+`ls truncated` line, which the package reports as `truncated`.
+
+The package waits 0.6 s for the first line of a reply, then 0.18 s after each line for another, and ends a reply
+early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`). It gives up on a reply after
+30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
+
+## RTL1 frames
+
+Binary data travels in frames. After a transfer's ready line (below) both ends speak this:
 
 ```
-A5 5A | nonce lo hi | len lo hi | type | seq | payload (≤ 2048) | crc16 lo hi
+A5 5A | nonce (2, little-endian) | length (2, little-endian) | type (1) | sequence (1) | payload | CRC-16 (2, little-endian)
 ```
 
-- The CRC is CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF) over the bytes from
-  the nonce through the payload. It is `binascii.crc_hqx`.
-- Frame types: 1 command, 2 response, 3 data, 4 ack, 5 nak, 6 abort, 7 ping.
-  NAK reasons: 1 CRC, 2 NONCE, 3 SEQ, 4 LEN, 5 BUSY, 6 STATE.
-- **Download** (`get -- <path>`, `osd`): data frames carry the bytes, and a
-  type-2 response frame carries the SHA-256 of the whole transfer.
-- **Upload** (`put <size> <sha256hex> <path>` → `put ready nonce=…`): send
-  data frames with seq 0, 1, 2 …, then **an empty data frame** with the next
-  seq. The firmware checks the size and hash from the command line and answers
-  `put done`. Ending with a response frame or a ping instead leaves the parser
-  in binary mode, deaf to text, for about a minute, until `put timeout`. Wait;
-  don't power-cycle.
-- `osd` returns 2,048 character cells then 2,048 colour bytes (32 rows ×
-  stride 64, 40 columns visible). The OSD is text, not a bitmap.
+- The payload is at most 2,048 bytes. A header that claims more is taken for noise and skipped.
+- The CRC is CRC-16/CCITT-FALSE (polynomial 0x1021, initial value 0xFFFF) over the bytes from the nonce to the end of
+  the payload. It is `binascii.crc_hqx(data, 0xFFFF)`.
+- The sequence number counts from 0 and wraps at 256.
+- The types the package knows: 2 response (carries the SHA-256 of the whole transfer), 3 data, 4 acknowledgement,
+  5 negative acknowledgement, 6 abort. The package **writes only types 4 and 6**. It never sends type 5, and a frame of
+  any type but 2 or 3 fails the window it arrives in.
+- The decoder reads a stream, skips noise between frames, resynchronises on the next magic, and flags a frame whose
+  CRC does not match without raising.
 
-## Why transfers drop to 1 Mbaud
+## Acknowledged transfers
 
-At 2 Mbaud the FT232R inside the RT4K overruns its 256-byte receive FIFO on
-every 2 KB frame. This was measured with `TIOCGICOUNT`. The RT4K doesn't honour
-RTS/CTS, and the DE10-Nano's USB host can't drain the FIFO fast enough. At
-1 Mbaud there are zero overruns. `rt4k-serial.py` negotiates `baud 1000000` for
-each binary transfer and switches back afterwards. Text commands are fine at
-2 Mbaud.
+`osd -a` (the menu) and `get -a ...` (a file) are answered with a text ready line and then frames:
 
-Generate frames lazily. The firmware waits only a few seconds after
-`put ready` for the first frame. Building every frame up front with a
-pure-Python CRC took over 4 s for an 800 KB file on the DE10-Nano. That missed
-the window, and it looked exactly like a file-size cap.
+```
+osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD     (recorded)
+get ready off=0 len=23004 total=23004 nonce=0x5B16                (recorded)
+```
+
+The unit sends one frame and waits for its acknowledgement before the next. The package acknowledges each frame it
+has checked with a type 4 frame that has the same nonce and the frame's sequence number. The frames are data (type
+3) in order from sequence 0, then one response (type 2) whose payload is the SHA-256 digest of the data, which is
+acknowledged too. The package accepts a frame only if its CRC is right, its nonce is the ready line's, its sequence
+is the next one and its type is data or response; and it throws the window away if more than 262,144 bytes arrive or
+the digest does not match the data. A nonce that is missing or does not fit in 16 bits makes the transfer unusable.
+
+`osd -a` returns 2,048 character cells then 2,048 colour bytes: 32 rows of a stride of 64, of which 40 columns
+are shown. The package turns the cells into text rows and ignores the colours.
+
+**Aborting.** To stop a transfer the package sends one abort frame (type 6) with the transfer's nonce and the next
+expected sequence number, then discards what the unit still sends for 1.5 s. The unit echoes the abort back as a
+refused command, `Bad Command: ` followed by the frame's bytes (not recorded on 1.99.21; the package's fake does it). The package knows that echo by the magic bytes
+after `Bad Command: ` and drops it, and the lines of the frame that follow, so that it is never taken for a refusal
+of the next command. A window is aborted when no byte arrives for 2 s, when it takes longer than 30 s, when a frame
+fails any check above, or when the user presses Ctrl-C.
+
+## Ranged reads of a file
+
+A file is read in windows, not in one transfer:
+
+```
+get -a -o <offset> -l <length> -- <path>
+```
+
+The unit answers a window with a ready line carrying `off`, `len`, `total` (the file's size) and `nonce`, and then
+the frames of that window. The package asks for 262,144 bytes at a time (128 data frames of 2,048). The first
+window says how long the file is; the read goes on until the end of the range or of the file. A file whose `total`
+is over 64 MiB is refused before any data is taken, with an abort. A window must start where it was asked to and
+have the length it says, and it may not be empty before the end of the range. A file that is not there is answered
+`get err: cannot open <path>` (not recorded on 1.99.21).
+
+Why windows. A transfer that stalls or arrives damaged would otherwise cost the whole file: with windows the
+package aborts only the window, asks for it again, and tries up to 4 times before giving up. Each window is also
+its own bound on time (30 s) and size (262,144 bytes), so nothing the unit sends can hold the caller. And a window
+can start anywhere, which is what lets a screenshot be read by rows without reading all of it.
+
+Measured on one RT4K Pro on firmware 1.99.21: one window of 262,144 bytes takes about 6.6 s. A 1920x1080 screenshot is read in 24
+windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes.
+
+## The settings block
+
+`struct` describes the unit's live settings block. On the recorded unit it says
+`struct size=22876 poke_limit=22504 pad0=9696 ver=109`. `poke_limit` is the first offset a write may not reach.
+
+| Sent | Reply | State |
+|---|---|---|
+| `peek 0x<offset in hex> <length in bytes>` | rows `peek <5 hex digits> <up to 32 bytes in hex>`, the digits being the row's offset | recorded |
+| `poke 0x<offset in hex> <bytes in hex>` | begins `poke ok` | not recorded |
+| `apply full` | lines of engine state | not recorded |
+
+The package pokes at most 64 bytes at a time, in lower-case hex, and reads a reply only if its rows are
+contiguous from the offset asked for and number at most 64.
+
+A write is allowed only when the firmware **and** the unit's `struct` line equal a layout the package has measured,
+exactly. There is one today: firmware `1.99.21` with `struct size=22876 poke_limit=22504 pad0=9696 ver=109`. On any
+other the setting commands answer `unsupported` and send nothing but the connection's own lines (`\r\n`, `ver`, the `baud` handshake) and `struct`. The sequence is `struct`;
+a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
+written. Every offset the package knows lies below `poke_limit`.
+
+Firmware 1.99.8 acknowledged a poke as `poke ok <count> @ <offset>`. The package checks that form against what it
+sent if it sees it, and accepts any other reply that begins `poke ok`.
+
+## Screenshots
+
+From firmware 1.99.9 the unit can save a picture of its input or output to its card.
+
+| Sent | Reply | State |
+|---|---|---|
+| `snap` | `snap state <s> row <r> lost <l>`; state 0 is idle | recorded |
+| `snap 1` (input) or `snap 2` (output) | `snap: <name> <width>x<height>` | not recorded |
+| `rm <path>` | begins `rm ok` | not recorded |
+
+The package takes the unit's name for the file, which may hold spaces (`snap 0.png`), and the capture is at
+`/screenshots/<name>`. It refuses a name that is not 1 to 64 letters, digits, spaces, dots, dashes and underscores, not starting with a dot
+or a space, and ending in `.png`. It
+polls `snap` every 2 s, for at most 900 s, until the state is 0, and fails if rows were lost. `rm` is sent for a
+capture only when the user asked for it, only for the path that run's `snap` named, and only after the picture was
+saved.
+
+A capture is an uncompressed PNG: 8-bit RGB, no interlace, one `IDAT` chunk holding a zlib stream of stored blocks,
+one block of `1 + 3 * width` bytes for each row, each row's filter byte 0. An HDR capture has one `cICP` chunk
+(`09 10 00 01`) before the data. So the position of any row follows from the header, and the length of the file from
+its size: a 1920x1080 capture is 6,227,343 bytes and a 3840x2160 HDR capture 24,896,239. The package checks the size
+the unit reports against the one its header implies, and checks every row's block header before using it. It
+rebuilds a band of rows, or a copy scaled down by averaging runs of pixels, as an ordinary compressed PNG.
+
+## Not confirmed on 1.99.21
+
+The package sends the following, but what the unit answers on firmware 1.99.21 has not been recorded or run on
+hardware. Each is covered by tests only against the package's own fake.
+
+- `snap 1` and `snap 2` (the `snap` status line is recorded): the reply `snap: <name> <width>x<height>`.
+- `rm`: its reply and its effect, with a path containing a space (as capture names do).
+- `poke`: its reply (the `poke ok <count> @ <offset>` form came from firmware 1.99.8) and that a poke is kept until
+  `apply full`.
+- `apply full`: its reply and effect on the unit.
+- `remote`, `prof load` and `pwr on`: their replies on this firmware.
+- Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
+  2,000,000 baud, but has not been run there.
+- That each setting's offset names that setting in the unit's menu on 1.99.21: it was checked only offline, against a
+  loaded profile.
+- That a `set` change is live only, and that `prof load` or a core switch discards it: expected from firmware 1.99.8,
+  where the settings were measured, and not confirmed on 1.99.21.
+- The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
+  are tested only against a fake card and through stub tools.
+- The RT4K CE: not tested at all.
