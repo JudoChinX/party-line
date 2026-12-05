@@ -39,6 +39,7 @@ SUBCOMMANDS = {
     'status',
     'set',
     'shot',
+    'watch',
 }
 
 EXPECTED_CODES = {

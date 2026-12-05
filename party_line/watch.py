@@ -10,7 +10,10 @@ from __future__ import annotations
 import configparser
 import os
 import time
+from typing import Callable
+from typing import Optional
 
+from party_line import api
 from party_line import commands
 
 CORENAME = '/tmp/CORENAME'
@@ -20,6 +23,35 @@ MAP = '/media/fat/party-line/dv1-map.ini'
 POLL_S = 0.5
 
 SECTION = 'cores'
+
+
+def _act(core: str, mapped: dict[str, str]) -> None:
+    """Load the profile the map names for the core, if it names one, and log what came of it."""
+    path = mapped.get(core)
+    if path is None:
+        return
+    try:
+        result = api.run('load', path, wait_s=0)
+        outcome = 'ok' if result.error is None else result.error['code']
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        outcome = f'exception {type(error).__name__}'
+    _log(f'{core} -> {path}: {outcome}')
+
+
+def _core() -> tuple[Optional[str], str]:
+    """The running core's name, or None when there is none to act on, and what stopped the file being read.
+
+    A missing or empty file is no core, not a problem: the MiSTer rewrites it on every core load.
+    """
+    name = trouble = ''
+    try:
+        with open(CORENAME, encoding='utf-8', errors='replace') as handle:
+            name = handle.read().strip()
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        trouble = str(error)
+    return name or None, trouble
 
 
 def _log(line: str) -> None:
@@ -84,3 +116,36 @@ def load_map(path: str) -> dict[str, str]:
         else:
             mapped[core] = profile
     return mapped
+
+
+def run(once: bool = False, sleep: Callable[[float], None] = time.sleep) -> int:
+    """Load the mapped profile for the running core now, and again each time the core changes.
+
+    The map is read once, at the start; a change to it needs the watcher restarted. A change is a change in the
+    core file's content with its surrounding space stripped, so a rewrite of the same name is not one, and
+    neither is a pause in which the file is missing or empty. Each load is one call to the API that does not
+    wait for another tool to leave the port; if the port is in use the load is logged as `busy` and tried again
+    only when the core next changes. Every failure is logged, each once, and none ends the loop; only an
+    interrupt does.
+
+    Args:
+        once: Act on the current core and return, instead of watching.
+        sleep: Called with POLL_S between looks at the core file; a test passes one that scripts the file.
+
+    Returns:
+        0, when `once` is set; otherwise it does not return.
+    """
+    mapped = load_map(MAP)
+    seen = None
+    problem = ''
+    while True:
+        core, trouble = _core()
+        if trouble and trouble != problem:
+            _log(f'corename: {trouble}')
+        problem = trouble
+        if core is not None and core != seen:
+            seen = core
+            _act(core, mapped)
+        if once:
+            return 0
+        sleep(POLL_S)
