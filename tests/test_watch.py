@@ -378,3 +378,13 @@ def test_a_map_that_gives_nothing_says_why(case: dict[str, object]) -> None:
     assert not watch.load_map(write_map(case['raw']))  # type: ignore[arg-type]
     expected = str(case['says']).replace('{MAP}', watch.MAP)
     assert logged()[-1].startswith(expected)
+
+
+def test_a_huge_core_file_is_read_as_its_first_256_characters(rt4k: FakeRT4K) -> None:
+    """The file is never read whole: its first 256 characters, stripped, are the core's name."""
+    accepts(rt4k, 'DV1/long.rt4')
+    write_map(f'[cores]\n{"A" * 256} = DV1/long.rt4\n'.encode('ascii'))
+    set_core('A' * 5_000_000)
+    assert watch.run(once=True) == 0
+    assert loads(rt4k) == ['prof load DV1/long.rt4']
+    assert logged() == [f'{"A" * 256} -> DV1/long.rt4: ok']

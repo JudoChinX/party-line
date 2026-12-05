@@ -17,6 +17,7 @@ from party_line import api
 from party_line import commands
 
 CORENAME = '/tmp/CORENAME'
+CORENAME_MAX = 256
 LOG = '/tmp/party-line/watch.log'
 LOG_LINE_MAX = 512
 LOG_MAX = 256 * 1024
@@ -43,12 +44,13 @@ def _act(core: str, mapped: dict[str, str]) -> None:
 def _core() -> tuple[Optional[str], str]:
     """The running core's name, or None when there is none to act on, and what stopped the file being read.
 
-    A missing or empty file is no core, not a problem: the MiSTer rewrites it on every core load.
+    A missing or empty file is no core, not a problem: the MiSTer rewrites it on every core load. Only the first
+    CORENAME_MAX characters are read, so a file that is not a core name cannot use memory.
     """
     name = trouble = ''
     try:
         with open(CORENAME, encoding='utf-8', errors='replace') as handle:
-            name = handle.read().strip()
+            name = handle.read(CORENAME_MAX).strip()
     except FileNotFoundError:
         pass
     except OSError as error:
