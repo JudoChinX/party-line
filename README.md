@@ -49,18 +49,22 @@ RT4K needs about 5 V 2 A. A MiSTer USB port can't supply that. So:
 
 ## Install
 
-From a workstation that can ssh to the MiSTer as root:
+On the MiSTer, as root, from a copy of this repository (the installer is
+plain `sh` and needs only Python 3, which the MiSTer has):
 
 ```sh
 git clone https://github.com/JudoChinX/party-line.git && cd party-line
-./install.sh root@<your-mister>
+sh install.sh                  # the package and the udev rename
+sh install.sh --with-watcher   # also start the watcher at every boot
 ```
 
-That puts everything in `/media/fat/retrothink/` and adds two marked blocks to
-`/media/fat/linux/user-startup.sh`: the udev rename at the top, so it runs
-before Zaparoo, and the watcher at the bottom. The file is backed up first.
-Re-running is safe. `./install.sh --uninstall root@<your-mister>` removes both.
-Your `rt4k-dv1-map.conf` is kept across re-installs.
+That puts everything in `/media/fat/party-line/` and adds marked blocks to
+`/media/fat/linux/user-startup.sh`: the udev rename directly after the
+shebang, so it runs before Zaparoo, and, with `--with-watcher`, the watcher at
+the bottom. The file is backed up once, to `user-startup.sh.party-line-bak`.
+Re-running is safe, and a re-run without `--with-watcher` removes the watcher
+block. `sh install.sh --uninstall` removes the folder and both blocks; it does
+not restore the backup. Your `dv1-map.ini` is kept across re-installs.
 
 Then check the link:
 
@@ -76,15 +80,15 @@ later), and that is what the tool expects.
 
 ## The DV1 watcher
 
-Edit `/media/fat/retrothink/rt4k-dv1-map.conf`: one `CORENAME<TAB>profile path`
-per line, with the path relative to `/profile` on the RT4K's card. The shipped
-map is `MENU → DV1/MENU.rt4` only. **List only cores DV1 genuinely misses.** A
+Edit `/media/fat/party-line/dv1-map.ini`: under `[cores]`, one
+`CORENAME = profile path` per line, with the path relative to `/profile` on the
+RT4K's card. The shipped map has `MENU = DV1/MENU.rt4` commented out. **List only cores DV1 genuinely misses.** A
 watcher that answered for every core would race DV1 and override its correct
 choice. The file explains how to spot a miss.
 
 ```sh
-/media/fat/retrothink/rt4k-dv1-watch.sh --lookup MENU   # what would load
-cat /tmp/rt4k-dv1/watch.log                               # what did
+sh /media/fat/party-line/rt4k watch --once   # one pass, then exit
+cat /tmp/party-line/watch.log                # what it did
 ```
 
 It needs `inotifywait`, costs about 1 MB of RAM while idle, and spends about
