@@ -54,6 +54,13 @@ def test_the_listing_describes_every_setting_without_a_unit(monkeypatch: pytest.
     assert not os.path.exists(port.LOCK)
 
 
+def test_the_listing_shows_numbers_as_the_menu_does() -> None:
+    """A range prints without a trailing `.0`, as a value does when it is read."""
+    lines = {line.split()[0]: line for line in settings.listing().raw}
+    assert '[-30 to 12, step 1 %]' in lines[BOW]
+    assert '[-12 to 12, step 1]' in lines['advanced.bfi.rolling.motion_clarity']
+
+
 def test_the_listing_of_a_choice_has_its_labels_and_no_range() -> None:
     """A choice lists its labels, and its range and step are null."""
     entry = settings.listing().data['settings'][BEZEL]
@@ -533,6 +540,6 @@ def test_the_listing_of_a_read_only_number_shows_only_what_the_description_state
     stepped = rows.data['settings']['advanced.crt_effects.bezel.details.tube_corner']
     assert (stepped['minimum'], stepped['maximum'], stepped['step']) == (None, None, 2.0)
     lines = {line.split()[0]: line for line in rows.raw}
-    assert '[range not known, maximum 200.0 %]' in lines['advanced.crt_effects.bezel.reflection']
-    assert '[range not known, step 2.0 px]' in lines['advanced.crt_effects.bezel.details.tube_corner']
+    assert '[range not known, maximum 200 %]' in lines['advanced.crt_effects.bezel.reflection']
+    assert '[range not known, step 2 px]' in lines['advanced.crt_effects.bezel.details.tube_corner']
     assert '-1 to' not in ''.join(rows.raw) and '254' not in ''.join(rows.raw)

@@ -292,7 +292,7 @@ def listing() -> api.Result:
         }
         unit = f' {row.unit}' if row.unit else ''
         known = [
-            f'{word} {number}{unit}'
+            f'{word} {number:g}{unit}'
             for word, number in (('minimum', low), ('maximum', high), ('step', step))
             if number is not None
         ]
@@ -300,7 +300,7 @@ def listing() -> api.Result:
             ' | '.join(labels)
             if labels is not None
             else (
-                f'{low} to {high}, step {step}{unit}'
+                f'{low:g} to {high:g}, step {step:g}{unit}'
                 if catalog.writable(row)
                 else ', '.join(['range not known', *known])
             )
