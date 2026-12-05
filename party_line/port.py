@@ -340,12 +340,15 @@ def take_lock(
         stage = _stage()
     except OSError as error:
         raise PortError(f'the lock {LOCK} could not be created: {error}') from error
-    claimed = _claim(stage)
-    remaining = deadline - _now()
-    while not claimed and remaining > 0:
-        _sleep(min(LOCK_POLL_S, remaining))
+    claimed = False
+    try:
         claimed = _claim(stage)
         remaining = deadline - _now()
-    if not claimed:
-        _remove(stage)
+        while not claimed and remaining > 0:
+            _sleep(min(LOCK_POLL_S, remaining))
+            claimed = _claim(stage)
+            remaining = deadline - _now()
+    finally:
+        if not claimed:
+            _remove(stage)
     return claimed
