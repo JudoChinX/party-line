@@ -122,9 +122,13 @@ back_up() {
     fi
 }
 
-# Move the new file in whole.
+# Move the new file in whole. FAT keeps no journal, so what was written is
+# flushed first and the rename after: a power cut then leaves the old file or
+# the new one, not an empty one.
 replace_startup() {
+    sync
     mv "$1" "$STARTUP"
+    sync
 }
 
 uninstall() {
