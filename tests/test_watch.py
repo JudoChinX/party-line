@@ -85,9 +85,9 @@ def test_a_missing_map_is_empty_and_logged(paths: Path) -> None:
 
 
 def test_what_was_dropped_is_logged() -> None:
-    """A bad path and a skipped line each leave a `map:` line."""
+    """A bad path, a skipped line and a map left with nothing each leave a `map:` line."""
     watch.load_map(write_map(b'[cores]\nB = /etc/passwd\nwords\n'))
-    assert len(logged()) == 2 and all(line.startswith('map: ') for line in logged())
+    assert len(logged()) == 3 and all(line.startswith('map: ') for line in logged())
 
 
 def test_a_huge_map_of_junk_cannot_fill_the_log() -> None:
@@ -345,3 +345,27 @@ def test_a_log_at_its_limit_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(watch, 'LOG_MAX', os.path.getsize(watch.LOG))
     watch.load_map(watch.MAP)
     assert len(logged()) == 2
+
+
+_silent_map_cases = {
+    'a_section_in_another_case': {
+        'raw': b'[Cores]\nSNES = DV1/SNES.rt4\n',
+        'says': 'map: no [cores] section in {MAP} (found: [Cores])',
+    },
+    'no_section_header': {'raw': b'A = DV1/a.rt4\n', 'says': 'map: cannot read {MAP}: '},
+    'an_empty_file': {'raw': b'', 'says': 'map: no [cores] section in {MAP} (found: none)'},
+    'a_section_with_nothing_in_it': {'raw': b'[cores]\n# nothing yet\n', 'says': 'map: no usable entries in {MAP}'},
+    'only_bad_entries': {'raw': b'[cores]\nA = /etc/passwd\n', 'says': 'map: no usable entries in {MAP}'},
+    'many_sections': {
+        'raw': b''.join(b'[s%d]\n' % number for number in range(30)),
+        'says': 'map: no [cores] section in {MAP} (found: [s0], [s1], [s2], [s3], [s4], [s5], [s6], [s7], ...)',
+    },
+}
+
+
+@pytest.mark.parametrize('case', _silent_map_cases.values(), ids=_silent_map_cases.keys())
+def test_a_map_that_gives_nothing_says_why(case: dict[str, object]) -> None:
+    """The log is the only feedback a user editing the map gets, so an empty result is never silent."""
+    assert not watch.load_map(write_map(case['raw']))  # type: ignore[arg-type]
+    expected = str(case['says']).replace('{MAP}', watch.MAP)
+    assert logged()[-1].startswith(expected)
