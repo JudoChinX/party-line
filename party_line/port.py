@@ -81,6 +81,16 @@ def _is_alive(pid: int) -> bool:
     return os.path.isdir(os.path.join(PROC, str(pid)))
 
 
+def _is_judged(aside: str, moved: Optional[int], observed: Optional[int], identity: Optional[tuple[int, int]]) -> bool:
+    """Whether the moved-aside lock is the one that was judged stale: same directory, same pid, still dead.
+
+    A copy with no pid must also be older than LOCK_EMPTY_GRACE_S, as a lock judged stale for being empty was.
+    """
+    same = _identity(aside) == identity and moved == observed
+    dead = moved is None and _age(aside) > LOCK_EMPTY_GRACE_S or moved is not None and not _is_alive(moved)
+    return same and dead
+
+
 def _is_stale(pid: Optional[int]) -> bool:
     """Whether the lock's holder, whose pid was read from it, is gone.
 
@@ -169,9 +179,12 @@ def _steal(observed: Optional[int], identity: Optional[tuple[int, int]]) -> None
     the same device and inode (a rename keeps them) and still holds the observed pid, which is not alive.
     If it is not, it is renamed back, unless the lock path has been taken meanwhile, even by an empty
     directory that rename(2) would silently replace: then the copy is left under its aside name, never
-    deleted. A lock already gone is the same result.
+    deleted. A lock already gone is the same result. A copy with no pid is also the one judged stale only
+    if it is older than LOCK_EMPTY_GRACE_S, which a rename keeps: a filesystem can reuse a freed inode, and
+    that alone must not make a fresh claim look like the old one.
 
-    Known limit: from moving the lock aside until it is moved back the lock path is free, so another
+    Known limit: from moving the lock aside until it is moved back (and the instant between the check that the
+    lock path is still free and the rename back) the lock path is free, so another
     process can claim it and two holders can then coexist, and a crash in that span leaves a live lock
     stranded at its aside name. It takes a holder that died, a second stealer or claimant, and an
     interleaving within a few system calls. A directory lock shared with a mkdir-style claimant has no
@@ -187,7 +200,7 @@ def _steal(observed: Optional[int], identity: Optional[tuple[int, int]]) -> None
     except OSError:
         return
     moved = _read_pid(aside)
-    if _identity(aside) != identity or moved != observed or (moved is not None and _is_alive(moved)):
+    if not _is_judged(aside, moved, observed, identity):
         if not os.path.lexists(LOCK):
             try:
                 os.rename(aside, LOCK)

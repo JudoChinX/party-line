@@ -331,6 +331,29 @@ def test_take_lock_puts_back_a_fresh_lock_that_looks_like_the_stale_one(
     assert _leftovers(locks) == []
 
 
+def test_take_lock_puts_back_an_empty_lock_that_is_fresh_though_it_has_the_inode_judged_stale(
+    locks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A filesystem that reuses an inode could show a new empty claim as the old one: its age gives it away."""
+    Path(port.LOCK).mkdir()
+    stamp = time.time() - 60
+    os.utime(port.LOCK, (stamp, stamp))
+    real_rename = os.rename
+    calls = []
+
+    def rename(source: str, target: str) -> None:
+        calls.append((source, target))
+        if len(calls) == 1:
+            os.utime(port.LOCK)
+        real_rename(source, target)
+
+    monkeypatch.setattr(port.os, 'rename', rename)
+    assert port.take_lock(0) is False
+    assert os.path.isdir(port.LOCK)
+    assert calls[1] == (calls[0][1], calls[0][0])
+    assert _leftovers(locks) == []
+
+
 def test_take_lock_does_not_rename_over_an_empty_directory_that_took_the_path(
     locks: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
