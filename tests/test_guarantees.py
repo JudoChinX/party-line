@@ -158,9 +158,30 @@ _driven = {
 _also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'], ['set', 'get', 'bezel.zoom']]
 
 
+_scanned_talk = {
+    'only_the_probe': (['ver', 'baud 1000000', 'baud ok'], False),
+    'a_command_after_the_probe': (['ver', 'prof', 'baud ok'], True),
+    'the_probe_and_ver_again': (['ver', 'ver'], True),
+    'nothing_at_all': ([], False),
+}
+
+
+@pytest.mark.parametrize('case', _scanned_talk.values(), ids=list(_scanned_talk))
+def test_a_conversation_is_told_from_its_probe(case: tuple[list[str], bool]) -> None:
+    """The check below is only worth running if a bare connection does not look like a command."""
+    lines, talked = case
+    assert _talked(lines) is talked
+
+
 def test_every_subcommand_is_driven_below() -> None:
     """A subcommand added to the parser must be added to the table that drives it."""
     assert set(_driven) == subcommands()
+
+
+def _talked(lines: list[str]) -> bool:
+    """Whether a conversation held more than finding the unit: a line other than its `ver` probe and baud changes."""
+    words = [line.split()[0] for line in lines if line.strip()]
+    return any(word not in ('ver', 'baud') for word in words) or words.count('ver') > 1
 
 
 def test_only_audited_words_and_frames_reach_the_unit(
@@ -175,15 +196,15 @@ def test_only_audited_words_and_frames_reach_the_unit(
     rt4k.replies['ls /'] = [line for line in rt4k.replies['ls /'] if 'baud' not in line]
     rt4k.files[MENU] = bytes(range(256)) * 12
     rt4k.faults.stall_after = 1
-    for name, args in _driven.items():
-        cli.main([name, *args])
-    cli.main(['get', MENU, '-o', str(tmp_path / 'out.bin')])
-    cli.main(['shot', 'input', '-o', str(tmp_path / 'shot.png')])
-    cli.main(['shot', 'output', '-o', str(tmp_path / 'shot2.png'), '--rm'])
-    cli.main(['shot', 'output'])
-    cli.main(['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2'])
-    for args in _also_driven:
-        cli.main(args)
+    runs = [[name, *args] for name, args in _driven.items()]
+    runs += [['get', MENU, '-o', str(tmp_path / 'out.bin')], ['shot', 'input', '-o', str(tmp_path / 'shot.png')]]
+    runs += [['shot', 'output', '-o', str(tmp_path / 'shot2.png'), '--rm'], ['shot', 'output']]
+    runs += [['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2']]
+    runs += _also_driven
+    for args in runs:
+        before = len(rt4k.lines)
+        assert cli.main(args) in (0, 1), args
+        assert args == ['set', 'list'] or _talked(rt4k.lines[before:]), args
     words = {line.split()[0] for line in rt4k.lines if line.strip()}
     assert words and words <= commands.wire_words()
     kinds = {frame.kind for frame in rt4k.frames}
