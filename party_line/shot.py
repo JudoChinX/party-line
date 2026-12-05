@@ -244,7 +244,7 @@ def _removed(link: session.Session, path: str, saved: Optional[str]) -> Optional
     if saved is None:
         raise ValueError('the capture is not removed unless its picture was saved')
     try:
-        link.send(commands.BY_NAME['rm'], path)
+        link.send(commands.BY_NAME['rm'], path, first=SNAP_REPLY_S)
     except _FAILURES as error:
         return error
     return None

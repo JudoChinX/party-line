@@ -531,6 +531,7 @@ COMMANDS = (
         parse_snap_take,
         'SLOT',
         validate_snap_slot,
+        expect=_SNAP_TAKEN,
         internal=True,
     ),
     Command(

@@ -82,6 +82,12 @@ def test_a_text_command_waits_as_long_as_it_is_told_for_the_first_line(
         assert waited <= clock.now[0] - before < waited + 0.1
 
 
+def test_the_capture_reply_ends_at_its_own_line(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The `snap:` line is the end of the reply, whatever follows it: no idle wait decides it."""
+    rt4k.replies['snap 2'] = ['[COM] noise', '[COM] snap: snap 0.png 8x6', '[COM] after']
+    assert link.send(commands.BY_NAME['snap-take'], '2').lines == ['noise', 'snap: snap 0.png 8x6']
+
+
 def test_a_reply_is_paced_before_the_next_command(sleeps: list[float], link: session.Session) -> None:
     """The unit gets a breath after every reply."""
     link.send(VER)
