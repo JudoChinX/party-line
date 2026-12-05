@@ -156,6 +156,8 @@ next core change. The map is read when the watcher starts; restart it after an e
   card. `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu
   can, including saving a profile. What `rm` (with a path containing a space) and `apply full` do on firmware 1.99.21
   has not been confirmed on hardware.
+- A process ended by SIGTERM or SIGHUP (a closed SSH session, say) cannot clean up: it sends no abort and leaves the lock
+  and the unit's speed as they were. The next run takes over a dead holder's lock and finds the unit's speed itself.
 - There is deliberately **no firmware-flashing tool**.
 - Everything that comes back from the unit is treated as untrusted: replies and transfers have deadlines and size
   caps, and a unit that is silent, unplugged or babbling gives an error, not a hang.
