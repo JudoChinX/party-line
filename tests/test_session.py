@@ -954,6 +954,35 @@ def test_a_range_is_checked_against_the_wire_limit_before_the_port_is_touched(
     assert len(rt4k.written) == sent
 
 
+_range_requests = {
+    'lengths_over_the_file_cap': [(0, session.MAX_FILE), (0, 1)],
+    'many_overlapping_ranges': [(0, session.MAX_FILE // 4)] * 5,
+    'more_ranges_than_the_cap': [(0, 1)] * (session.MAX_RANGES + 1),
+    'a_bad_path_with_no_ranges': [],
+}
+
+
+@pytest.mark.parametrize('ranges', _range_requests.values(), ids=_range_requests.keys())
+def test_a_request_of_too_many_bytes_or_ranges_is_refused_before_the_port_is_touched(
+    rt4k: FakeRT4K, link: session.Session, ranges: list
+) -> None:
+    """Overlapping ranges are each under the file cap, so the request is bounded as a whole; so is the path."""
+    path = '/a/../b' if not ranges else '/a.bin'
+    with pytest.raises(commands.ValidationError):
+        link.fetch_ranges(GET, path, ranges)
+    assert rt4k.written == b''
+
+
+def test_ranges_that_add_up_to_exactly_the_file_cap_are_allowed(
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sum is bounded by MAX_FILE inclusive, and a request with no ranges reads nothing."""
+    monkeypatch.setattr(session, 'MAX_FILE', 3)
+    rt4k.files['/a.bin'] = b'abc'
+    assert link.fetch_ranges(GET, '/a.bin', [(0, 2), (1, 1)]).parts == [b'ab', b'b']
+    assert link.fetch_ranges(GET, '/a.bin', []).parts == []
+
+
 def _refuse_run_speed(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make the line refuse to be set to RUN_BAUD, as a port that has failed would."""
     real = port.set_baud
