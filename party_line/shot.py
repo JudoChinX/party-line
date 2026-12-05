@@ -8,6 +8,7 @@ copy, be read without reading the whole file.
 from __future__ import annotations
 
 import struct
+import zlib
 from dataclasses import dataclass
 
 HEAD_BYTES = 256
@@ -54,6 +55,11 @@ def _checked_idat(head: bytes, start: int) -> None:
         raise ValueError('the picture is not stored in uncompressed blocks')
 
 
+def _chunk(kind: bytes, data: bytes) -> bytes:
+    """One PNG chunk: length, type, data and the checksum of the type and data."""
+    return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+
 def _dimensions(head: bytes) -> tuple[int, int]:
     """The width and height of a picture from the start of its head.
 
@@ -68,6 +74,35 @@ def _dimensions(head: bytes) -> tuple[int, int]:
     if not (1 <= width <= MAX_DIMENSION and 1 <= height <= MAX_DIMENSION):
         raise ValueError(f'the picture is {width}x{height}; sides run from 1 to {MAX_DIMENSION}')
     return width, height
+
+
+def build_png(width: int, rows: list[bytes], hdr: bool) -> bytes:
+    """Make an ordinary compressed 8-bit RGB PNG from rows of pixels.
+
+    Args:
+        width: Pixels in a row.
+        rows: Each row's bytes, red, green and blue for every pixel, so `width * 3` bytes long.
+        hdr: Whether to add the `cICP` chunk of an HDR picture.
+
+    Returns:
+        The PNG's bytes.
+
+    Raises:
+        ValueError: If there are no rows, too many, or a row is not `width` pixels, or the width is out of range.
+    """
+    if not (1 <= width <= MAX_DIMENSION and 1 <= len(rows) <= MAX_DIMENSION):
+        raise ValueError(f'a picture of {width}x{len(rows)} is outside 1 to {MAX_DIMENSION} on a side')
+    if any(len(row) != width * 3 for row in rows):
+        raise ValueError(f'a row is not {width * 3} bytes')
+    header = struct.pack('>IIBBBBB', width, len(rows), 8, 2, 0, 0, 0)
+    stream = zlib.compress(b''.join(b'\x00' + row for row in rows), 6)
+    return b''.join([
+        _SIGNATURE,
+        _chunk(b'IHDR', header),
+        _chunk(b'cICP', _CICP) if hdr else b'',
+        _chunk(b'IDAT', stream),
+        _chunk(b'IEND', b''),
+    ])
 
 
 def file_size(header: Header) -> int:
