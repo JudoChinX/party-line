@@ -145,7 +145,7 @@ def _converse(name: str, action: Action) -> Result:
         said = [warning] if warning else []
         result = action(link)
     except _FAILURES as error:
-        result = _failure(name, error)
+        result = failure(name, error)
     finally:
         if link is not None:
             said.extend(link.notes)
@@ -162,14 +162,6 @@ def _discard(path: str) -> None:
         pass
 
 
-def _failure(name: str, error: Exception) -> Result:
-    """The Result for a failure: its code, its message, and what the unit said, if it said anything."""
-    code = next(code for kind, code in _CODES if isinstance(error, kind))
-    raw = _said(error)
-    data = commands.parse_fields(raw) if code == REFUSED else {}
-    return Result(name, False, data, raw, {'code': code, 'message': str(error)})
-
-
 def _part(path: str) -> str:
     """The name a download is written under before it is renamed to path: beside it, and this process's own."""
     return f'{path}.{os.getpid()}.part'
@@ -180,6 +172,22 @@ def _said(error: Exception) -> list[str]:
     if isinstance(error, session.RefusedError):
         return list(error.lines)
     return [str(error)] if isinstance(error, session.MissingError) else []
+
+
+def failure(name: str, error: Exception) -> Result:
+    """The Result for a failure: its code, its message, and what the unit said, if it said anything.
+
+    Args:
+        name: The command's name.
+        error: What went wrong: a validation, port, session or OS error.
+
+    Returns:
+        A failed Result carrying the code the error maps to.
+    """
+    code = next(code for kind, code in _CODES if isinstance(error, kind))
+    raw = _said(error)
+    data = commands.parse_fields(raw) if code == REFUSED else {}
+    return Result(name, False, data, raw, {'code': code, 'message': str(error)})
 
 
 def check_output(path: str) -> None:
@@ -230,7 +238,7 @@ def run(
     try:
         _check(command, value, offset, length)
     except commands.ValidationError as error:
-        return _failure(name, error)
+        return failure(name, error)
     return with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
 
 
