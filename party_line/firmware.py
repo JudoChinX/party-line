@@ -59,7 +59,7 @@ def parse_version(text: str) -> Optional[tuple[int, ...]]:
     Returns:
         The numeric parts, or None unless there are two to four parts, each of one to nine ASCII digits.
     """
-    parts = text.split('.')
+    parts = text.split('.', MAX_PARTS)
     plain = MIN_PARTS <= len(parts) <= MAX_PARTS and all(
         part.isascii() and part.isdecimal() and len(part) <= MAX_PART_DIGITS for part in parts
     )

@@ -28,6 +28,27 @@ _parse_cases = {
     'huge_part': {'text': '1.' + '9' * 5000, 'expected': None},
 }
 
+
+class _Spy(str):
+    """A string that remembers how it was asked to split."""
+
+    splits: list[int]
+
+    def split(self, sep=None, maxsplit=-1):  # type: ignore[no-untyped-def, override]
+        """Record the split's limit, then split."""
+        self.splits.append(maxsplit)
+        return str.split(self, sep, maxsplit)
+
+
+def test_a_version_of_many_dots_is_not_split_into_all_its_pieces() -> None:
+    """The part count is bounded before the list is built, and a fifth piece still fails it."""
+    spy = _Spy('.' * 100000)
+    spy.splits = []
+    assert firmware.parse_version(spy) is None
+    assert spy.splits == [firmware.MAX_PARTS]
+    assert firmware.parse_version('1.2.3.4.5') is None
+
+
 _gate_cases = {
     'read_below': {'text': '1.74.9', 'reads': False, 'shot': False},
     'read_boundary': {'text': '1.75.0', 'reads': True, 'shot': False},
