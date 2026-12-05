@@ -25,6 +25,7 @@ from party_line import rtl1
 BAUD_REVERT_S = 5.3
 LADDER = (2000000, 1000000, 500000)
 MAX_FILE = 64 * 1024 * 1024
+MAX_RANGES = 16384
 MAX_REPLY_LINES = 1024
 MAX_REPLY_S = 30.0
 PACING_S = 0.03
@@ -743,7 +744,8 @@ class Session:
         Args:
             command: The row to send; its kind must be KIND_RANGED.
             path: The file, as the row's validation accepts it.
-            ranges: Each range's offset and length in bytes. A range of length 0 reads nothing.
+            ranges: Each range's offset and length in bytes, at most MAX_RANGES of them, adding up to at most
+                MAX_FILE bytes. A range of length 0 reads nothing.
 
         Returns:
             The bytes of each range, and `total`, the file's size as the unit wrote it, which every range must agree on.
@@ -756,10 +758,15 @@ class Session:
             RefusedError: If the unit refuses.
             SessionError: If a transfer fails, or two ranges report different sizes for the file.
         """
+        command.render(path, offset=0, length=0)
+        if len(ranges) > MAX_RANGES:
+            raise commands.ValidationError(f'{len(ranges)} ranges is more than the {MAX_RANGES} the package reads')
         for offset, length in ranges:
             command.render(path, offset=offset, length=length)
             if offset + length > commands.MAX_FIELD_NUMBER:
                 raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+        if sum(length for _, length in ranges) > MAX_FILE:
+            raise commands.ValidationError(f'the ranges add up to more than the {MAX_FILE} bytes the package reads')
         if command.kind != commands.KIND_RANGED:
             raise ValueError(f'{command.name} is not a ranged read')
         wanted = [(offset, length) for offset, length in ranges if length > 0]
