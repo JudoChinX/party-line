@@ -462,12 +462,13 @@ def test_take_lock_survives_a_clock_that_crosses_the_deadline_between_reads(lock
     assert _leftovers(locks) == []
 
 
-def test_take_lock_reports_busy_when_it_cannot_stage_its_directory(locks: Path) -> None:
-    """A leftover staging directory that cannot be cleared makes take_lock return False, not raise."""
+def test_take_lock_raises_when_it_cannot_stage_its_directory(locks: Path) -> None:
+    """A lock that cannot be built is an error that says why, not a lock someone else holds."""
     stage = locks / f'rt4k-serial.lock.{os.getpid()}.new'
     stage.mkdir()
     (stage / 'junk').write_text('x')
-    assert port.take_lock(0) is False
+    with pytest.raises(port.PortError, match='could not be created'):
+        port.take_lock(0)
     assert not os.path.lexists(port.LOCK)
 
 
