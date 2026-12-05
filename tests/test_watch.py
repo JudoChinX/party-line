@@ -65,6 +65,15 @@ _map_cases = {
         'raw': b'[cores]\nA = DV1/a.rt4\njust words\nB = DV1/b.rt4\n',
         'want': {'A': 'DV1/a.rt4', 'B': 'DV1/b.rt4'},
     },
+    'a_blank_line_does_not_glue_an_indented_entry_on': {
+        'raw': b'[cores]\nA = DV1/a.rt4\n\n  B = DV1/b.rt4\n',
+        'want': {'A': 'DV1/a.rt4', 'B': 'DV1/b.rt4'},
+    },
+    'an_indented_line_continues_the_value': {'raw': b'[cores]\nA = DV1/a.rt4\n  B = DV1/b.rt4\n', 'want': {}},
+    'default_entries_are_not_cores': {
+        'raw': b'[DEFAULT]\nX = DV1/x.rt4\n[cores]\nA = DV1/a.rt4\n',
+        'want': {'A': 'DV1/a.rt4'},
+    },
     'no_cores_section': {'raw': b'[other]\nA = DV1/a.rt4\n', 'want': {}},
     'no_section_at_all': {'raw': b'A = DV1/a.rt4\n', 'want': {}},
     'not_text': {'raw': b'[cores]\nA = \xff\xfe\x80\n', 'want': {}},

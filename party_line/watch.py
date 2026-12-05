@@ -23,7 +23,7 @@ LOG_MAX = 256 * 1024
 MAP = '/media/fat/party-line/dv1-map.ini'
 POLL_S = 0.5
 
-SECTION = 'cores'
+_SECTION = 'cores'
 _SECTIONS_NAMED = 8
 
 
@@ -78,8 +78,15 @@ def _log(line: str) -> None:
 
 def _read_map(path: str) -> Optional[dict[str, str]]:
     """The `[cores]` section as written, or None, with the reason in the log, if the file cannot be used."""
+    # No section can be written as '\n', so `[DEFAULT]` is an ordinary section, which is ignored, not inherited.
     parser = configparser.ConfigParser(
-        delimiters=('=',), comment_prefixes=('#',), inline_comment_prefixes=('#',), interpolation=None, strict=False
+        default_section='\n',
+        delimiters=('=',),
+        comment_prefixes=('#',),
+        inline_comment_prefixes=('#',),
+        interpolation=None,
+        empty_lines_in_values=False,
+        strict=False,
     )
     parser.optionxform = str  # type: ignore[assignment,method-assign]
     unreadable = ''
@@ -98,12 +105,12 @@ def _read_map(path: str) -> Optional[dict[str, str]]:
     if unreadable:
         _log(f'map: cannot read {path}: {unreadable}')
         return None
-    if not parser.has_section(SECTION):
+    if not parser.has_section(_SECTION):
         found = ', '.join(f'[{name}]' for name in parser.sections()[:_SECTIONS_NAMED])
         more = ', ...' if len(parser.sections()) > _SECTIONS_NAMED else ''
-        _log(f'map: no [{SECTION}] section in {path} (found: {found or "none"}{more})')
+        _log(f'map: no [{_SECTION}] section in {path} (found: {found or "none"}{more})')
         return None
-    return dict(parser.items(SECTION))
+    return dict(parser.items(_SECTION))
 
 
 def _stamp() -> str:
@@ -116,7 +123,9 @@ def load_map(path: str) -> dict[str, str]:
 
     The file is an INI file with a `[cores]` section, a core's name on the left of `=` and a profile path
     relative to /profile on the right. Names keep their case, spaces and colons; `#` starts a comment, also after
-    a value; a leading byte-order mark and Windows line endings are accepted. Lines that cannot be read and
+    a value, so a path with ` #` in it cannot be mapped; a leading byte-order mark and Windows line endings are
+    accepted. An indented line continues the value above it, as in any INI file, unless a blank line comes
+    between. Only keys written under `[cores]` count; `[DEFAULT]` is ignored. Lines that cannot be read and
     paths that are not safe profile paths are logged and left out.
 
     Args:
