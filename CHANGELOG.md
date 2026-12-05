@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to this project are written here, newest first.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No release was tagged before 0.3.0:
+0.1.0 and 0.2.0 label the history in git, 0.1.0 for the first import and 0.2.0 for the version `pyproject.toml` has
+carried since 2026-09-28.
+
+## [0.3.0] - unreleased
+
+A rewrite as a Python package, `party_line`, run on the MiSTer as `rt4k`. It sends
+the unit a short fixed list of commands, checks every reply, and keeps one process on the serial port at a time.
+
+### Added
+
+- The `rt4k` command, with the subcommands `ver`, `profile`, `input`, `output`, `status`, `struct`, `osd`, `ls`, `stat`,
+  `get`, `set`, `shot`, `load`, `remote`, `wake` and `watch`.
+- One result for every command, as one line of JSON with `--json` and as a Python object, with error codes and exit
+  statuses ([docs/api.md](docs/api.md)).
+- `set`: list, read and write the unit's settings by name, 45 of them. A choice can be set; a number only where its
+  menu range is known, which is two today. A write is read back, and it is refused unless the unit's firmware and
+  settings layout are ones that have been measured (firmware 1.99.21). A change is expected to be live only, as on firmware
+  1.99.8 where the settings were measured; that is not confirmed on 1.99.21.
+- `shot`: have the unit take a screenshot of its input or output (firmware 1.99.9 or later), fetch it, a band of its
+  rows or a scaled-down copy, and with `--rm` remove it from the card afterwards.
+- `get` of a file in acknowledged windows of 262,144 bytes, each checked against the unit's SHA-256 and tried up to
+  4 times, up to 64 MiB.
+- `watch`: load the profile a map names for the running core, now and each time the core changes. It reads
+  `/tmp/CORENAME` twice a second and does not need `inotifywait`. The map is `dv1-map.ini`, an INI file; its log is
+  `/tmp/party-line/watch.log`.
+- An installer that runs on the MiSTer: `sh install.sh`, `--with-watcher` and `--uninstall`. It backs up
+  `user-startup.sh` once, replaces its own blocks and the earlier version's, and on uninstall gives back every byte of a `user-startup.sh` that existed before. It is
+  tested under `sh`, `dash` and BusyBox `sh`.
+- [docs/technical-audit.md](docs/technical-audit.md): everything the package can send and write, and its five
+  guarantees with the test that enforces each. [docs/protocol.md](docs/protocol.md), [docs/api.md](docs/api.md),
+  [docs/style-guide.md](docs/style-guide.md), [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
+- At connect, the package finds the unit's speed (2,000,000, 1,000,000 or 500,000 baud) and brings it to 2,000,000, so a
+  run that died mid-transfer does not strand the next.
+- Tests on Python 3.9 and 3.13 against a fake RT4K on a pty, with replies recorded from an RT4K Pro on firmware 1.99.21,
+  a virtual clock and injected faults; every line of the package is covered.
+
+### Changed
+
+- The package is the standard library only, runs on Python 3.9, and is limited by a test to a list of imports with no
+  network, no subprocess and no dynamic code.
+- The port lock, still `/tmp/rt4k-serial.lock`, is built whole and renamed into place, and a stale one is replaced; the
+  command line waits 90 s for it and the watcher does not wait.
+- Everything the package installs is in `/media/fat/party-line/`.
+
+### Tested on
+
+One RT4K Pro on firmware 1.99.21 with a DE10-Nano MiSTer running Python 3.9.6. Reads are expected to work from firmware
+1.75.0 but have not been run there. What `snap 1|2`, `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been
+confirmed on hardware. The RT4K CE is untested.
+
+## [0.2.0] - 2026-09-29
+
+The start of the package, built command by command: the project's lint, type and test settings, CI on Python 3.9 and
+3.13, hash-locked development tools and a pre-push hook; encoding and decoding of RTL1 frames; and the allowlisted
+commands `ver`, `profile`, `input`, `output`, `stat`, `ls`, `get`, `osd`, `remote`, `load` and `wake`, with the first
+words they send pinned by a test.
+
+## [0.1.0] - 2026-09-24
+
+The first import: a serial client script with RTL1 framing, 1 Mbaud transfers and a sysfs lookup of the unit's port; a
+shell watcher that loads a profile for cores DV1 cannot see; the udev rule and startup blocks that keep Zaparoo's
+reader scan off the unit's port; a profile deploy script; and an installer.

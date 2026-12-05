@@ -1,6 +1,6 @@
 [project]
 name = "party-line"
-version = "0.2.0"
+version = "0.3.0"
 description = "Control a RetroTINK 4K from the MiSTer it is scaling, over USB serial"
 requires-python = ">=3.9"
 dependencies = []
