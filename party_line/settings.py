@@ -196,7 +196,7 @@ def _stranded(link: session.Session, rows: list[catalog.Setting], uncertain: boo
     if uncertain:
         said += f'; may have been written, and not applied: {rows[-1].name}'
     result.data = {'settings': _shown(rows, values)}
-    result.raw = _lines(rows, values)
+    result.raw = [*result.raw, *_lines(rows, values)]
     result.error = {'code': code, 'message': said}
     return result
 

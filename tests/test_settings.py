@@ -289,7 +289,7 @@ def test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_p
     assert (result.ok, _code(result)) == (False, 'refused')
     assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
     assert result.data['settings'] == {BEZEL: 'PVM'}
-    assert result.raw == [f'{BEZEL} = PVM']
+    assert result.raw == ['Bad Command: poke', f'{BEZEL} = PVM']
     assert _words(rt4k) == ['struct', 'poke', 'poke', 'peek'] and 'apply full' not in rt4k.lines
 
 
@@ -350,7 +350,8 @@ def test_the_settings_poked_before_a_failure_are_named_even_if_they_cannot_be_re
     rt4k.replies[f'peek 0x{row.offset:x} 1'] = ['[COM] garbage']
     result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
-    assert result.data['settings'] == {BEZEL: None} and result.raw == [f'{BEZEL} = unreadable']
+    assert result.data['settings'] == {BEZEL: None}
+    assert result.raw == ['Bad Command: poke', f'{BEZEL} = unreadable']
 
 
 def test_a_first_poke_that_fails_has_written_nothing_and_says_only_that(rt4k: FakeRT4K) -> None:
