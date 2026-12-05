@@ -11,6 +11,7 @@ from party_line import api
 from party_line import commands
 from party_line import settings
 from party_line import shot
+from party_line import watch
 
 EXIT_CODES = {
     api.BUSY: 2,
@@ -28,6 +29,9 @@ SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
+WATCH_HELP = (
+    "Load the profile a map names for the MiSTer's running core, now and each time the core changes, until interrupted."
+)
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
 
 
@@ -57,6 +61,15 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     if args.command == 'set':
         return _set(args.plan)
     return _screenshot(args) if args.command == 'shot' or _picture_asked(args) else _plain(args)
+
+
+def _finish(args: argparse.Namespace) -> int:
+    """Run what the parsed arguments ask for, print its result and give the exit code."""
+    if args.command == 'watch':
+        return _watch(args)
+    result = _run(args)
+    _emit(result, args.json)
+    return 0 if result.error is None else EXIT_CODES[result.error['code']]
 
 
 def _plain(args: argparse.Namespace) -> api.Result:
@@ -155,6 +168,14 @@ def _saved(result: api.Result, output: str) -> api.Result:
     return result
 
 
+def _watch(args: argparse.Namespace) -> int:
+    """Run the watcher, which ends only when interrupted, or after one pass with --once."""
+    try:
+        return watch.run(args.once)
+    except KeyboardInterrupt:
+        return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser: a subcommand for every command that may be run, and `status`.
 
@@ -183,6 +204,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('--rm', action='store_true', help='with -o, delete the capture from the card once it is saved')
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')
+    sub = subparsers.add_parser('watch', help=WATCH_HELP, description=WATCH_HELP)
+    sub.add_argument('--once', action='store_true', help='act on the current core and exit')
     return parser
 
 
@@ -193,7 +216,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         argv: The arguments after the program name; None takes them from the process.
 
     Returns:
-        0 on success, else the exit code for the failure's error code (EXIT_CODES); 2 for arguments argparse
+        0 on success (for `watch`, also when interrupted), else the exit code for the failure's error code (EXIT_CODES); 2 for arguments argparse
         rejects.
     """
     parser = build_parser()
@@ -203,6 +226,4 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.plan = _plan(parser, args.words)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
-    result = _run(args)
-    _emit(result, args.json)
-    return 0 if result.error is None else EXIT_CODES[result.error['code']]
+    return _finish(args)
