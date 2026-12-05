@@ -92,6 +92,21 @@ def _busy(found: commands.Data) -> api.Result:
     return api.Result(_NAME, False, error={'code': api.REFUSED, 'message': message})
 
 
+def _pixels(row: bytes, width: int) -> bytes:
+    """The pixel bytes of a row as stored, once its block header and filter byte are known to be what is expected.
+
+    Raises:
+        session.SessionError: If the block is compressed, its length is not one filtered row, its check value is
+            wrong, or the row uses a filter: the pixels would not be the ones stored.
+    """
+    block, length, check, flter = row[0], int.from_bytes(row[1:3], 'little'), int.from_bytes(row[3:5], 'little'), row[5]
+    if block & 0x06 or length != 1 + width * 3 or check != ~length & 0xFFFF or flter != 0:
+        raise session.SessionError(
+            f'a row is not stored as one unfiltered block: block {block:#04x}, length {length}, check {check:#06x}, filter {flter}'
+        )
+    return row[_PIXELS_AT:]
+
+
 def _read(link: session.Session, path: str, header: Header, ranges: list[tuple[int, int]]) -> list[bytes]:
     """Read these ranges of the capture in one stay at the transfer speed, each exactly as long as asked.
 
@@ -373,10 +388,10 @@ def fetch_picture(link: session.Session, path: str, rows: Rows, step: int) -> by
     stride = row_stride(header.width)
     if step == 1:
         band = _read(link, path, header, [(row_offset(header, start) - _PIXELS_AT, (end - start) * stride)])[0]
-        kept = [band[at * stride + _PIXELS_AT : (at + 1) * stride] for at in range(end - start)]
+        kept = [_pixels(band[at * stride : (at + 1) * stride], header.width) for at in range(end - start)]
     else:
-        wanted = [(row_offset(header, y), header.width * 3) for y in range(start, end, step)]
-        kept = [_average(part, step) for part in _read(link, path, header, wanted)]
+        wanted = [(row_offset(header, y) - _PIXELS_AT, stride) for y in range(start, end, step)]
+        kept = [_average(_pixels(part, header.width), step) for part in _read(link, path, header, wanted)]
     return build_png(len(kept[0]) // 3, kept, header.hdr)
 
 
