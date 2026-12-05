@@ -104,6 +104,8 @@ Without `--json` the command prints what the unit said, prefixes removed, a line
 writes the file's bytes to stdout (or to the file `-o` names, printing nothing), and `shot` prints the capture's path,
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
+In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a
+misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written as it is.
 
 `-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
 `invalid_argument` before the lock or the port is touched.
