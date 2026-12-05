@@ -34,6 +34,11 @@ class Setting:
         scale: For a number, what each step of the stored value adds to what is shown.
         unit: For a number, the unit the menu shows after it, if any.
         desc: Where it lives in the menu.
+        minimum: For a number, the least value the menu takes, in the menu's units; None when not known.
+        maximum: For a number, the greatest value the menu takes; None when not known.
+        step: For a number, the step the menu moves in, when it is not the stored step.
+
+    A number is only written when both its minimum and its maximum are known; otherwise it is read-only.
     """
 
     name: str
@@ -44,6 +49,9 @@ class Setting:
     scale: float = 1.0
     unit: str = ''
     desc: str = ''
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+    step: Optional[float] = None
 
 
 SETTINGS = (
@@ -110,6 +118,7 @@ SETTINGS = (
         base=70.0,
         unit='%',
         desc='Advanced -> Advanced CRT Effects -> Bezel Reflection (to 200 % since 1.99.11)',
+        maximum=200.0,
     ),
     Setting(
         'advanced.crt_effects.tube.h_convergence',
@@ -214,6 +223,8 @@ SETTINGS = (
         'i8',
         unit='%',
         desc='Advanced -> Advanced CRT Effects -> Bezel Zoom (-30..+12)',
+        minimum=-30.0,
+        maximum=12.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.extended',
@@ -250,6 +261,7 @@ SETTINGS = (
         base=-1.0,
         unit='%',
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (5 % steps; -1 = style default)',
+        step=5.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.edge_reflect_lr',
@@ -258,6 +270,7 @@ SETTINGS = (
         base=-1.0,
         unit='%',
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (5 % steps; -1 = style default)',
+        step=5.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.tube_corner',
@@ -266,6 +279,7 @@ SETTINGS = (
         base=-1.0,
         unit='px',
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (2 px steps; -1 = style default)',
+        step=2.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.inner_border',
@@ -281,6 +295,7 @@ SETTINGS = (
         'u8',
         base=-1.0,
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (5-unit steps; -1 = style default)',
+        step=5.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.outer_rim',
@@ -303,6 +318,7 @@ SETTINGS = (
         base=-1.0,
         unit='px',
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; -1 = style default)',
+        step=4.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.thickness',
@@ -311,6 +327,7 @@ SETTINGS = (
         base=-1.0,
         unit='px',
         desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (2 px steps; -1 = style default)',
+        step=2.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.corner_dimming',
@@ -353,6 +370,8 @@ SETTINGS = (
         7870,
         'i16',
         desc='Advanced -> Black Frame Insertion -> Rolling BFI -> Motion Clarity (-12..12)',
+        minimum=-12.0,
+        maximum=12.0,
     ),
     Setting('output.input_crop.left_trim', 1300, 'i16', desc='Advanced -> Scaling/Cropping -> Input Crop -> Left Trim'),
     Setting(
@@ -380,6 +399,20 @@ def _bounds(setting: Setting) -> tuple[int, int]:
     size, signed = _FORMATS[setting.fmt]
     bits = 8 * size
     return (-(1 << (bits - 1)), (1 << (bits - 1)) - 1) if signed else (0, (1 << bits) - 1)
+
+
+def _raw(setting: Setting, number: float) -> Optional[int]:
+    """The stored number for a menu value, or None unless it is on the storage grid and the menu's range and steps."""
+    steps = (number - setting.base) / setting.scale
+    raw = round(steps)
+    low, high = _bounds(setting)
+    shown = setting.base + raw * setting.scale
+    step = setting.step or setting.scale
+    least, greatest, _ = limits(setting) or (0.0, 0.0, 0.0)
+    cells = (shown - least) / step
+    slack = _TOLERANCE * max(1.0, step)
+    fits = abs(steps - raw) <= _TOLERANCE and low <= raw <= high and least - slack <= shown <= greatest + slack
+    return raw if fits and abs(cells - round(cells)) <= _TOLERANCE else None
 
 
 def _refusal(setting: Setting, value: str) -> ValidationError:
@@ -442,31 +475,32 @@ def encode(setting: Setting, value: str) -> bytes:
         ValidationError: If the value is too long, is not a label or a finite decimal number, is off the
             setting's grid of steps, or is out of its range.
     """
-    text = value.strip() if len(value) <= MAX_INPUT_CHARS else ''
-    low, high = _bounds(setting)
+    if len(value) > MAX_INPUT_CHARS:
+        raise ValidationError(f'{setting.name}: the value is too long (more than {MAX_INPUT_CHARS} characters)')
+    if not writable(setting):
+        raise ValidationError(f'{setting.name}: its range is not known, so it can be read but not set')
+    text = value.strip()
     if setting.labels is not None:
         found = [raw for raw, label in setting.labels.items() if label.lower() == text.lower()]
         raw = found[0] if found else None
-    elif _NUMBER.fullmatch(text):
-        steps = (float(text) - setting.base) / setting.scale
-        raw = round(steps) if abs(steps - round(steps)) <= _TOLERANCE else None
     else:
-        raw = None
-    if raw is None or not low <= raw <= high:
+        raw = _raw(setting, float(text)) if _NUMBER.fullmatch(text) else None
+    if raw is None:
         raise _refusal(setting, value)
     return raw.to_bytes(width(setting), 'little', signed=_FORMATS[setting.fmt][1])
 
 
 def limits(setting: Setting) -> Optional[tuple[float, float, float]]:
-    """The least and greatest value a number can be shown as, and the step between values; None for a choice."""
+    """The least and greatest value a number takes and the step between values; None for a choice.
+
+    The menu's own range and step where they are known, else what the storage format could hold.
+    """
     if setting.labels is not None:
         return None
     low, high = _bounds(setting)
-    return (
-        round(setting.base + low * setting.scale, 6),
-        round(setting.base + high * setting.scale, 6),
-        round(setting.scale, 6),
-    )
+    least = setting.base + low * setting.scale if setting.minimum is None else setting.minimum
+    greatest = setting.base + high * setting.scale if setting.maximum is None else setting.maximum
+    return round(least, 6), round(greatest, 6), round(setting.step or setting.scale, 6)
 
 
 def lookup(name: str) -> Setting:
@@ -498,3 +532,8 @@ def lookup(name: str) -> Setting:
 def width(setting: Setting) -> int:
     """How many bytes the setting takes in the block."""
     return _FORMATS[setting.fmt][0]
+
+
+def writable(setting: Setting) -> bool:
+    """Whether the setting can be set: a choice, or a number whose range the menu is known to limit."""
+    return setting.labels is not None or (setting.minimum is not None and setting.maximum is not None)

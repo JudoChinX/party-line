@@ -132,7 +132,7 @@ _driven = {
     'status': [],
     'set': ['get', 'bezel.style'],
 }
-_also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'vertical_bow', '55'], ['set', 'get', 'vertical_bow']]
+_also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'], ['set', 'get', 'bezel.zoom']]
 
 
 def test_every_subcommand_is_driven_below() -> None:

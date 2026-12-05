@@ -15,7 +15,7 @@ from party_line import settings
 from tests.fake_rt4k import FakeRT4K
 
 BEZEL = 'advanced.crt_effects.bezel.style'
-BOW = 'advanced.crt_effects.tube.vertical_bow'
+BOW = 'advanced.crt_effects.bezel.zoom'
 STRUCT = '[COM] struct size=22876 poke_limit=22504 pad0=9696 ver=109'
 STRUCT_MOVED = '[COM] struct size=22876 poke_limit=22504 pad0=9692 ver=109'
 
@@ -59,19 +59,20 @@ def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
         'step': 0.001,
         'unit': 'px',
         'desc': entry['desc'],
+        'writable': False,
     }
     line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.tube.h_convergence'))
-    assert '-32.768 to 32.767, step 0.001 px' in line and line.endswith(entry['desc'])
+    assert '-32.768 to 32.767, step 0.001 px' in line and line.endswith('(read-only: its range is not known)')
 
 
 def test_a_read_gives_the_settings_values_by_name(rt4k: FakeRT4K) -> None:
     """Short names are accepted; the result is keyed by full name, in the order asked, with one line each."""
     _store(rt4k, BEZEL, 5)
     _store(rt4k, BOW, -5)
-    result = settings.read(['vertical_bow', 'bezel.style'], 1.0)
+    result = settings.read(['bezel.zoom', 'bezel.style'], 1.0)
     assert (result.command, result.ok, result.error) == ('set get', True, None)
-    assert result.data == {'settings': {BOW: '55', BEZEL: 'PVM'}}
-    assert result.raw == [f'{BOW} = 55', f'{BEZEL} = PVM']
+    assert result.data == {'settings': {BOW: '-5', BEZEL: 'PVM'}}
+    assert result.raw == [f'{BOW} = -5', f'{BEZEL} = PVM']
     assert _words(rt4k) == ['struct', 'peek', 'peek']
     assert port.lock_holder() is None
 
@@ -174,16 +175,16 @@ def _code(result: api.Result) -> Any:
 def test_a_write_pokes_applies_and_reads_back_in_that_order(rt4k: FakeRT4K) -> None:
     """The wire order is struct, a poke for each pair, one apply, a peek for each pair; the block holds the bytes."""
     bezel, bow = catalog.lookup(BEZEL), catalog.lookup(BOW)
-    result = settings.write([('bezel.style', 'pvm'), ('vertical_bow', '55')], 1.0)
+    result = settings.write([('bezel.style', 'pvm'), ('bezel.zoom', '-5')], 1.0)
     assert (result.command, result.ok, result.error) == ('set', True, None)
-    assert result.data == {'settings': {BEZEL: 'PVM', BOW: '55'}}
-    assert result.raw == [f'{BEZEL} = PVM', f'{BOW} = 55']
+    assert result.data == {'settings': {BEZEL: 'PVM', BOW: '-5'}}
+    assert result.raw == [f'{BEZEL} = PVM', f'{BOW} = -5']
     assert _words(rt4k) == ['struct', 'poke', 'poke', 'apply', 'peek', 'peek']
     assert [line for line in rt4k.lines if line.startswith(('poke', 'peek'))] == [
         f'poke 0x{bezel.offset:x} 05',
-        f'poke 0x{bow.offset:x} {(-5).to_bytes(2, "little", signed=True).hex()}',
+        f'poke 0x{bow.offset:x} {(-5).to_bytes(1, "little", signed=True).hex()}',
         f'peek 0x{bezel.offset:x} 1',
-        f'peek 0x{bow.offset:x} 2',
+        f'peek 0x{bow.offset:x} 1',
     ]
     assert rt4k.block[bezel.offset] == 5
     assert port.lock_holder() is None
@@ -192,10 +193,10 @@ def test_a_write_pokes_applies_and_reads_back_in_that_order(rt4k: FakeRT4K) -> N
 def test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings(rt4k: FakeRT4K) -> None:
     """The read-back is the check: a unit that says ok and keeps nothing fails, and says what it holds."""
     rt4k.faults.poke_sticks = False
-    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.ok, _code(result)) == (False, 'verify_failed')
     assert (result.error or {})['message'] == f'the unit did not keep: {BEZEL}, {BOW}'
-    assert result.data == {'settings': {BEZEL: 'Off', BOW: '60'}}
+    assert result.data == {'settings': {BEZEL: 'Off', BOW: '0'}}
     assert _words(rt4k) == ['struct', 'poke', 'poke', 'apply', 'peek', 'peek']
 
 
@@ -203,7 +204,7 @@ def test_only_the_settings_that_did_not_stick_are_named(rt4k: FakeRT4K) -> None:
     """A setting already at the value written is kept; the one that is not is named alone."""
     _store(rt4k, BEZEL, 5)
     rt4k.faults.poke_sticks = False
-    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.error or {})['message'] == f'the unit did not keep: {BOW}'
 
 
@@ -219,7 +220,8 @@ def test_a_garbled_read_back_is_verify_failed_never_an_exception(rt4k: FakeRT4K)
 
 _nothing_sent = {
     'an_invalid_second_value': [(BEZEL, 'PVM'), (BOW, 'abc')],
-    'an_out_of_range_second_value': [(BEZEL, 'PVM'), (BOW, '99999')],
+    'an_out_of_range_second_value': [(BEZEL, 'PVM'), (BOW, '13')],
+    'a_read_only_number': [(BEZEL, 'PVM'), ('vertical_bow', '55')],
     'an_unknown_second_name': [(BEZEL, 'PVM'), ('nonsense', '1')],
     'an_ambiguous_name': [(BEZEL, 'PVM'), ('advanced', '1')],
     'a_label_for_a_number': [(BOW, 'PVM')],
@@ -259,8 +261,8 @@ def test_a_write_past_the_layouts_poke_limit_pokes_nothing(rt4k: FakeRT4K, monke
 def test_a_refused_poke_ends_the_write_before_apply(rt4k: FakeRT4K) -> None:
     """The unit's refusal is `refused`, and nothing is applied or read back."""
     row = catalog.lookup(BOW)
-    rt4k.replies[f'poke 0x{row.offset:x} {(-5).to_bytes(2, "little", signed=True).hex()}'] = ['[COM] Bad Command: poke']
-    result = settings.write([(BEZEL, 'PVM'), (BOW, '55')], 1.0)
+    rt4k.replies[f'poke 0x{row.offset:x} {(-5).to_bytes(1, "little", signed=True).hex()}'] = ['[COM] Bad Command: poke']
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.ok, _code(result)) == (False, 'refused')
     assert _words(rt4k) == ['struct', 'poke', 'poke'] and 'apply full' not in rt4k.lines
 
@@ -287,3 +289,10 @@ def test_a_write_when_the_unit_goes_away_is_an_io_result(rt4k: FakeRT4K) -> None
     result = settings.write([(BEZEL, 'PVM')], 1.0)
     assert (result.ok, _code(result)) == (False, 'io')
     assert port.lock_holder() is None
+
+
+def test_the_listing_marks_what_can_be_set() -> None:
+    """A choice and a number with a known range are writable; the rest are marked read-only."""
+    rows = settings.listing().data['settings']
+    assert rows[BEZEL]['writable'] and rows[BOW]['writable'] and not rows['output.input_crop.left_trim']['writable']
+    assert (rows[BOW]['minimum'], rows[BOW]['maximum'], rows[BOW]['step']) == (-30.0, 12.0, 1.0)
