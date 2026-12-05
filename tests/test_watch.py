@@ -312,3 +312,21 @@ def test_the_command_line_exits_zero_when_interrupted(monkeypatch: pytest.Monkey
 
     monkeypatch.setattr(watch, 'run', interrupted)
     assert cli.main(['watch']) == 0
+
+
+def test_a_log_past_its_limit_starts_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once the file is over LOG_MAX it is emptied, and the line that found it so is the first of the new one."""
+    monkeypatch.setattr(watch, 'LOG_MAX', 200)
+    for number in range(40):
+        watch.load_map(f'{watch.MAP}.{number}')
+        assert os.path.getsize(watch.LOG) <= 200 + 300
+    lines = logged()
+    assert 0 < len(lines) < 40 and '.39' in lines[-1]
+
+
+def test_a_log_at_its_limit_is_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A log that is no larger than LOG_MAX keeps what it has."""
+    watch.load_map(watch.MAP)
+    monkeypatch.setattr(watch, 'LOG_MAX', os.path.getsize(watch.LOG))
+    watch.load_map(watch.MAP)
+    assert len(logged()) == 2
