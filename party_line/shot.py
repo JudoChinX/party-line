@@ -197,7 +197,7 @@ def _finished(link: session.Session, path: str, taken: commands.Data, keep: _Kee
         raise session.SessionError(f'the unit lost {status["lost"]} rows of the capture')
     if keep.out is not None:
         api.save(keep.out, fetch_picture(link, path, keep.rows, keep.step))
-    failed = _removed(link, path) if keep.remove else None
+    failed = _removed(link, path, keep.out) if keep.remove else None
     data = {
         'path': path,
         'width': taken['width'],
@@ -235,8 +235,14 @@ def _now() -> float:
     return time.monotonic()
 
 
-def _removed(link: session.Session, path: str) -> Optional[Exception]:
-    """Delete the capture from the card; what went wrong, if anything did."""
+def _removed(link: session.Session, path: str, saved: Optional[str]) -> Optional[Exception]:
+    """Delete the capture from the card, once its picture is saved; what went wrong, if anything did.
+
+    Raises:
+        ValueError: If there is no saved picture: nothing is sent, as the capture may be the only copy.
+    """
+    if saved is None:
+        raise ValueError('the capture is not removed unless its picture was saved')
     try:
         link.send(commands.BY_NAME['rm'], path)
     except _FAILURES as error:
