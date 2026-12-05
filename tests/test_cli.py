@@ -382,6 +382,15 @@ def test_a_save_that_fails_is_io_and_leaves_the_old_file(
     assert os.listdir(folder) == ['out.bin']
 
 
+def test_a_save_that_fails_keeps_the_warning_and_the_reply_of_the_result(folder: Path) -> None:
+    """What the unit said and what the port warned of are still true when only the disk failed."""
+    saved = getattr(cli, '_saved')
+    result = api.Result('get', True, raw=['ready'], warning='the udev rule is not active', content=b'x')
+    failed = saved(result, str(folder / 'missing' / 'out.bin'))
+    assert (failed.ok, failed.raw, failed.warning) == (False, ['ready'], 'the udev rule is not active')
+    assert failed.error is not None and failed.error['code'] == api.IO
+
+
 def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
     """Other commands have nothing to save."""
     assert cli.main(['ver', '-o', 'x']) == 2
