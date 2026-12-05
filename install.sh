@@ -135,7 +135,7 @@ uninstall() {
 }
 
 install_files() {
-    mkdir -p "$DEST/party_line" "$FAT/linux"
+    mkdir -p "$DEST/party_line"
     for f in "$HERE"/party_line/*.py; do
         cp "$f" "$DEST/party_line/"
     done
@@ -153,8 +153,8 @@ install_files() {
     fi
 }
 
-# Build the whole new user-startup.sh in TMP1 and move it into place once.
-install_startup() {
+# Build the whole new user-startup.sh in TMP1; nothing else is touched.
+build_startup() {
     if [ -f "$STARTUP" ]; then
         strip_into "$STARTUP" "$TMP2"
     else
@@ -172,7 +172,6 @@ install_startup() {
         [ -z "$(tail -c 1 "$TMP1")" ] || printf '\n' >>"$TMP1"
         cat "$HERE/mister/user-startup.watch.sh" >>"$TMP1"
     fi
-    replace_startup "$TMP1"
 }
 
 go_live() {
@@ -213,8 +212,10 @@ fi
 { [ -d "$HERE/party_line" ] && [ -f "$HERE/mister/rt4k" ]; } || fail "run this from a copy of the party-line repository"
 [ "$LIVE" -eq 0 ] || command -v python3 >/dev/null 2>&1 || fail "python3 not found"
 
+mkdir -p "$FAT/linux"
+build_startup
 install_files
-install_startup
+replace_startup "$TMP1"
 echo "installed to $DEST"
 echo "user-startup.sh updated"
 [ ! -e "$BACKUP" ] || echo "the original is in $BACKUP"

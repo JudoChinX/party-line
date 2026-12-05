@@ -386,3 +386,21 @@ def test_a_marker_with_two_carriage_returns_is_an_ordinary_line(install: Install
     (card / 'linux' / 'user-startup.sh').write_bytes(original.replace(UDEV_CLOSE.encode(), b'tail text'))
     assert install('--uninstall').returncode == 0
     assert startup_bytes(card) == original.replace(UDEV_CLOSE.encode(), b'tail text')
+
+
+def test_a_refusal_leaves_the_install_folder_alone(install: Install, card: Path) -> None:
+    """Nothing is copied before user-startup.sh is accepted: no folder on a first run, no changed file on an upgrade."""
+    broken = ('#!/bin/sh\n' + UDEV_OPEN + '\nnever closed\n').encode()
+    (card / 'linux' / 'user-startup.sh').write_bytes(broken)
+    assert install('--with-watcher').returncode != 0
+    assert not (card / 'party-line').exists()
+    (card / 'linux' / 'user-startup.sh').write_bytes(STOCK.encode())
+    assert install('--with-watcher').returncode == 0
+    before = {path: path.read_bytes() for path in (card / 'party-line').rglob('*') if path.is_file()}
+    (card / 'party-line' / 'rt4k').write_bytes(b'sentinel')
+    before[card / 'party-line' / 'rt4k'] = b'sentinel'
+    (card / 'party-line' / 'dv1-map.ini').unlink()
+    (card / 'linux' / 'user-startup.sh').write_bytes(broken)
+    assert install('--with-watcher').returncode != 0
+    after = {path: path.read_bytes() for path in (card / 'party-line').rglob('*') if path.is_file()}
+    assert after == {path: data for path, data in before.items() if path.name != 'dv1-map.ini'}
