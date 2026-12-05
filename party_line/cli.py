@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 from typing import Any
 from typing import Optional
@@ -62,6 +63,22 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     if args.command == 'set':
         return _set(args.plan)
     return _screenshot(args) if args.command == 'shot' or _picture_asked(args) else _plain(args)
+
+
+def _exit_code(args: argparse.Namespace) -> int:
+    """Run the command and flush its output, turning Ctrl-C into 130 and a reader that has gone into 1."""
+    try:
+        code = _finish(args)
+        sys.stdout.flush()
+    except KeyboardInterrupt:
+        code = 130
+    except BrokenPipeError:
+        # What is still buffered must not fail again when the interpreter flushes it on the way out.
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, sys.stdout.fileno())
+        os.close(null)
+        code = 1
+    return code
 
 
 def _finish(args: argparse.Namespace) -> int:
@@ -218,8 +235,9 @@ def main(argv: Optional[list[str]] = None) -> int:
         argv: The arguments after the program name; None takes them from the process.
 
     Returns:
-        0 on success (for `watch`, also when interrupted), else the exit code for the failure's error code (EXIT_CODES); 2 for arguments argparse
-        rejects.
+        0 on success (for `watch`, also when interrupted), else the exit code for the failure's error code
+        (EXIT_CODES); 2 for arguments argparse rejects; 130 when interrupted; 1 when whatever reads the output
+        has gone away.
     """
     parser = build_parser()
     try:
@@ -228,4 +246,4 @@ def main(argv: Optional[list[str]] = None) -> int:
             args.plan = _plan(parser, args.words)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
-    return _finish(args)
+    return _exit_code(args)
