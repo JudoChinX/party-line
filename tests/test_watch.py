@@ -106,6 +106,18 @@ def test_a_huge_map_of_junk_cannot_fill_the_log() -> None:
     assert any('20000 lines skipped' in line and 'first at line 3' in line for line in logged())
 
 
+def test_one_skipped_line_is_said_in_the_singular() -> None:
+    """The count agrees with its noun."""
+    watch.load_map(write_map(b'[cores]\nA = DV1/a.rt4\njunk line\n'))
+    assert any('1 line skipped' in line and 'lines' not in line for line in logged())
+
+
+def test_control_characters_never_reach_the_log() -> None:
+    """A core or section name can carry anything: NUL, escape and delete become question marks."""
+    getattr(watch, '_log')('core a\x00b\x1b[31m\x7fc\td\r\ne')
+    assert logged() == ['core a?b?[31m?c?d e']
+
+
 def test_one_line_of_the_log_has_a_limit() -> None:
     """A 10,000-character bad path is cut to LOG_LINE_MAX characters, with a marker, and is still one line."""
     watch.load_map(write_map(b'[cores]\nB = ' + b'x' * 10000 + b'\n'))

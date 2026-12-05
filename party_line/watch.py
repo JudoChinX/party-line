@@ -61,11 +61,13 @@ def _core() -> tuple[Optional[str], str]:
 def _log(line: str) -> None:
     """Append one line to the log, made if need be; a log that cannot be written is carried on without.
 
-    Any line break in the text becomes a space, so an event is always one line, and a line longer than
+    Any line break in the text becomes a space, so an event is always one line, any other control character
+    (below 0x20, or 0x7F) becomes `?`, so a name cannot steer a terminal that shows the log, and a line longer than
     LOG_LINE_MAX characters is cut there, ending in `\u2026`. A log that has passed LOG_MAX is emptied first; with
     the cap on each line, it never grows without bound.
     """
     line = ' '.join(line.splitlines())
+    line = ''.join('?' if ord(char) < 0x20 or char == '\x7f' else char for char in line)
     if len(line) > LOG_LINE_MAX:
         line = line[: LOG_LINE_MAX - 1] + '\u2026'
     try:
@@ -101,7 +103,8 @@ def _parsed(path: str) -> Optional[configparser.ConfigParser]:
         if isinstance(error, configparser.MissingSectionHeaderError):
             unreadable = str(error)
         else:
-            _log(f'map: {len(error.errors)} lines skipped, first at line {error.errors[0][0]}')
+            count = len(error.errors)
+            _log(f'map: {count} line{"" if count == 1 else "s"} skipped, first at line {error.errors[0][0]}')
     except (OSError, UnicodeError, configparser.Error) as error:
         unreadable = str(error)
     if unreadable:
