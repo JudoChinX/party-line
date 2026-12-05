@@ -24,7 +24,7 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 - `shot`: have the unit take a screenshot of its input or output (firmware 1.99.9 or later), fetch it, a band of its
   rows or a scaled-down copy, and with `--rm` remove it from the card afterwards.
 - `get` of a file in acknowledged windows of 262,144 bytes, each checked against the unit's SHA-256 and tried up to
-  4 times, up to 64 MiB.
+  4 times, up to 64 MiB. `-o` replaces only a regular file or a new name, never a device, FIFO or symlink.
 - `watch`: load the profile a map names for the running core, now and each time the core changes. It reads
   `/tmp/CORENAME` twice a second and does not need `inotifywait`. The map is `dv1-map.ini`, an INI file; its log is
   `/tmp/party-line/watch.log`.

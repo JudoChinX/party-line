@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 from typing import Any
 from typing import Callable
@@ -632,6 +633,21 @@ def test_check_output_refuses_what_could_not_be_written(folder: Path, monkeypatc
     monkeypatch.setattr(os, 'access', lambda _path, _mode: False)
     with pytest.raises(commands.ValidationError, match='cannot be written'):
         api.check_output(str(folder / 'other.bin'))
+
+
+def test_check_output_refuses_a_target_that_is_not_a_regular_file(folder: Path) -> None:
+    """A FIFO, a symlink (even to a file) and a character device are never replaced by a download."""
+    fifo = folder / 'fifo'
+    os.mkfifo(fifo)
+    real = folder / 'real.bin'
+    real.write_bytes(b'x')
+    link = folder / 'link.bin'
+    link.symlink_to(real)
+    for path in (str(fifo), str(link), '/dev/null'):
+        with pytest.raises(commands.ValidationError, match='not a regular file'):
+            api.check_output(path)
+    assert stat.S_ISCHR(os.stat('/dev/null').st_mode)
+    assert real.read_bytes() == b'x'
 
 
 def test_a_temporary_file_that_cannot_be_removed_does_not_hide_the_failure(

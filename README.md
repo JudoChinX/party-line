@@ -120,6 +120,10 @@ It needs firmware **1.99.9 or later**. The capture is an uncompressed PNG on the
 1920x1080 and 24,896,239 at 4K HDR. A 262,144-byte window takes about 6.6 s, so a whole 4K capture takes roughly **ten
 minutes**.
 
+`-o FILE` writes the file beside itself first and renames it into place, so a failed transfer leaves an old `FILE`
+alone. It replaces only a regular file or a name that is not yet there: a device such as `/dev/null`, a FIFO or a
+symlink is refused with `invalid_argument` before the port is opened.
+
 `--rows A:B` fetches only rows A up to B, and `--step N` a copy scaled down by N, built from only the rows it needs; both
 need `-o`. `rt4k get '/screenshots/snap 0.png' -o part.png --rows 0:100` does the same to a capture already on the card.
 Without `--rm` the capture stays on the card; with it, `shot` deletes that capture once your picture is saved

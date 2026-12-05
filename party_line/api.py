@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
@@ -230,11 +231,14 @@ def check_output(path: str) -> None:
 
     Raises:
         commands.ValidationError: If the path is empty or a folder, its folder is not there or cannot be
-            written to, or the name the download would be written under first is already taken.
+            written to, it exists and is not a regular file (a device, a FIFO or a symlink is never replaced),
+            or the name the download would be written under first is already taken.
     """
     folder = os.path.dirname(path) or '.'
     if not path or os.path.isdir(path):
         raise commands.ValidationError(f'not a file to write: {path!r}')
+    if os.path.lexists(path) and not stat.S_ISREG(os.lstat(path).st_mode):
+        raise commands.ValidationError(f'not a regular file, so it will not be replaced: {path}')
     if not os.path.isdir(folder) or not os.access(folder, os.W_OK):
         raise commands.ValidationError(f'the folder is not there or cannot be written to: {folder}')
     if os.path.lexists(_part(path)):
