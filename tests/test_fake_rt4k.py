@@ -44,12 +44,20 @@ def _read(fd: int, count: int) -> bytes:
     return data
 
 
-def _wait(condition: Callable[[], bool]) -> None:
-    """Wait for the fake's responder thread to have seen something."""
-    deadline = time.monotonic() + TIMEOUT_S
+def _wait(condition: Callable[[], bool], timeout_s: float = TIMEOUT_S) -> None:
+    """Wait for the fake's responder thread to have seen something; a condition that never comes true fails the test."""
+    deadline = time.monotonic() + timeout_s
     while not condition() and time.monotonic() < deadline:
         time.sleep(0.005)
-    assert condition()
+    if not condition():
+        raise AssertionError(f'the condition did not come true within {timeout_s:g} s')
+
+
+def test_wait_fails_loudly_when_the_condition_never_comes_true() -> None:
+    """A timeout is an error with a message, never a silent return."""
+    with pytest.raises(AssertionError, match='did not come true'):
+        _wait(lambda: False, 0.05)
+    _wait(lambda: True, 0.05)
 
 
 def _recorded(name: str, skip: int = 0) -> bytes:
