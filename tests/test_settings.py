@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from typing import Optional
 
 import pytest
 
@@ -359,3 +360,31 @@ def test_a_read_back_that_raises_is_still_named(rt4k: FakeRT4K, monkeypatch: pyt
     result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
     assert result.data['settings'] == {BEZEL: None}
+
+
+_acknowledged = {
+    'the_wrong_count': ('[COM] poke ok 2 @ 9653', 'verify_failed'),
+    'the_wrong_offset': ('[COM] poke ok 1 @ 9654', 'verify_failed'),
+    'the_right_ones': ('[COM] poke ok 1 @ 9653', None),
+    'the_right_ones_and_more': ('[COM] poke ok 1 @ 9653 crc 00', None),
+    'a_bare_ok': ('[COM] poke ok', None),
+    'another_ending': ('[COM] poke ok done', None),
+}
+
+
+@pytest.mark.parametrize('case', _acknowledged.values(), ids=list(_acknowledged))
+def test_a_poke_acknowledged_with_other_bytes_than_were_sent_is_verify_failed(
+    rt4k: FakeRT4K, case: tuple[str, Optional[str]]
+) -> None:
+    """Where the reply says how many bytes at what offset, they must be the ones sent; no apply follows a mismatch."""
+    reply, code = case
+    row = catalog.lookup(BEZEL)
+    assert row.offset == 9653
+    rt4k.replies[f'poke 0x{row.offset:x} 05'] = [reply]
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    if code is not None:
+        assert _code(result) == code
+        assert BEZEL in (result.error or {})['message'] and 'apply full' not in rt4k.lines
+        assert list(result.data['settings']) == [BEZEL]
+    else:
+        assert 'apply full' in rt4k.lines
