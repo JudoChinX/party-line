@@ -238,12 +238,14 @@ the watcher does not wait. There is no way to skip it from the command line or t
 **5. Device bytes are untrusted.** Every reply and every transfer has a deadline and a size cap; every count is
 bounded by the data it describes; parsers are linear in their input; and `api.run` never raises for anything the
 device or the user can send. The limits are: a reply 30 s and 1,024 lines, a line 4,096 bytes, a window 262,144 bytes,
-30 s and a stop after 2 s without a byte, 4 attempts per window, a file 64 MiB, a menu 256 rows, a number 9 digits, 16,384 ranges.
+30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256 rows, a number 9 digits, 16,384 ranges.
 - `test_a_babbling_unit_is_cut_off_by_the_line_cap`, `test_a_babbling_unit_is_cut_off_by_the_clock` and
   `test_a_line_that_is_far_too_long_is_an_error`.
 - `test_a_unit_that_stops_sending_is_an_error`, `test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline`
   and `test_a_unit_that_sends_more_than_a_window_is_cut_off`.
 - `test_a_file_over_the_cap_is_refused_before_any_data` and `test_a_window_that_keeps_failing_gives_up_after_four_attempts`.
+- `test_a_unit_that_serves_one_byte_windows_fails_the_read`, `test_a_unit_that_serves_4096_byte_windows_is_read_whole`
+  and `test_a_range_never_takes_more_windows_than_its_length_needs`.
 - `test_osd_has_at_most_256_rows`, `test_parse_fields_is_linear_on_a_long_line`,
   `test_decoder_is_linear_on_a_long_run_of_magic_bytes` and `test_decoder_is_linear_on_many_frames_in_one_read`.
 - `test_every_failure_is_a_result_and_leaves_nothing_behind` runs a unit that is unplugged, silent, too old, babbling,

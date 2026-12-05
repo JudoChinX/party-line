@@ -94,6 +94,8 @@ class Faults:
         babble: When true the unit answers any line with an endless stream of lines.
         claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer).
         window_offset: When set, a ranged `get`'s ready line says the window starts here.
+        window_size: When set, a ranged `get` serves this many bytes in a window (fewer at the end of the file),
+            whatever length it was asked for.
         stall_after: When set, the next transfer stops sending after this many frames, once.
         corrupt_sha: How many of the next transfers end with a digest that does not match their data.
         bad_nonce: When set, a ready line carries this text as its nonce, or none at all when it is empty, while
@@ -101,7 +103,6 @@ class Faults:
         seq_gap: When true the second frame of a transfer carries a sequence number one too high.
         bad_crc: When true the second frame of a transfer has a damaged checksum.
         trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
-        ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
         short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
         snap: How the unit's captures go; see `Snap`.
@@ -114,13 +115,13 @@ class Faults:
     babble: bool = False
     claim_total: Optional[int] = None
     window_offset: Optional[int] = None
+    window_size: Optional[int] = None
     stall_after: Optional[int] = None
     corrupt_sha: int = 0
     bad_nonce: Optional[str] = None
     seq_gap: bool = False
     bad_crc: bool = False
     trickle: bool = False
-    ignore_length: bool = False
     short_echo: bool = False
     eio: bool = False
     snap: Snap = field(default_factory=Snap)
@@ -407,7 +408,8 @@ class FakeRT4K:
         """Answer a ranged `get` from the files: one window, or the unit's error for a file that is not there."""
         if path in self.files:
             content = self.files[path]
-            data = content[offset:] if self.faults.ignore_length else content[offset : offset + length]
+            size = length if self.faults.window_size is None else self.faults.window_size
+            data = content[offset : offset + size]
             said = offset if self.faults.window_offset is None else self.faults.window_offset
             total = len(content) if self.faults.claim_total is None else self.faults.claim_total
             ready = f'{PREFIX}get ready off={said} len={len(data)} total={total} nonce=0x{NONCE:04X}'

@@ -143,7 +143,9 @@ The unit answers a window with a ready line carrying `off`, `len`, `total` (the 
 the frames of that window. The package asks for 262,144 bytes at a time (128 data frames of 2,048). The first
 window says how long the file is; the read goes on until the end of the range or of the file. A file whose `total`
 is over 64 MiB is refused before any data is taken, with an abort. A window must start where it was asked to and
-have the length it says, and it may not be empty before the end of the range. A file that is not there is answered
+have the length it says, and it may not be empty before the end of the range, nor shorter than one frame (2,048 bytes) unless it is the last
+of the range (a unit that caps its windows below 262,144 bytes but not below 2,048 still works). A range is read in at
+most ceil(length / 2,048) + 1 windows. A file that is not there is answered
 `get err: cannot open <path>` (not recorded on 1.99.21).
 
 Why windows. A transfer that stalls or arrives damaged would otherwise cost the whole file: with windows the
