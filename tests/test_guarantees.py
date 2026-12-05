@@ -13,6 +13,7 @@ from party_line import cli
 from party_line import commands
 from party_line import port
 from party_line import rtl1
+from party_line import watch
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
 
@@ -132,6 +133,7 @@ _driven = {
     'status': [],
     'shot': ['output'],
     'set': ['get', 'bezel.style'],
+    'watch': ['--once'],
 }
 _also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'], ['set', 'get', 'bezel.zoom']]
 
@@ -141,8 +143,15 @@ def test_every_subcommand_is_driven_below() -> None:
     assert set(_driven) == subcommands()
 
 
-def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: Path) -> None:
+def test_only_audited_words_and_frames_reach_the_unit(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Guarantee 2 and 3: the first word of every line sent is a wire word, and frames are acknowledgements or aborts."""
+    (tmp_path / 'CORENAME').write_text('SNES', encoding='ascii')
+    (tmp_path / 'map.ini').write_text('[cores]\nSNES = DV1/MENU.rt4\n', encoding='ascii')
+    monkeypatch.setattr(watch, 'CORENAME', str(tmp_path / 'CORENAME'))
+    monkeypatch.setattr(watch, 'MAP', str(tmp_path / 'map.ini'))
+    monkeypatch.setattr(watch, 'LOG', str(tmp_path / 'logs' / 'watch.log'))
     rt4k.replies['ls /'] = [line for line in rt4k.replies['ls /'] if 'baud' not in line]
     rt4k.files[MENU] = bytes(range(256)) * 12
     rt4k.faults.stall_after = 1

@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import os
+import re
 from pathlib import Path
+from typing import Callable
+from typing import Optional
 
 import pytest
 
+from party_line import api
+from party_line import cli
+from party_line import port
 from party_line import watch
+from tests.fake_rt4k import FakeRT4K
 
 
 @pytest.fixture(name='paths', autouse=True)
@@ -86,3 +94,221 @@ def test_a_log_that_cannot_be_written_is_carried_on_without(paths: Path) -> None
     """A file where the log's folder should be does not stop the map loading."""
     (paths / 'party-line').write_text('in the way', encoding='ascii')
     assert not watch.load_map(str(paths / 'nope.ini'))
+
+
+class Stop(Exception):
+    """Ends a loop the test scripted."""
+
+
+def scripted(*contents: Optional[str]) -> Callable[[float], None]:
+    """A sleep that costs no time: each call sets the core file to the next content (None deletes it), then Stop."""
+    steps = list(contents)
+
+    def sleep(seconds: float) -> None:
+        assert seconds == watch.POLL_S
+        if not steps:
+            raise Stop
+        step = steps.pop(0)
+        if step is None:
+            os.unlink(watch.CORENAME)
+        else:
+            set_core(step)
+
+    return sleep
+
+
+def set_core(text: str) -> None:
+    """Write the core file as the MiSTer does."""
+    with open(watch.CORENAME, 'w', encoding='utf-8') as handle:
+        handle.write(text)
+
+
+def accepts(rt4k: FakeRT4K, *profiles: str) -> None:
+    """Make the unit answer these profile loads with ok."""
+    for profile in profiles:
+        rt4k.replies[f'prof load {profile}'] = ['[COM] prof load ok']
+
+
+def loads(rt4k: FakeRT4K) -> list[str]:
+    """The profiles the unit was asked to load, in order."""
+    return [line for line in rt4k.lines if line.startswith('prof load ')]
+
+
+def hold_lock() -> None:
+    """Make the port lock look held by this process's parent."""
+    os.mkdir(port.LOCK)
+    with open(os.path.join(port.LOCK, 'pid'), 'w', encoding='ascii') as handle:
+        handle.write(str(os.getppid()))
+
+
+def fail_with(code: str) -> Callable[..., api.Result]:
+    """An `api.run` that fails with this code."""
+
+    def fake(name: str, *_args: object, **_kwargs: object) -> api.Result:
+        return api.Result(name, False, error={'code': code, 'message': 'no'})
+
+    return fake
+
+
+def test_a_mapped_core_is_loaded_at_start_and_on_each_change(rt4k: FakeRT4K) -> None:
+    """The core present at start is acted on; a change is; a rewrite with the same content is not."""
+    accepts(rt4k, 'DV1/SNES.rt4', 'DV1/NES.rt4')
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('SNES\n', 'SNES', 'NES', 'NES\n', 'SNES'))
+    assert loads(rt4k) == ['prof load DV1/SNES.rt4', 'prof load DV1/NES.rt4', 'prof load DV1/SNES.rt4']
+    assert logged() == ['SNES -> DV1/SNES.rt4: ok', 'NES -> DV1/NES.rt4: ok', 'SNES -> DV1/SNES.rt4: ok']
+
+
+def test_every_line_has_an_iso_time_in_utc() -> None:
+    """A log line starts with the time, to the second, in UTC."""
+    watch.load_map(str(Path(watch.MAP).parent / 'nope.ini'))
+    with open(watch.LOG, encoding='utf-8') as handle:
+        assert re.match(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ map: ', handle.read())
+
+
+def test_an_unmapped_core_is_not_acted_on_or_logged(rt4k: FakeRT4K) -> None:
+    """The menu and cores with no entry cost nothing."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    set_core('MENU')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('Genesis'))
+    assert not loads(rt4k) and not logged()
+
+
+def test_a_name_with_spaces_and_colons_is_matched(rt4k: FakeRT4K) -> None:
+    """The map's key and the core file's content are compared as written."""
+    write_map(b'[cores]\nSonic Mania (4:3) = DV1/x.rt4\n')
+    set_core('Sonic Mania (4:3)')
+    assert watch.run(once=True) == 0
+    assert loads(rt4k) == ['prof load DV1/x.rt4']
+
+
+def test_a_busy_port_is_logged_and_not_retried(rt4k: FakeRT4K) -> None:
+    """With another tool on the port the load is `busy`, once; it is tried again only when the core changes."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
+    hold_lock()
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('SNES', 'SNES', 'NES'))
+    assert logged() == ['SNES -> DV1/SNES.rt4: busy', 'NES -> DV1/NES.rt4: busy']
+    assert not rt4k.lines
+
+
+@pytest.mark.parametrize('code', ['io', 'no_reply', 'refused', 'not_found', 'invalid_argument', 'protocol'])
+def test_any_failure_code_is_logged(code: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Whatever the code, the loop goes on and the line says it."""
+    monkeypatch.setattr(api, 'run', fail_with(code))
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('SNES'))
+    assert logged() == [f'SNES -> DV1/SNES.rt4: {code}']
+
+
+def test_a_load_that_raises_is_logged_and_the_loop_goes_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing but an interrupt leaves the loop."""
+
+    def broken(*_args: object, **_kwargs: object) -> api.Result:
+        raise RuntimeError('boom')
+
+    monkeypatch.setattr(api, 'run', broken)
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('NES'))
+    assert logged() == ['SNES -> DV1/SNES.rt4: exception RuntimeError', 'NES -> DV1/NES.rt4: exception RuntimeError']
+
+
+def test_an_interrupt_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl-C in a load reaches the caller."""
+
+    def interrupted(*_args: object, **_kwargs: object) -> api.Result:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, 'run', interrupted)
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    set_core('SNES')
+    with pytest.raises(KeyboardInterrupt):
+        watch.run()
+
+
+def test_a_core_file_that_comes_and_goes_changes_nothing(rt4k: FakeRT4K) -> None:
+    """Missing and empty are 'no core': the loop goes on, and the same core coming back is not a change."""
+    accepts(rt4k, 'DV1/SNES.rt4', 'DV1/NES.rt4')
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('SNES', None, '', None, 'SNES', '', 'NES', None))
+    assert loads(rt4k) == ['prof load DV1/SNES.rt4', 'prof load DV1/NES.rt4']
+    assert logged() == ['SNES -> DV1/SNES.rt4: ok', 'NES -> DV1/NES.rt4: ok']
+
+
+def test_an_unreadable_core_file_is_logged_once_per_occurrence(paths: Path) -> None:
+    """A core file that cannot be read is one line, however many polls it lasts, and the loop goes on."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    os.mkdir(watch.CORENAME)
+    polls = [0]
+
+    def sleep(_seconds: float) -> None:
+        polls[0] += 1
+        if polls[0] == 3:
+            os.rmdir(watch.CORENAME)
+            os.mkdir(watch.CORENAME)
+        if polls[0] == 6:
+            raise Stop
+
+    with pytest.raises(Stop):
+        watch.run(sleep=sleep)
+    assert [line.split(':')[0] for line in logged()] == ['corename']
+    assert paths
+
+
+def test_a_missing_map_does_not_stop_the_loop() -> None:
+    """With no map every core is unmapped."""
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('NES'))
+    assert len(logged()) == 1 and logged()[0].startswith('map: ')
+
+
+def test_once_acts_once_and_returns_zero(rt4k: FakeRT4K) -> None:
+    """`--once` loads the current core's profile and returns, never sleeping."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    set_core('SNES')
+
+    def never(_seconds: float) -> None:
+        raise AssertionError('slept')
+
+    assert watch.run(once=True, sleep=never) == 0
+    assert loads(rt4k) == ['prof load DV1/SNES.rt4']
+
+
+@pytest.mark.parametrize('core', [None, 'Genesis'], ids=['no_core', 'unmapped'])
+def test_once_returns_zero_with_nothing_to_do(rt4k: FakeRT4K, core: Optional[str]) -> None:
+    """No core, or one the map does not name, is not a failure."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    if core is not None:
+        set_core(core)
+    assert watch.run(once=True) == 0
+    assert not rt4k.lines
+
+
+def test_the_command_line_runs_one_pass_with_once(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`rt4k watch --once` loads the profile and exits 0, printing nothing."""
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
+    set_core('SNES')
+    assert cli.main(['watch', '--once']) == 0
+    assert loads(rt4k) == ['prof load DV1/SNES.rt4']
+    assert capsys.readouterr().out == ''
+
+
+def test_the_command_line_exits_zero_when_interrupted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Ctrl-C is how the watcher is stopped, so it is not a failure."""
+
+    def interrupted(once: bool = False) -> int:
+        assert not once
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(watch, 'run', interrupted)
+    assert cli.main(['watch']) == 0
