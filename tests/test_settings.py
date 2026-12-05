@@ -33,8 +33,19 @@ def _store(rt4k: FakeRT4K, name: str, raw: int) -> None:
     rt4k.block[row.offset : row.offset + size] = raw.to_bytes(size, 'little', signed=row.fmt.startswith('i'))
 
 
-def test_the_listing_describes_every_setting_without_a_unit() -> None:
+def _no_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make taking the lock or finding the unit fail the test, even if the lock were released again."""
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError('the unit or its lock was touched')
+
+    monkeypatch.setattr(port, 'take_lock', forbidden)
+    monkeypatch.setattr(session, 'connect', forbidden)
+
+
+def test_the_listing_describes_every_setting_without_a_unit(monkeypatch: pytest.MonkeyPatch) -> None:
     """No port is looked for and no lock is taken; every setting has its description and its line."""
+    _no_unit(monkeypatch)
     result = settings.listing()
     assert (result.command, result.ok, result.error) == ('set list', True, None)
     assert list(result.data['settings']) == [row.name for row in catalog.SETTINGS]
