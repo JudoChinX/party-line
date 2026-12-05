@@ -162,22 +162,49 @@ MEMORY_MODULES = frozenset(['commands.py', 'settings.py'])
 
 
 def string_constants(source: str) -> set[str]:
-    """Every string literal in a source, docstrings and f-string parts included."""
+    """Every string literal in a source but its docstrings, f-string parts included."""
+    tree = ast.parse(source)
+    docstrings = {
+        id(node.body[0].value)
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+        and node.body
+        and isinstance(node.body[0], ast.Expr)
+        and isinstance(node.body[0].value, ast.Constant)
+    }
     return {
         node.value
-        for node in ast.walk(ast.parse(source))
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in docstrings
     }
 
 
-def test_the_scan_sees_a_word_however_it_is_quoted() -> None:
-    """The scan below is only worth running if it sees a bare word in a call, a subscript or a docstring."""
-    source = '"""peek"""\nx = f("poke")\ny = z["apply"]'
-    assert string_constants(source) == {'peek', 'poke', 'apply'}
+def names_a_memory_word(source: str) -> bool:
+    """Whether any string in the source, a docstring aside, is or starts with one of the memory words."""
+    return any((text.split() or [''])[0] in MEMORY_WORDS for text in string_constants(source))
+
+
+_scanned = {
+    'a_bare_word': ('x = f("poke")', True),
+    'a_subscript': ('y = z["apply"]', True),
+    'a_wire_line': ('x = "apply full"', True),
+    'a_wire_line_with_fields': ('x = "poke 0x{offset:x} {data}"', True),
+    'an_f_string_part': ('x = f"peek 0x{offset:x} 4"', True),
+    'a_word_later_in_a_string': ('x = "do not poke it"', False),
+    'a_docstring': ('"""peek the block."""\ndef f():\n    """poke it."""\n    return 1', False),
+    'an_empty_string': ('x = ""', False),
+}
+
+
+@pytest.mark.parametrize('case', _scanned.values(), ids=list(_scanned))
+def test_the_scan_sees_a_memory_word_however_it_is_quoted(case: tuple[str, bool]) -> None:
+    """The scan below is only worth running if it sees a word in a call, a subscript or a wire line, and no docstring."""
+    source, found = case
+    assert names_a_memory_word(source) is found
 
 
 def test_only_the_commands_table_and_the_settings_module_name_the_memory_commands() -> None:
     """The words that reach the unit's memory are the string constants of two modules and no other."""
     modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
-    named = {module.name for module in modules if MEMORY_WORDS & string_constants(module.read_text(encoding='utf-8'))}
+    named = {module.name for module in modules if names_a_memory_word(module.read_text(encoding='utf-8'))}
     assert named == MEMORY_MODULES
