@@ -18,6 +18,7 @@ from party_line import commands
 
 CORENAME = '/tmp/CORENAME'
 LOG = '/tmp/party-line/watch.log'
+LOG_LINE_MAX = 512
 LOG_MAX = 256 * 1024
 MAP = '/media/fat/party-line/dv1-map.ini'
 POLL_S = 0.5
@@ -57,10 +58,13 @@ def _core() -> tuple[Optional[str], str]:
 def _log(line: str) -> None:
     """Append one line to the log, made if need be; a log that cannot be written is carried on without.
 
-    Any line break in the text becomes a space, so an event is always one line. A log that has passed LOG_MAX is
-    emptied first, so it never grows without bound.
+    Any line break in the text becomes a space, so an event is always one line, and a line longer than
+    LOG_LINE_MAX characters is cut there, ending in `\u2026`. A log that has passed LOG_MAX is emptied first; with
+    the cap on each line, it never grows without bound.
     """
     line = ' '.join(line.splitlines())
+    if len(line) > LOG_LINE_MAX:
+        line = line[: LOG_LINE_MAX - 1] + '\u2026'
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
         with open(LOG, 'a', encoding='utf-8') as handle:
@@ -77,17 +81,22 @@ def _read_map(path: str) -> dict[str, str]:
         delimiters=('=',), comment_prefixes=('#',), inline_comment_prefixes=('#',), interpolation=None, strict=False
     )
     parser.optionxform = str  # type: ignore[assignment,method-assign]
+    unreadable = ''
     try:
         with open(path, encoding='utf-8-sig') as handle:
             parser.read_file(handle)
+    except configparser.ParsingError as error:
+        # A line configparser cannot parse raises only after the rest is read, so what parsed is kept; one that
+        # comes before any section header raises at once, and nothing is.
+        if isinstance(error, configparser.MissingSectionHeaderError):
+            unreadable = str(error)
+        else:
+            _log(f'map: {len(error.errors)} lines skipped, first at line {error.errors[0][0]}')
     except (OSError, UnicodeError, configparser.Error) as error:
-        # A line configparser cannot parse raises only after the rest is read, so what parsed is kept.
-        if not isinstance(error, configparser.ParsingError) or isinstance(
-            error, configparser.MissingSectionHeaderError
-        ):
-            _log(f'map: cannot read {path}: {error}')
-            return {}
-        _log(f'map: lines skipped: {error}')
+        unreadable = str(error)
+    if unreadable:
+        _log(f'map: cannot read {path}: {unreadable}')
+        return {}
     return dict(parser.items(SECTION)) if parser.has_section(SECTION) else {}
 
 
