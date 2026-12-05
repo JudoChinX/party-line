@@ -425,16 +425,13 @@ def test_lost_rows_are_a_protocol_error_that_says_where_the_capture_is(rt4k: Fak
     assert not _gets(rt4k) and not (tmp_path / 'out.png').exists()
 
 
-def test_a_capture_that_never_ends_is_given_up_on_at_the_deadline(
-    rt4k: FakeRT4K, clock: Any, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The clock reaching SNAP_MAX_S, polled every 2 s, is a protocol error; the limit is shortened to keep this quick."""
-    monkeypatch.setattr(shot, 'SNAP_MAX_S', 60)
+def test_a_capture_that_never_ends_is_given_up_on_at_the_real_deadline(rt4k: FakeRT4K, clock: Any) -> None:
+    """900 s of the virtual clock, polled every 2 s, then a protocol error: the constant itself is what is tested."""
     rt4k.faults.snap.polls = 10**9
     result = shot.take('output', None, None, 1, False)
-    assert _code(result) == 'protocol' and 'still running after 60 s' in (result.error or {})['message']
-    assert 60 <= clock.now[0] < 70
-    assert 20 < len(_snaps(rt4k)) < 35
+    assert _code(result) == 'protocol' and 'still running after 900 s' in (result.error or {})['message']
+    assert 900 <= clock.now[0] < 920 + 900 * 0.2
+    assert 350 < len(_snaps(rt4k)) < 460
 
 
 _garbled: dict[str, tuple[str, list[str]]] = {
