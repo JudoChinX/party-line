@@ -4,7 +4,7 @@
 # none if one is already running. Managed by party-line's install.sh --
 # edits here are replaced.
 # shellcheck disable=SC2009 # BusyBox on the MiSTer has no pgrep.
-if [ -f /media/fat/party-line/rt4k ] && ! ps w | grep -q '[p]ython3 -m party_line watch'; then
+if [ -f /media/fat/party-line/rt4k ] && ! ps w | grep -q '[p]ython3 /media/fat/party-line/rt4k\.py watch$'; then
     (sh /media/fat/party-line/rt4k watch >/dev/null 2>&1 &)
 fi
 # <<< party-line: watch <<<

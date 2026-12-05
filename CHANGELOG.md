@@ -46,6 +46,8 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 - The port lock, still `/tmp/rt4k-serial.lock`, is built whole and renamed into place, and a stale one is replaced; the
   command line waits 90 s for it and the watcher does not wait.
 - Everything the package installs is in `/media/fat/party-line/`.
+- The `rt4k` wrapper runs a small launcher, `rt4k.py`, installed beside it, which imports the installed package
+  whatever folder `rt4k` is run from; nothing in the current directory can shadow it.
 
 ### Removed
 

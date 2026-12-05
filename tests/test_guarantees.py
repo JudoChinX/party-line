@@ -49,6 +49,7 @@ ALLOWED_IMPORTS = frozenset(
 )
 BANNED_CALLS = frozenset(['eval', 'exec', 'compile', '__import__'])
 BANNED_OS = re.compile(r'system|popen|environb?|getenvb?|putenv|unsetenv|exec\w*|spawn\w*|fork\w*|posix_spawnp?')
+LAUNCHER = Path(party_line.__file__).resolve().parent.parent / 'mister' / 'rt4k.py'
 MENU = '/profile/DV1/MENU.rt4'
 
 
@@ -130,8 +131,8 @@ def test_the_checker_passes_what_is_allowed(source: str) -> None:
 
 def test_no_module_imports_or_calls_what_the_audit_forbids() -> None:
     """Guarantee 1: every module of the package uses only the listed imports and none of the banned calls."""
-    modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
-    assert {module.stem for module in modules} >= {'api', 'cli', 'commands', 'port', 'rtl1', 'session'}
+    modules = [*sorted(Path(party_line.__file__).parent.glob('*.py')), LAUNCHER]
+    assert {module.stem for module in modules} >= {'api', 'cli', 'commands', 'port', 'rtl1', 'session', 'rt4k'}
     assert {module.name: violations(module.read_text(encoding='utf-8')) for module in modules} == {
         module.name: [] for module in modules
     }
@@ -302,8 +303,20 @@ def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands()
     assert named == CAPTURE_MODULES
 
 
-def test_all_python_in_the_repository_is_the_package_or_its_tests() -> None:
-    """The scans of `party_line/` cover every Python file there is: no `scripts/` directory, no stray module."""
+def test_the_launcher_imports_only_sys_and_the_command_line() -> None:
+    """The one script outside the package runs the command line and nothing else."""
+    tree = ast.parse(LAUNCHER.read_text(encoding='utf-8'))
+    imported = sorted(
+        alias.name if isinstance(node, ast.Import) else f'{node.module}.{alias.name}'
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    )
+    assert imported == ['party_line.cli.main', 'sys']
+
+
+def test_all_python_in_the_repository_is_the_package_its_tests_or_the_launcher() -> None:
+    """The scans cover every Python file there is: no `scripts/` directory, no stray module, one launcher."""
     root = Path(party_line.__file__).resolve().parent.parent
     assert not (root / 'scripts').exists()
     found = {
@@ -311,4 +324,5 @@ def test_all_python_in_the_repository_is_the_package_or_its_tests() -> None:
         for path in root.rglob('*.py')
         if not any(part.startswith('.') or part == '__pycache__' for part in path.relative_to(root).parts)
     }
-    assert found == {'party_line', 'tests'}
+    assert found == {'party_line', 'tests', 'mister'}
+    assert [path.name for path in (root / 'mister').rglob('*.py')] == ['rt4k.py']

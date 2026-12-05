@@ -47,7 +47,8 @@ sh install.sh --with-watcher   # also start the watcher at every boot
 sh install.sh --uninstall      # remove it all
 ```
 
-It puts the package in `/media/fat/party-line/` and adds marked blocks to `/media/fat/linux/user-startup.sh`: the udev
+It puts the package, the `rt4k` wrapper and its three-line launcher `rt4k.py` in `/media/fat/party-line/` (`rt4k` runs
+the installed copy whatever folder you run it from) and adds marked blocks to `/media/fat/linux/user-startup.sh`: the udev
 rename directly after the shebang, so it runs before Zaparoo, and, with `--with-watcher`, the watcher at the bottom. The
 file is backed up once, to `user-startup.sh.party-line-bak`. Re-running is safe, and a re-run without `--with-watcher`
 removes the watcher block. `sh install.sh --uninstall` removes the folder, both blocks and the rule, and gives back
