@@ -334,11 +334,9 @@ def test_uninstall_on_a_card_without_it(install: Install, card: Path) -> None:
     assert not (card / 'linux' / 'user-startup.sh').exists()
 
 
-@pytest.mark.parametrize(
-    'args', [['--nope'], ['--uninstall', '--with-watcher'], ['-h']], ids=['unknown', 'both', 'help']
-)
+@pytest.mark.parametrize('args', [['--nope'], ['--uninstall', '--with-watcher']], ids=['unknown', 'both'])
 def test_bad_arguments_print_usage(install: Install, card: Path, args: list[str]) -> None:
-    """Unknown or contradictory arguments, and --help, print the usage and change nothing."""
+    """Unknown or contradictory arguments print the usage and change nothing."""
     done = install(*args)
     assert done.returncode == 2
     assert 'sh install.sh --with-watcher' in done.stdout
@@ -475,3 +473,42 @@ def test_the_card_is_flushed_around_the_rename(
     assert len(calls) >= 2
     assert [calls[0][0], calls[-1][0]] == (['1', '0'] if uninstall else ['0', '1'])
     assert uninstall or calls[0][1] == '1'
+
+
+@pytest.mark.parametrize('flag', ['-h', '--help'])
+def test_help_prints_usage_and_succeeds(install: Install, card: Path, flag: str) -> None:
+    """Asking for help is not an error: the usage goes to stdout, exit status 0, nothing is changed."""
+    done = install(flag)
+    assert done.returncode == 0
+    assert 'sh install.sh --with-watcher' in done.stdout
+    assert startup_bytes(card) == STOCK.encode()
+    assert not (card / 'party-line').exists()
+
+
+def test_uninstall_says_when_it_removes_the_map(install: Install) -> None:
+    """The map the user may have edited goes with the folder, and the output says so."""
+    install('--with-watcher')
+    assert 'dv1-map.ini' in install('--uninstall').stdout
+    install()
+    assert 'dv1-map.ini' not in install('--uninstall').stdout
+
+
+def test_stale_temporary_files_are_cleared(install: Install, card: Path) -> None:
+    """Temporary files an interrupted run left beside user-startup.sh are removed at the next run."""
+    for name in ('tmp1.4242', 'tmp2.4242', 'tmp3.77', 'tmp4.1'):
+        (card / 'linux' / f'user-startup.sh.party-line-{name}').write_bytes(b'half')
+    (card / 'linux' / 'other.party-line-tmp1.1').write_bytes(b'keep')
+    assert install().returncode == 0
+    assert sorted(path.name for path in (card / 'linux').iterdir()) == [
+        'other.party-line-tmp1.1',
+        'user-startup.sh',
+        'user-startup.sh.party-line-bak',
+    ]
+    for name in ('tmp1.4242', 'tmp3.77'):
+        (card / 'linux' / f'user-startup.sh.party-line-{name}').write_bytes(b'half')
+    assert install('--uninstall').returncode == 0
+    assert sorted(path.name for path in (card / 'linux').iterdir()) == [
+        'other.party-line-tmp1.1',
+        'user-startup.sh',
+        'user-startup.sh.party-line-bak',
+    ]

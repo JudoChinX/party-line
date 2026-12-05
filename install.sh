@@ -43,7 +43,7 @@ UNINSTALL=0
 
 usage() {
     sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
-    exit 2
+    exit "${1:-2}"
 }
 
 fail() {
@@ -169,6 +169,9 @@ uninstall() {
         stop_watcher
         rm -f /run/udev/rules.d/99-rt4k-serial.rules
     fi
+    if [ -f "$DEST/dv1-map.ini" ]; then
+        echo "removing $DEST/dv1-map.ini with the folder"
+    fi
     rm -rf "$DEST"
     echo "party-line removed from $FAT."
     [ "$LIVE" -eq 0 ] || echo "Reboot to restore the RT4K's /dev/ttyUSB name."
@@ -241,7 +244,7 @@ for arg in "$@"; do
     case "$arg" in
         --with-watcher) WITH_WATCHER=1 ;;
         --uninstall) UNINSTALL=1 ;;
-        -h | --help) usage ;;
+        -h | --help) usage 0 ;;
         *)
             echo "unknown argument: $arg" >&2
             usage
@@ -250,6 +253,7 @@ for arg in "$@"; do
 done
 [ "$UNINSTALL" -eq 0 ] || [ "$WITH_WATCHER" -eq 0 ] || usage
 
+rm -f "$STARTUP".party-line-tmp[1-4].*
 trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4"' EXIT
 trap 'exit 1' HUP INT TERM
 
