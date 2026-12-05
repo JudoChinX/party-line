@@ -44,6 +44,16 @@ _ZLIB_HEADER = 2
 
 
 @dataclass(frozen=True)
+class _Keep:
+    """What is to be done with a capture once it is made: where to save it, which part, and whether to remove it."""
+
+    out: Optional[str]
+    rows: Rows
+    step: int
+    remove: bool
+
+
+@dataclass(frozen=True)
 class Header:
     """What the first bytes of a capture say about the rest.
 
@@ -92,11 +102,11 @@ def _bytes(link: session.Session, path: str, offset: int, length: int) -> sessio
     return reply
 
 
-def _capture(link: session.Session, slot: str, out: Optional[str], rows: Rows, step: int) -> api.Result:
+def _capture(link: session.Session, slot: str, keep: _Keep) -> api.Result:
     """Start a capture, and finish it; a failure on the way says where the capture is."""
     path, taken = _started(link, slot)
     try:
-        return _finished(link, path, taken, out, rows, step)
+        return _finished(link, path, taken, keep)
     except _FAILURES as error:
         return _stranded(path, error)
 
@@ -133,12 +143,12 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
 
 
-def _conversation(link: session.Session, slot: str, out: Optional[str], rows: Rows, step: int) -> api.Result:
+def _conversation(link: session.Session, slot: str, keep: _Keep) -> api.Result:
     """What `take` does on the open session, once its arguments are known to be good."""
     if not firmware.supports_shot(link.firmware):
         return _unsupported(link)
     state = _state(link)
-    return _busy(state) if state['state'] != 0 else _capture(link, slot, out, rows, step)
+    return _busy(state) if state['state'] != 0 else _capture(link, slot, keep)
 
 
 def _dimensions(head: bytes) -> tuple[int, int]:
@@ -157,17 +167,31 @@ def _dimensions(head: bytes) -> tuple[int, int]:
     return width, height
 
 
-def _finished(
-    link: session.Session, path: str, taken: commands.Data, out: Optional[str], rows: Rows, step: int
-) -> api.Result:
-    """Wait for the capture to be saved, and fetch and keep the picture if there is a file for it."""
+def _finished(link: session.Session, path: str, taken: commands.Data, keep: _Keep) -> api.Result:
+    """Wait for the capture, keep the picture if there is a file for it, and then remove the capture if asked.
+
+    The `rm` is sent only once the picture is fetched and written, and only for the capture this run took.
+    """
     status = _waited(link)
     if status['lost']:
         raise session.SessionError(f'the unit lost {status["lost"]} rows of the capture')
-    if out is not None:
-        api.save(out, fetch_picture(link, path, rows, step))
-    data = {'path': path, 'width': taken['width'], 'height': taken['height'], 'saved': out, 'removed': False}
-    return api.Result(_NAME, True, data, [path])
+    if keep.out is not None:
+        api.save(keep.out, fetch_picture(link, path, keep.rows, keep.step))
+    failed = _removed(link, path) if keep.remove else None
+    data = {
+        'path': path,
+        'width': taken['width'],
+        'height': taken['height'],
+        'saved': keep.out,
+        'removed': keep.remove and failed is None,
+    }
+    result = api.Result(_NAME, failed is None, data, [path])
+    if failed is not None:
+        said = api.failure(_NAME, failed)
+        message = f'the picture is saved in {keep.out}, but the capture was not removed: {failed}'
+        result.raw = [path, *said.raw]
+        result.error = {'code': (said.error or {})['code'], 'message': message}
+    return result
 
 
 def _laid_out(path: str, head: bytes, total: str) -> Header:
@@ -189,6 +213,15 @@ def _laid_out(path: str, head: bytes, total: str) -> Header:
 def _now() -> float:
     """The monotonic clock the wait for a capture reads; replaced in tests."""
     return time.monotonic()
+
+
+def _removed(link: session.Session, path: str) -> Optional[Exception]:
+    """Delete the capture from the card; what went wrong, if anything did."""
+    try:
+        link.send(commands.BY_NAME['rm'], path)
+    except _FAILURES as error:
+        return error
+    return None
 
 
 def _rows_of(header: Header, rows: Rows) -> tuple[int, int]:
@@ -457,10 +490,13 @@ def row_stride(width: int) -> int:
     return _BLOCK_HEADER + _FILTER_BYTE + width * 3
 
 
-def take(source: str, out: Optional[str], rows: Rows, step: int, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+def take(
+    source: str, out: Optional[str], rows: Rows, step: int, remove: bool, wait_s: float = api.LOCK_WAIT_S
+) -> api.Result:
     """Have the unit capture its input or output picture, wait for it, and optionally fetch it.
 
-    Nothing is written to the card but the unit's own capture. Before the port is opened the source, the file
+    The unit writes its own capture to the card, and `remove` deletes that same file; nothing else on the card is
+    touched. Before the port is opened the source, the file
     to write and the rows and step are checked. Then, in one conversation: the firmware must be 1.99.9 or later,
     the unit must be idle, `snap 1` or `snap 2` starts the capture and `snap` is polled every SNAP_POLL_S, for at
     most SNAP_MAX_S, until it is idle. With `out`, the picture is fetched as `fetch_picture` does and saved there.
@@ -470,11 +506,15 @@ def take(source: str, out: Optional[str], rows: Rows, step: int, wait_s: float =
         out: The file to save the picture in, or None to leave it on the card.
         rows: With `out`, None or the band of rows to fetch.
         step: With `out`, the scale-down: 1 to MAX_STEP.
+        remove: Delete the capture from the card once the picture is saved; needs `out`. Only the capture this run
+            took is ever removed, and only after the picture was fetched and written; a failure before that
+            leaves it on the card and sends no `rm`.
         wait_s: How long to wait for another tool to finish with the port.
 
     Returns:
         A Result named `shot` whose `data` has `path` (on the card), `width` and `height` (of the capture there),
-        `saved` (the file, or None) and `removed`. A unit that is already capturing is `refused`, a firmware that
+        `saved` (the file, or None) and `removed`. A capture that was saved but not removed is a failure that
+        says so, with the code of what the unit said to `rm`. A unit that is already capturing is `refused`, a firmware that
         is too old `unsupported`, and a capture that loses rows, never ends, or whose answers cannot be read is
         `protocol`; a failure after the capture was made says where it is on the card.
     """
@@ -482,12 +522,12 @@ def take(source: str, out: Optional[str], rows: Rows, step: int, wait_s: float =
         slot = _SLOTS.get(source)
         if slot is None:
             raise commands.ValidationError(f'capture the input or the output, not {source!r}')
-        if out is None and (rows is not None or step != 1):
-            raise commands.ValidationError('--rows and --step need -o FILE')
+        if out is None and (rows is not None or step != 1 or remove):
+            raise commands.ValidationError('--rows, --step and --rm need -o FILE')
         if out is not None:
             api.check_output(out)
         _checked_range(rows, step)
     except commands.ValidationError as error:
         return api.failure(_NAME, error)
 
-    return api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, out, rows, step))
+    return api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, _Keep(out, rows, step, remove)))
