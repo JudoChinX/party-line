@@ -339,11 +339,14 @@ def validate_readable_path(path: str) -> None:
         path: The path as typed, e.g. '/profile/DV1/SNES.rt4' or '/screenshots/snap 0.png'.
 
     Raises:
-        ValidationError: If the path is neither.
+        ValidationError: If the path is neither. A path that does not start with the screenshot folder is
+            reported by the card-path rule, and one that does by the screenshot rule.
     """
     try:
         validate_card_path(path)
     except ValidationError:
+        if not path.startswith(SCREENSHOT_DIR):
+            raise
         validate_screenshot_path(path)
 
 
