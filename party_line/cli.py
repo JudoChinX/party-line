@@ -163,7 +163,8 @@ def _saved(result: api.Result, output: str) -> api.Result:
     try:
         api.save(output, result.content)
     except OSError as error:
-        return api.Result(result.command, False, error={'code': api.IO, 'message': f'cannot write {output}: {error}'})
+        failed = {'code': api.IO, 'message': f'cannot write {output}: {error}'}
+        return api.Result(result.command, False, raw=result.raw, error=failed, warning=result.warning)
     result.data.pop('content_base64', None)
     result.content = b''
     return result
