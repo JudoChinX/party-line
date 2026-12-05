@@ -48,24 +48,36 @@ ALLOWED_IMPORTS = frozenset(
     + ['__future__', 'party_line']
 )
 BANNED_CALLS = frozenset(['eval', 'exec', 'compile', '__import__'])
-BANNED_OS = re.compile(r'system|popen|environb?|getenvb?|exec\w*|spawn\w*|fork\w*|posix_spawnp?')
+BANNED_OS = re.compile(r'system|popen|environb?|getenvb?|putenv|unsetenv|exec\w*|spawn\w*|fork\w*|posix_spawnp?')
 MENU = '/profile/DV1/MENU.rt4'
 
 
 def violations(source: str) -> list[str]:
     """What in this source breaks the audit's first guarantee: an import outside the list, a banned call or os use."""
     found = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    names = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == 'os'
+    } | {'os'}
+    for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             found += [f'import {alias.name}' for alias in node.names if alias.name.split('.')[0] not in ALLOWED_IMPORTS]
         elif isinstance(node, ast.ImportFrom):
             if node.level or (node.module or '').split('.')[0] not in ALLOWED_IMPORTS:
                 found.append(f'from {"." * node.level}{node.module} import ...')
             if node.module == 'os':
-                found += [f'from os import {alias.name}' for alias in node.names if BANNED_OS.fullmatch(alias.name)]
+                found += [
+                    f'from os import {alias.name}'
+                    for alias in node.names
+                    if alias.name == '*' or BANNED_OS.fullmatch(alias.name)
+                ]
         elif isinstance(node, ast.Name) and node.id in BANNED_CALLS:
             found.append(node.id)
-        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == 'os':
+        elif isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in names:
             found += [f'os.{node.attr}'] if BANNED_OS.fullmatch(node.attr) else []
     return found
 
@@ -88,11 +100,19 @@ _banned_sources = {
     'os_environ': 'import os\nx = os.environ',
     'os_getenv': 'import os\nx = os.getenv("HOME")',
     'from_os_environ': 'from os import environ',
+    'os_putenv': 'import os\nos.putenv("A", "b")',
+    'os_unsetenv': 'import os\nos.unsetenv("A")',
+    'an_alias_of_os': 'import os as o\no.system("ls")',
+    'an_alias_reading_the_environment': 'import os as o\nx = o.environ',
+    'a_star_import_from_os': 'from os import *',
+    'from_os_putenv': 'from os import putenv',
 }
 _clean_sources = {
     'listed_imports': 'import os\nimport re\nfrom typing import Any\nfrom party_line import port',
     're_compile': 'import re\nre.compile("x")',
     'os_files': 'import os\nos.replace("a", "b")\nos.getpid()',
+    'an_alias_of_os_used_harmlessly': 'import os as o\no.replace("a", "b")',
+    'a_name_that_is_not_os': 'import re as o\no.compile("x")',
 }
 
 
