@@ -423,7 +423,7 @@ Measured at the commit that adds this page. `Lines` is `wc -l party_line/*.py`; 
 
 ## Verification
 
-From a clone, with a Python 3.13 environment in `.venv` and a 3.9 one in `.venv39`:
+From a clone, with the two virtual environments of [CONTRIBUTING.md](../CONTRIBUTING.md#set-up):
 
 ```sh
 sh utils/pre-push.sh                                    # the tools CI runs; ends "All checks passed."
