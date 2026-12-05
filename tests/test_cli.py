@@ -19,6 +19,7 @@ from party_line import catalog
 from party_line import cli
 from party_line import port
 from party_line import session
+from party_line import watch
 from tests import pngs
 from tests.fake_rt4k import FakeRT4K
 
@@ -389,6 +390,39 @@ def test_a_save_that_fails_keeps_the_warning_and_the_reply_of_the_result(folder:
     failed = saved(result, str(folder / 'missing' / 'out.bin'))
     assert (failed.ok, failed.raw, failed.warning) == (False, ['ready'], 'the udev rule is not active')
     assert failed.error is not None and failed.error['code'] == api.IO
+
+
+def test_ctrl_c_ends_any_command_with_130_and_no_traceback(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The unit's lock and port are released by the API on the way out; the command line only exits."""
+    assert rt4k.running
+
+    def interrupted(*_args: Any, **_kwargs: Any) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(api, 'run', interrupted)
+    assert cli.main(['ver']) == 130
+
+
+def test_ctrl_c_in_watch_is_still_a_clean_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The watcher runs until interrupted, so its interrupt is not a failure."""
+
+    def interrupted(_once: bool) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(watch, 'run', interrupted)
+    assert cli.main(['watch']) == 0
+
+
+def test_a_closed_pipe_ends_the_command_quietly_with_1(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`rt4k get X | head -c 100`: the reader leaves, the output goes to the null device, and there is no traceback."""
+    assert rt4k.running
+    reader, writer = os.pipe()
+    os.close(reader)
+    stdout = os.fdopen(writer, 'w')
+    monkeypatch.setattr(sys, 'stdout', stdout)
+    assert cli.main(['ver']) == 1
+    assert os.fstat(writer).st_rdev == os.stat(os.devnull).st_rdev
+    stdout.close()
 
 
 def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
