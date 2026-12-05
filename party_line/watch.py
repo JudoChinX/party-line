@@ -57,12 +57,15 @@ def _core() -> tuple[Optional[str], str]:
 def _log(line: str) -> None:
     """Append one line to the log, made if need be; a log that cannot be written is carried on without.
 
-    Any line break in the text becomes a space, so an event is always one line.
+    Any line break in the text becomes a space, so an event is always one line. A log that has passed LOG_MAX is
+    emptied first, so it never grows without bound.
     """
     line = ' '.join(line.splitlines())
     try:
         os.makedirs(os.path.dirname(LOG), exist_ok=True)
         with open(LOG, 'a', encoding='utf-8') as handle:
+            if os.fstat(handle.fileno()).st_size > LOG_MAX:
+                handle.truncate(0)
             handle.write(f'{_stamp()} {line}\n')
     except OSError:
         pass
