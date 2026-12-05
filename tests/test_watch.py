@@ -90,6 +90,21 @@ def test_what_was_dropped_is_logged() -> None:
     assert len(logged()) == 2 and all(line.startswith('map: ') for line in logged())
 
 
+def test_a_huge_map_of_junk_cannot_fill_the_log() -> None:
+    """Skipped lines are counted, not quoted: 20,000 of them leave the log a few lines long."""
+    watch.load_map(write_map(b'[cores]\nA = DV1/a.rt4\n' + b'junk line\n' * 20000))
+    assert os.path.getsize(watch.LOG) <= watch.LOG_MAX
+    assert any('20000 lines skipped' in line and 'first at line 3' in line for line in logged())
+
+
+def test_one_line_of_the_log_has_a_limit() -> None:
+    """A 10,000-character bad path is cut to LOG_LINE_MAX characters, with a marker, and is still one line."""
+    watch.load_map(write_map(b'[cores]\nB = ' + b'x' * 10000 + b'\n'))
+    lines = logged()
+    assert lines and all(len(line) <= watch.LOG_LINE_MAX for line in lines)
+    assert lines[0].endswith('\u2026')
+
+
 def test_a_log_that_cannot_be_written_is_carried_on_without(paths: Path) -> None:
     """A file where the log's folder should be does not stop the map loading."""
     (paths / 'party-line').write_text('in the way', encoding='ascii')
