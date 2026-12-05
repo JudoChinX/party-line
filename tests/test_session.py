@@ -19,6 +19,7 @@ from party_line import rtl1
 from party_line import session
 from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
+from tests.test_fake_rt4k import _wait
 
 _T = TypeVar('_T')
 _real_now = getattr(session, '_now')
@@ -155,14 +156,6 @@ def test_close_releases_the_port_once(rt4k: FakeRT4K) -> None:
     opened.close()
     opened.close()
     assert len(os.listdir('/proc/self/fd')) == before
-
-
-def _wait(condition: Callable[[], bool]) -> None:
-    """Wait for the fake's responder thread to have seen something."""
-    deadline = time.monotonic() + 5.0
-    while not condition() and time.monotonic() < deadline:
-        time.sleep(0.005)
-    assert condition()
 
 
 def _transfer(link: session.Session, work: Callable[[], _T]) -> _T:
