@@ -162,6 +162,18 @@ def _discard(path: str) -> None:
         pass
 
 
+def _fsync_folder(path: str) -> None:
+    """Make the rename of a file in this folder durable where the platform lets a folder be synced; else do nothing."""
+    try:
+        descriptor = os.open(os.path.dirname(path) or '.', os.O_RDONLY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+    except OSError:
+        pass
+
+
 def _part(path: str) -> str:
     """The name a download is written under before it is renamed to path: beside it, and this process's own."""
     return f'{path}.{os.getpid()}.part'
@@ -245,8 +257,9 @@ def run(
 def save(path: str, content: bytes) -> None:
     """Write a file so that a failure leaves the old one as it was and no partial one behind.
 
-    The bytes go to `<path>.<pid>.part` in the same folder, which must not exist, and that is renamed over
-    the path once it is whole.
+    The bytes go to `<path>.<pid>.part` in the same folder, which must not exist, and that is flushed to the disk
+    and then renamed over the path once it is whole; the folder is then synced too where the platform allows,
+    so that a power cut cannot leave neither the old file nor the new.
 
     Args:
         path: Where the file is to end up.
@@ -260,7 +273,10 @@ def save(path: str, content: bytes) -> None:
     try:
         with os.fdopen(descriptor, 'wb') as handle:
             handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
         os.replace(part, path)
+        _fsync_folder(path)
     except BaseException:
         _discard(part)
         raise
