@@ -300,3 +300,15 @@ def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands()
     modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
     named = {module.name for module in modules if names_a_capture_word(module.read_text(encoding='utf-8'))}
     assert named == CAPTURE_MODULES
+
+
+def test_all_python_in_the_repository_is_the_package_or_its_tests() -> None:
+    """The scans of `party_line/` cover every Python file there is: no `scripts/` directory, no stray module."""
+    root = Path(party_line.__file__).resolve().parent.parent
+    assert not (root / 'scripts').exists()
+    found = {
+        path.relative_to(root).parts[0]
+        for path in root.rglob('*.py')
+        if not any(part.startswith('.') or part == '__pycache__' for part in path.relative_to(root).parts)
+    }
+    assert found == {'party_line', 'tests'}

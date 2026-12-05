@@ -9,8 +9,7 @@ dependencies = []
 line-length = 120
 preview = true
 target-version = "py39"
-# v1's scripts/ are not linted; they are deleted once the package replaces them.
-extend-exclude = [".venv39", "scripts"]
+extend-exclude = [".venv39"]
 
 [tool.ruff.lint]
 select = ["I", "E", "W", "D"]
