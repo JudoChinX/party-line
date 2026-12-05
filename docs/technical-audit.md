@@ -235,6 +235,11 @@ the watcher does not wait. There is no way to skip it from the command line or t
 - `test_ctrl_c_passes_through_and_the_lock_goes` and `test_every_failure_is_a_result_and_leaves_nothing_behind` show the
   lock is released on interrupt and on every failure.
 
+SIGTERM and SIGHUP are not handled (the package may not import `signal`): a process ended that way, such as by the
+installer stopping the watcher or by a closed SSH session, sends no abort frame, does not return the unit to 2,000,000
+baud and does not release the lock. The next run recovers: a dead holder's lock is taken over, and the speed ladder
+finds the unit wherever it is.
+
 **5. Device bytes are untrusted.** Every reply and every transfer has a deadline and a size cap; every count is
 bounded by the data it describes; parsers are linear in their input; and `api.run` never raises for anything the
 device or the user can send. The limits are: a reply 30 s and 1,024 lines, a line 4,096 bytes, a window 262,144 bytes,
