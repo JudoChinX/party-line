@@ -181,6 +181,67 @@ def test_help_is_exit_0(capsys: pytest.CaptureFixture[str]) -> None:
     assert 'status' in capsys.readouterr().out
 
 
+def test_control_characters_from_the_unit_never_reach_the_terminal(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """In text mode every character below a space and from DEL to 0x9F in a reply is a question mark."""
+    rt4k.replies['input'] = ['[COM] input=0 HDMI\x1b[2J ic=2 model=0\x9b\x7f']
+    assert cli.main(['input']) == 0
+    assert capsys.readouterr().out == 'input=0 HDMI?[2J ic=2 model=0??\n'
+    rt4k.replies['ls /'] = ['[COM] ent t=F sz=1 mt=1 nm=a\x1b]0;x\x07b', '[COM] ls end 1']
+    assert cli.main(['ls', '/']) == 0
+    assert capsys.readouterr().out == 'ent t=F sz=1 mt=1 nm=a?]0;x?b\nls end 1\n'
+
+
+def test_control_characters_in_an_error_never_reach_the_terminal(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The message of a refusal carries what the unit said, cleaned the same way."""
+    rt4k.replies['input'] = ['[COM] Bad Command: \x1b[31minput']
+    assert cli.main(['input']) == EXPECTED_CODES['refused']
+    assert capsys.readouterr().err == 'rt4k: refused: the unit refused input: Bad Command: ?[31minput\n'
+
+
+def test_json_keeps_what_the_unit_said_and_escapes_it(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`--json` is not filtered: JSON itself escapes the control characters."""
+    rt4k.replies['input'] = ['[COM] input=0 HDMI\x1b ic=2 model=0']
+    assert cli.main(['--json', 'input']) == 0
+    out = capsys.readouterr().out
+    assert '\\u001b' in out and '\x1b' not in out
+    assert json.loads(out)['raw'] == ['input=0 HDMI\x1b ic=2 model=0']
+
+
+_emitted = {
+    'the_rows_of_the_screen': (
+        api.Result('osd', True, {'rows': ['a\x1bb']}, ['ready']),
+        'a?b\n',
+        '',
+    ),
+    'the_lines_of_a_failed_write': (
+        api.Result('set', False, raw=['x\x1b=1'], error={'code': 'verify_failed', 'message': 'no\x07'}),
+        '',
+        'rt4k: verify_failed: no?\nx?=1\n',
+    ),
+    'the_shot_line': (
+        api.Result('shot', True, {'path': '/s/a\x1bb.png', 'saved': 'o\x1b.png', 'removed': False}),
+        '/s/a?b.png -> o?.png\n',
+        '',
+    ),
+    'a_warning': (api.Result('ver', True, raw=['ok'], warning='port \x1bx'), 'ok\n', 'rt4k: warning: port ?x\n'),
+}
+
+
+@pytest.mark.parametrize('case', _emitted.values(), ids=list(_emitted))
+def test_everything_the_command_line_prints_in_text_mode_is_cleaned(
+    capsys: pytest.CaptureFixture[str], case: tuple[api.Result, str, str]
+) -> None:
+    """Rows, error lines, the capture's path and warnings are cleaned like replies."""
+    result, out, err = case
+    getattr(cli, '_emit')(result, False)
+    seen = capsys.readouterr()
+    assert (seen.out, seen.err) == (out, err)
+
+
 def test_a_text_reply_prints_its_lines(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
     """Text mode is the unit's own words, prefix stripped."""
     assert rt4k.running

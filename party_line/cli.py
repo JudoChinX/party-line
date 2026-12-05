@@ -37,26 +37,32 @@ WATCH_HELP = (
     f'interrupted. It prints nothing; what it did is in the log, {watch.LOG}.'
 )
 
+_UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
+
 
 def _emit(result: api.Result, as_json: bool) -> None:
-    """Print a Result: JSON on one line, or the reply as text with an error and any warning on stderr."""
+    """Print a Result: JSON on one line, or the reply as text with an error and any warning on stderr.
+
+    Text that came from the unit is printed with its control characters replaced; JSON escapes them itself, and a
+    downloaded file is written as it is.
+    """
     if result.warning:
-        print(f'{PROG}: warning: {result.warning}', file=sys.stderr)
+        print(f'{PROG}: warning: {_safe(result.warning)}', file=sys.stderr)
     if as_json:
         print(result.to_json())
     elif result.error is not None:
-        print(f'{PROG}: {result.error["code"]}: {result.error["message"]}', file=sys.stderr)
+        print(f'{PROG}: {result.error["code"]}: {_safe(result.error["message"])}', file=sys.stderr)
         if result.error['code'] == api.VERIFY:
-            print('\n'.join(result.raw), file=sys.stderr)
+            print(_safe_lines(result.raw), file=sys.stderr)
     elif result.command == 'get':
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
     elif result.command == 'shot':
-        print(_shot_line(result.data))
+        print(_safe(_shot_line(result.data)))
     else:
         lines = result.data['rows'] if result.command == 'osd' else result.raw
         if lines:
-            print('\n'.join(lines))
+            print(_safe_lines(lines))
 
 
 def _dispatch(args: argparse.Namespace) -> api.Result:
@@ -105,6 +111,16 @@ def _shot_line(data: dict[str, Any]) -> str:
     """The one line `shot` prints: where the capture is, where it was saved, and whether it was removed."""
     saved = f' -> {data["saved"]}' if data['saved'] else ''
     return f'{data["path"]}{saved}' + (' (removed from the card)' if data['removed'] else '')
+
+
+def _safe(text: str) -> str:
+    """The text with each character below a space, and from DEL to 0x9F, replaced by a question mark."""
+    return text.translate(_UNSAFE)
+
+
+def _safe_lines(lines: list[str]) -> str:
+    """The lines, each made safe, joined by the line break the command line adds itself."""
+    return '\n'.join(_safe(line) for line in lines)
 
 
 def _screenshot(args: argparse.Namespace) -> api.Result:
