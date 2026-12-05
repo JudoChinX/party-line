@@ -7,6 +7,7 @@ Every name and value is resolved and encoded before the port is opened.
 
 from __future__ import annotations
 
+import re
 from typing import Optional
 
 from party_line import api
@@ -20,7 +21,12 @@ LIST = 'set list'
 READ = 'set get'
 WRITE = 'set'
 
+_ACKNOWLEDGED = re.compile(r'poke ok ([0-9]{1,9}) @ ([0-9]{1,9})')
 _NOT_A_VALUE = 'unreadable'
+
+
+class _Unacknowledged(session.SessionError):
+    """The unit's reply to a poke says it wrote other bytes than were sent."""
 
 
 def _apply(link: session.Session) -> None:
@@ -88,18 +94,38 @@ def _peek(link: session.Session, row: catalog.Setting) -> Optional[bytes]:
     return found['data'] if ok else None
 
 
+def _poke(link: session.Session, row: catalog.Setting, data: bytes) -> tuple[bool, Optional[Exception]]:
+    """Poke one setting.
+
+    Returns:
+        Whether the unit may have written it, and what is wrong with the poke, if anything is.
+    """
+    try:
+        reply = link.send(commands.BY_NAME['poke'], offset=row.offset, data=data.hex())
+    except session.SessionError as error:
+        return False, error
+    # Firmware 1.99.8 answered `poke ok <count> @ <offset>`; what 1.99.21 answers is not confirmed, so a bare
+    # `poke ok` or any other ending is accepted and only that form is checked against what was sent.
+    said = next((found for found in map(_ACKNOWLEDGED.match, reply.lines) if found), None)
+    wrong = said is not None and (int(said.group(1)), int(said.group(2))) != (len(data), row.offset)
+    return True, _Unacknowledged(
+        f'the unit acknowledged the poke of {row.name} as {said.group(0)!r}'
+    ) if wrong else None
+
+
 def _poked(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> tuple[int, Optional[Exception]]:
     """Poke each setting in turn, stopping at the first the unit does not take.
 
     Returns:
-        How many were poked, and what stopped the rest, if anything did.
+        How many were poked, the last of them perhaps wrongly acknowledged, and what stopped the rest, if anything.
     """
-    for done, (row, data) in enumerate(zip(rows, stored)):
-        try:
-            link.send(commands.BY_NAME['poke'], offset=row.offset, data=data.hex())
-        except session.SessionError as error:
+    done = 0
+    for row, data in zip(rows, stored):
+        written, error = _poke(link, row, data)
+        done += written
+        if error is not None:
             return done, error
-    return len(rows), None
+    return done, None
 
 
 def _refused(name: str, error: commands.ValidationError) -> api.Result:
@@ -147,10 +173,11 @@ def _stranded(link: session.Session, rows: list[catalog.Setting], error: Excepti
             stored = None
         values.append(None if stored is None else catalog.decode(row, stored))
     result = api.failure(WRITE, error)
+    code = api.VERIFY if isinstance(error, _Unacknowledged) else (result.error or {})['code']
     names = ', '.join(row.name for row in rows)
     result.data = {'settings': _shown(rows, values)}
     result.raw = _lines(rows, values)
-    result.error = {'code': (result.error or {})['code'], 'message': f'{error}; written but not applied: {names}'}
+    result.error = {'code': code, 'message': f'{error}; written but not applied: {names}'}
     return result
 
 
