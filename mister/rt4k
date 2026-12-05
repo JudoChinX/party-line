@@ -1,0 +1,2 @@
+#!/bin/sh
+PYTHONPATH=/media/fat/party-line PYTHONDONTWRITEBYTECODE=1 exec python3 -m party_line "$@"

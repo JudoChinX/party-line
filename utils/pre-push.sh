@@ -38,7 +38,7 @@ run pylint party_line/ tests/
 run mypy party_line/ tests/
 run bandit -q -r party_line/ -lll
 run yamllint .
-run "$shellcheck_bin" -s sh install.sh mister/user-startup.udev.sh mister/user-startup.watch.sh utils/pre-push.sh
+run "$shellcheck_bin" -s sh install.sh mister/rt4k mister/user-startup.udev.sh mister/user-startup.watch.sh utils/pre-push.sh
 run pytest -q
 
 echo ""

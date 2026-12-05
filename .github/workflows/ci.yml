@@ -45,7 +45,7 @@ jobs:
 
       # The runner's own shellcheck, preinstalled on ubuntu-latest, not a pip package.
       - name: shellcheck
-        run: shellcheck -s sh install.sh mister/*.sh utils/pre-push.sh
+        run: shellcheck -s sh install.sh mister/rt4k mister/*.sh utils/pre-push.sh
 
   tests:
     # Pinned: setup-python has no Python 3.9 build for Ubuntu 26.04, and 3.9 is what stock MiSTer Linux ships.
