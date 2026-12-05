@@ -506,10 +506,11 @@ def test_parse_file() -> None:
     }
 
 
-def test_only_load_poke_and_rm_expect_an_acknowledgement() -> None:
-    """Test three rows must see a fixed line, and only 'prof load' repeats its path."""
+def test_only_load_poke_snap_take_and_rm_expect_a_fixed_line() -> None:
+    """Four rows must see a fixed line, and only 'prof load' repeats its path."""
     assert [(command.name, command.expect, command.echo) for command in commands.COMMANDS if command.expect] == [
         ('load', 'prof load ok', 'profile'),
         ('poke', 'poke ok', None),
+        ('snap-take', 'snap: ', None),
         ('rm', 'rm ok', None),
     ]

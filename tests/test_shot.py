@@ -712,3 +712,26 @@ def test_finishing_a_capture_to_remove_with_no_file_sends_nothing() -> None:
     taken = {'width': 8, 'height': 6}
     with pytest.raises(ValueError, match='not removed unless'):
         finished(_IdleLink(), '/screenshots/snap 0.png', taken, keep)
+
+
+def test_the_rm_waits_as_long_for_its_first_line_as_the_capture_does(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Deleting a large file can take longer than the usual wait for a reply."""
+    firsts: list[tuple[str, object]] = []
+    real = session.Session.send
+
+    def spy(link: session.Session, command: Any, value: Optional[str] = None, **fields: Any) -> session.Reply:
+        firsts.append((command.name, fields.get('first')))
+        return real(link, command, value, **fields)
+
+    monkeypatch.setattr(session.Session, 'send', spy)
+    assert rt4k.running
+    assert shot.take('output', str(tmp_path / 'out.png'), None, 1, True).ok
+    assert ('rm', shot.SNAP_REPLY_S) in firsts and shot.SNAP_REPLY_S == 2.0
+
+
+def test_a_capture_reply_without_the_snap_line_is_refused(rt4k: FakeRT4K) -> None:
+    """Lines that are not the capture's own reply are not taken for it."""
+    rt4k.replies['snap 2'] = ['[COM] something else']
+    assert _code(shot.take('output', None, None, 1, False)) == 'refused'
