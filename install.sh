@@ -11,8 +11,8 @@
 # touched is /media/fat/linux/user-startup.sh, which gets marked blocks: the
 # udev rename directly after the shebang (it must run before Zaparoo starts)
 # and, with --with-watcher, the watcher at the bottom. Re-running replaces the
-# blocks rather than adding more, and blocks written by v1 (retrothink) are
-# replaced too. user-startup.sh is backed up once, to
+# blocks rather than adding more, and blocks an earlier version wrote under the
+# project's old name are replaced too. user-startup.sh is backed up once, to
 # user-startup.sh.party-line-bak, and --uninstall does not restore it.
 #
 # PARTY_LINE_FAT=<dir> replaces /media/fat everywhere and skips the live steps
