@@ -27,7 +27,7 @@ STARTUP="$FAT/linux/user-startup.sh"
 BACKUP="$STARTUP.party-line-bak"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCH_RUNNING='[p]ython3 -m party_line watch'
-V1_WATCH_RUNNING='[r]t4k-dv1-watch.sh'
+V1_WATCH_RUNNING='[s]h [^ ]*/rt4k-dv1-watch\.sh$'
 V1_INOTIFY_RUNNING='[i]notifywait -q -m -e close_write --format %f /tmp'
 
 # Every marker pair this installer writes or replaces: "<opening line>|<closing line>".
@@ -116,6 +116,9 @@ drop_newline() {
 # without one, so that the line before it keeps the newline it never had:
 # stripping gives the original bytes back.
 strip_into() {
+    # BusyBox's awk and sed end a line at a NUL, GNU's do not, so the lines one
+    # chooses would not be the lines the other deletes.
+    [ "$(wc -c <"$1")" -eq "$(tr -d '\000' <"$1" | wc -c)" ] || fail "$1 contains a NUL byte; not editing it"
     script="$(block_script "$1")" || exit 1
     ends_file=0
     case "$script" in
