@@ -643,17 +643,37 @@ def test_going_live_stops_a_v1_watcher_and_its_helper(
     stub('sleep', 'exit 0\n')
     stub(
         'ps',
-        'echo "  $(cat v1) root 100 S    {sh /media/fat/retrothink/rt4k-dv1-watch.sh}"\n'
+        'echo "  $(cat v1) root 100 S    /bin/sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
+        'echo "  $(cat editor) root 100 S    vi /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
         'echo "  $(cat helper) root 100 S    inotifywait -q -m -e close_write --format %f /tmp"\n'
         'echo "  $(cat other) root 100 S    inotifywait -m /somewhere/else"\n',
     )
     done = live(
-        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >v1\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >helper\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >other\n'
+        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >editor\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >v1\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >helper\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >other\n'
         'V1_WATCHER=1\nWITH_WATCHER=0\ngo_live\n'
         'for name in v1 helper; do wait "$(cat $name)" 2>/dev/null || true; done\n'
-        'for name in v1 helper other; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
-        'kill "$(cat other)"\n'
+        'for name in v1 helper other editor; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
+        'kill "$(cat other)" "$(cat editor)"\n'
     )
     assert done.returncode == 0, done.stderr
     assert 'earlier version' in done.stdout
-    assert done.stdout.split()[-3:] == ['v1-dead', 'helper-dead', 'other-alive']
+    assert done.stdout.split()[-4:] == ['v1-dead', 'helper-dead', 'other-alive', 'editor-alive']
+
+
+@pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
+def test_a_file_with_a_nul_byte_is_refused_untouched(install: Install, card: Path, args: list[str]) -> None:
+    """Shells' tools disagree about where a line ends at a NUL, so such a file is refused, not edited."""
+    original = (
+        b'#!/bin/sh\na\x00b\n'
+        + UDEV_OPEN.encode()
+        + b'\nbody\n'
+        + UDEV_CLOSE.encode()
+        + b'\nuser line\nzaparoo start\n'
+    )
+    (card / 'linux' / 'user-startup.sh').write_bytes(original)
+    done = install(*args)
+    assert done.returncode != 0
+    assert 'NUL' in done.stderr
+    assert startup_bytes(card) == original
+    assert [path.name for path in (card / 'linux').iterdir()] == ['user-startup.sh']
+    assert not (card / 'party-line').exists()
