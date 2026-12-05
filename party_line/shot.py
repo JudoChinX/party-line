@@ -8,17 +8,23 @@ copy, be read without reading the whole file.
 from __future__ import annotations
 
 import struct
+import time
 import zlib
 from dataclasses import dataclass
 from typing import Optional
 
 from party_line import api
 from party_line import commands
+from party_line import firmware
+from party_line import port
 from party_line import session
 
 HEAD_BYTES = 256
 MAX_DIMENSION = 8192
 MAX_STEP = 16
+SNAP_MAX_S = 900
+SNAP_POLL_S = 2.0
+SNAP_REPLY_S = 2.0
 
 Rows = Optional[tuple[int, int]]
 
@@ -26,11 +32,14 @@ _BLOCK_HEADER = 5
 _CHUNK_OVERHEAD = 12
 _CICP = b'\x09\x10\x00\x01'
 _CICP_CHUNK = 16
+_FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 _FILTER_BYTE = 1
 _IHDR_END = 33
 _IHDR_LENGTH = 13
 _PIXELS_AT = _BLOCK_HEADER + _FILTER_BYTE
 _SIGNATURE = b'\x89PNG\r\n\x1a\n'
+_NAME = 'shot'
+_SLOTS = {'input': '1', 'output': '2'}
 _ZLIB_HEADER = 2
 
 
@@ -65,6 +74,12 @@ def _average(row: bytes, step: int) -> bytes:
     return bytes(value for pixel in zip(*runs) for value in pixel)
 
 
+def _busy(found: commands.Data) -> api.Result:
+    """The Result for a unit that is already capturing."""
+    message = f'a capture is already running: state {found["state"]}, row {found["row"]}'
+    return api.Result(_NAME, False, error={'code': api.REFUSED, 'message': message})
+
+
 def _bytes(link: session.Session, path: str, offset: int, length: int) -> session.Reply:
     """Read exactly this range of a file on the card.
 
@@ -75,6 +90,15 @@ def _bytes(link: session.Session, path: str, offset: int, length: int) -> sessio
     if len(reply.content) != length:
         raise session.SessionError(f'read {len(reply.content)} bytes at {offset} of {path}, not the {length} asked for')
     return reply
+
+
+def _capture(link: session.Session, slot: str, out: Optional[str], rows: Rows, step: int) -> api.Result:
+    """Start a capture, and finish it; a failure on the way says where the capture is."""
+    path, taken = _started(link, slot)
+    try:
+        return _finished(link, path, taken, out, rows, step)
+    except _FAILURES as error:
+        return _stranded(path, error)
 
 
 def _checked_idat(head: bytes, start: int) -> None:
@@ -109,6 +133,14 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
     return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data) & 0xFFFFFFFF)
 
 
+def _conversation(link: session.Session, slot: str, out: Optional[str], rows: Rows, step: int) -> api.Result:
+    """What `take` does on the open session, once its arguments are known to be good."""
+    if not firmware.supports_shot(link.firmware):
+        return _unsupported(link)
+    state = _state(link)
+    return _busy(state) if state['state'] != 0 else _capture(link, slot, out, rows, step)
+
+
 def _dimensions(head: bytes) -> tuple[int, int]:
     """The width and height of a picture from the start of its head.
 
@@ -123,6 +155,19 @@ def _dimensions(head: bytes) -> tuple[int, int]:
     if not (1 <= width <= MAX_DIMENSION and 1 <= height <= MAX_DIMENSION):
         raise ValueError(f'the picture is {width}x{height}; sides run from 1 to {MAX_DIMENSION}')
     return width, height
+
+
+def _finished(
+    link: session.Session, path: str, taken: commands.Data, out: Optional[str], rows: Rows, step: int
+) -> api.Result:
+    """Wait for the capture to be saved, and fetch and keep the picture if there is a file for it."""
+    status = _waited(link)
+    if status['lost']:
+        raise session.SessionError(f'the unit lost {status["lost"]} rows of the capture')
+    if out is not None:
+        api.save(out, fetch_picture(link, path, rows, step))
+    data = {'path': path, 'width': taken['width'], 'height': taken['height'], 'saved': out, 'removed': False}
+    return api.Result(_NAME, True, data, [path])
 
 
 def _laid_out(path: str, head: bytes, total: str) -> Header:
@@ -141,6 +186,11 @@ def _laid_out(path: str, head: bytes, total: str) -> Header:
     return header
 
 
+def _now() -> float:
+    """The monotonic clock the wait for a capture reads; replaced in tests."""
+    return time.monotonic()
+
+
 def _rows_of(header: Header, rows: Rows) -> tuple[int, int]:
     """The rows to read, whole picture if none were named.
 
@@ -151,6 +201,71 @@ def _rows_of(header: Header, rows: Rows) -> tuple[int, int]:
     if last > header.height:
         raise commands.ValidationError(f'rows {first}:{last} reach past the picture, which has {header.height} rows')
     return first, last
+
+
+def _sleep(seconds: float) -> None:
+    """Wait; replaced in tests."""
+    time.sleep(seconds)
+
+
+def _started(link: session.Session, slot: str) -> tuple[str, commands.Data]:
+    """Start a capture and say where it will be on the card, and what the unit said about it.
+
+    Raises:
+        session.SessionError: If the unit's answer lacks the file name or size, or names a file that is not one
+            that can be read back.
+    """
+    taken = commands.parse_snap_take(link.send(commands.BY_NAME['snap-take'], slot, first=SNAP_REPLY_S).lines)
+    if not {'file', 'width', 'height'} <= set(taken):
+        raise session.SessionError('the unit did not say what the capture is called or how large it is')
+    path = commands.SCREENSHOT_DIR + taken['file']
+    try:
+        commands.validate_screenshot_path(path)
+    except commands.ValidationError as error:
+        raise session.SessionError(f'the unit named a capture that is not a screenshot path: {path!r}') from error
+    return path, taken
+
+
+def _state(link: session.Session) -> commands.Data:
+    """What `snap` says of the capture: its `state`, `row` and `lost`, all three.
+
+    Raises:
+        session.SessionError: If the unit's answer lacks one, or it is not a plain number.
+    """
+    found = commands.parse_snap_status(link.send(commands.BY_NAME['snap-status']).lines)
+    if not {'state', 'row', 'lost'} <= set(found):
+        raise session.SessionError('the unit did not say how the capture stands')
+    return found
+
+
+def _stranded(path: str, error: Exception) -> api.Result:
+    """The failed Result for something that went wrong once the capture was made, which says where the capture is."""
+    result = api.failure(_NAME, error)
+    result.data['path'] = path
+    if result.error is not None:
+        result.error['message'] += f'; the capture is on the card at {path}'
+    return result
+
+
+def _unsupported(link: session.Session) -> api.Result:
+    """The Result for a unit whose firmware has no `snap`."""
+    message = f'firmware {link.firmware!r} cannot take a screenshot; 1.99.9 or later can'
+    return api.Result(_NAME, False, error={'code': api.UNSUPPORTED, 'message': message})
+
+
+def _waited(link: session.Session) -> commands.Data:
+    """Poll the capture every SNAP_POLL_S until the unit is idle.
+
+    Raises:
+        session.SessionError: If it is still running after SNAP_MAX_S, or the unit's answer cannot be read.
+    """
+    start = _now()
+    while _now() - start < SNAP_MAX_S:
+        _sleep(SNAP_POLL_S)
+        found = _state(link)
+        if found['state'] == 0:
+            return found
+    raise session.SessionError(f'the capture was still running after {SNAP_MAX_S} s')
 
 
 def build_png(width: int, rows: list[bytes], hdr: bool) -> bytes:
@@ -340,3 +455,39 @@ def row_stride(width: int) -> int:
         The distance between the start of one row and the next.
     """
     return _BLOCK_HEADER + _FILTER_BYTE + width * 3
+
+
+def take(source: str, out: Optional[str], rows: Rows, step: int, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Have the unit capture its input or output picture, wait for it, and optionally fetch it.
+
+    Nothing is written to the card but the unit's own capture. Before the port is opened the source, the file
+    to write and the rows and step are checked. Then, in one conversation: the firmware must be 1.99.9 or later,
+    the unit must be idle, `snap 1` or `snap 2` starts the capture and `snap` is polled every SNAP_POLL_S, for at
+    most SNAP_MAX_S, until it is idle. With `out`, the picture is fetched as `fetch_picture` does and saved there.
+
+    Args:
+        source: 'input' or 'output'.
+        out: The file to save the picture in, or None to leave it on the card.
+        rows: With `out`, None or the band of rows to fetch.
+        step: With `out`, the scale-down: 1 to MAX_STEP.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result named `shot` whose `data` has `path` (on the card), `width` and `height` (of the capture there),
+        `saved` (the file, or None) and `removed`. A unit that is already capturing is `refused`, a firmware that
+        is too old `unsupported`, and a capture that loses rows, never ends, or whose answers cannot be read is
+        `protocol`; a failure after the capture was made says where it is on the card.
+    """
+    try:
+        slot = _SLOTS.get(source)
+        if slot is None:
+            raise commands.ValidationError(f'capture the input or the output, not {source!r}')
+        if out is None and (rows is not None or step != 1):
+            raise commands.ValidationError('--rows and --step need -o FILE')
+        if out is not None:
+            api.check_output(out)
+        _checked_range(rows, step)
+    except commands.ValidationError as error:
+        return api.failure(_NAME, error)
+
+    return api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, out, rows, step))

@@ -130,6 +130,7 @@ _driven = {
     'load': ['DV1/MENU.rt4'],
     'wake': [],
     'status': [],
+    'shot': ['output'],
     'set': ['get', 'bezel.style'],
 }
 _also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'], ['set', 'get', 'bezel.zoom']]
@@ -148,6 +149,8 @@ def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: 
     for name, args in _driven.items():
         cli.main([name, *args])
     cli.main(['get', MENU, '-o', str(tmp_path / 'out.bin')])
+    cli.main(['shot', 'input', '-o', str(tmp_path / 'shot.png')])
+    cli.main(['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2'])
     for args in _also_driven:
         cli.main(args)
     words = {line.split()[0] for line in rt4k.lines if line.strip()}

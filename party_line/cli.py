@@ -26,6 +26,7 @@ PROG = 'rt4k'
 SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
 )
+SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
 
 
@@ -42,6 +43,8 @@ def _emit(result: api.Result, as_json: bool) -> None:
     elif result.command == 'get':
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
+    elif result.command == 'shot':
+        print(f'{result.data["path"]}' + (f' -> {result.data["saved"]}' if result.data['saved'] else ''))
     else:
         lines = result.data['rows'] if result.command == 'osd' else result.raw
         if lines:
@@ -52,7 +55,7 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     """Run the command the arguments name, other than the refusal of an output file."""
     if args.command == 'set':
         return _set(args.plan)
-    return _picture(args) if _picture_asked(args) else _plain(args)
+    return _screenshot(args) if args.command == 'shot' or _picture_asked(args) else _plain(args)
 
 
 def _plain(args: argparse.Namespace) -> api.Result:
@@ -65,18 +68,23 @@ def _plain(args: argparse.Namespace) -> api.Result:
     )
 
 
-def _picture(args: argparse.Namespace) -> api.Result:
-    """Read part or a scaled copy of a screenshot, as `get --rows` or `get --step` asks."""
+def _screenshot(args: argparse.Namespace) -> api.Result:
+    """Take a screenshot, or read part or a scaled copy of one, as the arguments ask."""
     try:
         rows = None if args.rows is None else shot.parse_rows(args.rows)
     except commands.ValidationError as error:
         return api.failure(args.command, error)
-    return shot.get(args.value, rows, 1 if args.step is None else args.step, api.LOCK_WAIT_S)
+    step = 1 if args.step is None else args.step
+    return (
+        shot.take(args.source, args.output, rows, step, api.LOCK_WAIT_S)
+        if args.command == 'shot'
+        else shot.get(args.value, rows, step, api.LOCK_WAIT_S)
+    )
 
 
 def _picture_asked(args: argparse.Namespace) -> bool:
     """Whether the arguments ask for part of a screenshot or a scaled copy of one."""
-    return getattr(args, 'rows', None) is not None or getattr(args, 'step', None) is not None
+    return args.command == 'get' and (args.rows is not None or args.step is not None)
 
 
 def _plan(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, list[str]]:
@@ -117,7 +125,7 @@ def _run(args: argparse.Namespace) -> api.Result:
     """Run what the arguments ask for, and save a download to the file they name, if they name one."""
     output = getattr(args, 'output', None)
     result = _refused(args, output) or _dispatch(args)
-    return _saved(result, output) if output is not None and result.ok else result
+    return _saved(result, output) if output is not None and result.ok and result.command == 'get' else result
 
 
 def _set(plan: tuple[str, list[str]]) -> api.Result:
@@ -160,6 +168,11 @@ def build_parser() -> argparse.ArgumentParser:
                 sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
+    sub = subparsers.add_parser('shot', help=SHOT_HELP, description=SHOT_HELP)
+    sub.add_argument('source', choices=['input', 'output'], help='the picture to capture')
+    sub.add_argument('-o', '--output', metavar='FILE', help='fetch the picture and write it here')
+    sub.add_argument('--rows', metavar='A:B', help='with -o, only rows A up to B')
+    sub.add_argument('--step', type=int, metavar='N', help='with -o, scale the picture down by N')
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')
     return parser

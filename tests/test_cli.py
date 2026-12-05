@@ -38,6 +38,7 @@ SUBCOMMANDS = {
     'wake',
     'status',
     'set',
+    'shot',
 }
 
 EXPECTED_CODES = {
@@ -580,3 +581,72 @@ def test_rows_past_the_picture_are_exit_2_and_leave_no_file(rt4k: FakeRT4K, fold
     _capture(rt4k)
     assert cli.main(['get', CARD, '-o', str(folder / 'out.png'), '--rows', '0:13']) == 2
     assert os.listdir(folder) == []
+
+
+def test_shot_prints_where_the_capture_is(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Without a file the capture stays on the card and its path is the output."""
+    assert cli.main(['shot', 'output']) == 0
+    seen = capsys.readouterr()
+    assert (seen.out, seen.err) == ('/screenshots/snap 0.png\n', '')
+    assert [line for line in rt4k.lines if line.startswith('snap ')] == ['snap 2']
+
+
+def test_shot_with_a_file_writes_the_picture_and_says_so(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The file holds the capture, and the output names both."""
+    target = folder / 'in.png'
+    assert cli.main(['shot', 'input', '-o', str(target)]) == 0
+    assert capsys.readouterr().out == f'/screenshots/snap 0.png -> {target}\n'
+    assert target.read_bytes() == rt4k.files['/screenshots/snap 0.png']
+    assert os.listdir(folder) == ['in.png']
+
+
+def test_shot_with_rows_and_a_step_writes_a_smaller_picture(rt4k: FakeRT4K, folder: Path) -> None:
+    """--rows and --step are the picture's, as for `get`."""
+    rt4k.faults.snap.size = (8, 12)
+    target = folder / 'small.png'
+    assert cli.main(['shot', 'output', '-o', str(target), '--rows', '0:8', '--step', '4']) == 0
+    assert pngs.decoded(target.read_bytes())[0] == 2
+
+
+def test_shot_in_json_has_the_data(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The JSON is the Result's."""
+    assert rt4k.running
+    assert cli.main(['--json', 'shot', 'output']) == 0
+    parsed = json.loads(capsys.readouterr().out)
+    assert parsed['command'] == 'shot' and parsed['data']['path'] == '/screenshots/snap 0.png'
+    assert parsed['data']['saved'] is None and parsed['data']['removed'] is False
+
+
+_shot_refusals = {
+    'rows_without_a_file': ['shot', 'output', '--rows', '1:2'],
+    'a_step_without_a_file': ['shot', 'output', '--step', '2'],
+    'a_missing_folder': ['shot', 'output', '-o', 'NO/out.png'],
+    'rows_that_are_not_numbers': ['shot', 'output', '-o', 'OUT', '--rows', 'x'],
+    'a_step_over_the_limit': ['shot', 'output', '-o', 'OUT', '--step', '99'],
+}
+
+
+@pytest.mark.parametrize('args', _shot_refusals.values(), ids=list(_shot_refusals))
+def test_a_shot_asked_for_wrongly_is_exit_2_and_sends_nothing(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """Checked before the port is opened, so no capture is started."""
+    words = [word.replace('NO', str(folder / 'no')).replace('OUT', str(folder / 'out.png')) for word in args]
+    assert cli.main(words) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b'' and os.listdir(folder) == []
+
+
+def test_shot_of_something_else_is_a_usage_error(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Only the input and the output can be captured."""
+    assert cli.main(['shot', 'menu']) == 2
+    assert 'usage: rt4k' in capsys.readouterr().err and rt4k.written == b''
+
+
+def test_a_unit_that_is_already_capturing_is_exit_1(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """A refusal is exit 1 with the unit's state in the message."""
+    rt4k.faults.snap.busy = True
+    assert cli.main(['shot', 'output']) == 1
+    assert capsys.readouterr().err.startswith('rt4k: refused: a capture is already running')
