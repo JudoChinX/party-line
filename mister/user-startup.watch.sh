@@ -1,5 +1,10 @@
-# >>> retrothink: DV1 fallback watcher >>>
-# Load a profile over serial for the cores DV1 cannot switch for (the menu, by
-# default). Managed by retrothink's install.sh -- edits here are replaced.
-[ -x /media/fat/retrothink/rt4k-dv1-watch.sh ] && (/media/fat/retrothink/rt4k-dv1-watch.sh >/dev/null 2>&1 &)
-# <<< retrothink: DV1 fallback watcher <<<
+# >>> party-line: watch >>>
+# Load an RT4K profile when the running core changes, for the cores listed in
+# /media/fat/party-line/dv1-map.ini. Starts one watcher in the background, and
+# none if one is already running. Managed by party-line's install.sh --
+# edits here are replaced.
+# shellcheck disable=SC2009 # BusyBox on the MiSTer has no pgrep.
+if [ -f /media/fat/party-line/rt4k ] && ! ps w | grep -q '[p]ython3 -m party_line watch'; then
+    (sh /media/fat/party-line/rt4k watch >/dev/null 2>&1 &)
+fi
+# <<< party-line: watch <<<
