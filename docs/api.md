@@ -41,7 +41,8 @@ in the `get` example is invented; a real profile is 23,004 bytes.
 
 The keys come in this order. A `Result` also has `warning` (something that did not fail the command, such as a
 port found under its kernel name) and `content` (the bytes of a download). Neither is in the JSON: the command line
-prints the warning on stderr as `rt4k: warning: ...`, and a file's bytes are in `data.content_base64`.
+prints the warning on stderr as `rt4k: warning: ...`, and a file's bytes are in `data.content_base64`, made only when the JSON is (a Python caller has the bytes
+in `Result.content`, and `data` holds only `size` and `sha256`).
 
 A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
 guess. A number the package has worked out or checked (`count`, `get`'s `size`, `width`, `height`) is a JSON number. `rows` of `osd` is a list of strings.
@@ -89,7 +90,7 @@ it.
 | `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. |
 | `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21). `raw` ends with the unit's `ls end` line. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
-| `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, left out when `-o` saved them to a file. With `--rows` or `--step` the data is `path` and `size`. |
+| `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | Nothing. The unit answers `Bad Command: pwr on` when it is already awake (as recorded on firmware 1.75 to 1.86, not on 1.99.21), which counts as success. |
