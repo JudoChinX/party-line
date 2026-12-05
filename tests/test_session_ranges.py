@@ -9,6 +9,7 @@ import pytest
 
 from party_line import commands
 from party_line import port
+from party_line import rtl1
 from party_line import session
 from tests.fake_rt4k import FakeRT4K
 from tests.test_session import GET
@@ -134,3 +135,54 @@ def test_a_bad_range_among_good_ones_sends_nothing(rt4k: FakeRT4K, link: session
     with pytest.raises(ValueError, match='not a ranged read'):
         link.fetch_ranges(commands.BY_NAME['stat'], '/a', [(0, 1)])
     assert rt4k.written == b''
+
+
+def test_a_unit_that_serves_one_byte_windows_fails_the_read(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
+    """Windows of 1 byte are a failed attempt, tried 4 times and then given up on, with the run speed back."""
+    rt4k.files['/a.bin'] = bytes(range(256)) * 20
+    rt4k.faults.window_size = 1
+    with pytest.raises(session.SessionError, match='failed 4 times: .*shorter than'):
+        link.fetch_ranges(GET, '/a.bin', [(0, 5000)])
+    clock.settle()
+    assert len(_gets(rt4k)) == session.WINDOW_ATTEMPTS
+    assert _aborts(rt4k) == []
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_whole_file_read_of_one_byte_windows_fails_too(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The same bound holds for a read with no length, which would otherwise run 67 million windows."""
+    rt4k.files['/a.bin'] = b'abc' * 1000
+    rt4k.faults.window_size = 1
+    with pytest.raises(session.SessionError, match='failed 4 times'):
+        link.fetch(GET, '/a.bin')
+    assert len(_gets(rt4k)) == session.WINDOW_ATTEMPTS
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+
+
+def test_a_unit_that_serves_4096_byte_windows_is_read_whole(rt4k: FakeRT4K, link: session.Session) -> None:
+    """A cap below the window size but above one frame still works; only the last window may be short."""
+    rt4k.files['/a.bin'] = bytes(range(256)) * 40
+    rt4k.faults.window_size = 4096
+    got = link.fetch(GET, '/a.bin')
+    assert got.content == rt4k.files['/a.bin']
+    assert len(_gets(rt4k)) == 3
+
+
+def test_a_range_never_takes_more_windows_than_its_length_needs(
+    link: session.Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A unit that keeps growing the size it reports cannot keep a read going: the windows are counted."""
+    sizes = iter(range(10000, 10**6, 1000))
+
+    def window(
+        _self: session.Session, _wire: str, check: object = None, screen: object = None
+    ) -> tuple[str, dict[str, str], bytes]:
+        assert check is not None and screen is not None
+        return '', {'total': str(next(sizes)), 'off': '0'}, b'x' * rtl1.MAX_PAYLOAD
+
+    monkeypatch.setattr(session.Session, '_window', window)
+    ranged = getattr(session.Session, '_ranged')
+    with pytest.raises(session.SessionError, match='more windows than'):
+        ranged(link, GET, '/a.bin', 0, None)

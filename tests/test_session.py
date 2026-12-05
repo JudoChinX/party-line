@@ -626,9 +626,17 @@ def test_a_window_that_is_not_the_one_asked_for_is_an_error(rt4k: FakeRT4K, link
 
 def test_a_window_that_comes_back_empty_before_the_end_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
     """A unit that says the file is longer than it sends does not keep the loop spinning."""
-    rt4k.files['/a.bin'] = b'abc' * 10
+    rt4k.files['/a.bin'] = b''
     rt4k.faults.claim_total = 100
     with pytest.raises(session.SessionError, match='came back empty'):
+        link.fetch(GET, '/a.bin')
+
+
+def test_a_short_window_before_the_end_is_an_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """A unit that says the file is longer than it sends, a little at a time, is refused at the first short window."""
+    rt4k.files['/a.bin'] = b'abc' * 10
+    rt4k.faults.claim_total = 100
+    with pytest.raises(session.SessionError, match='shorter than 2048 bytes'):
         link.fetch(GET, '/a.bin')
 
 
@@ -812,7 +820,7 @@ def test_a_unit_that_sends_more_than_a_window_is_cut_off(
 ) -> None:
     """Data past WINDOW bytes in one window is a failed window, not memory without a limit."""
     rt4k.files['/big.bin'] = _bytes(session.WINDOW + 10000)
-    rt4k.faults.ignore_length = True
+    rt4k.faults.window_size = 10**9
     with pytest.raises(session.SessionError, match='more than 262144 bytes'):
         link.fetch(GET, '/big.bin')
     clock.settle()

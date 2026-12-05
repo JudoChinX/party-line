@@ -198,14 +198,17 @@ def _ends(command: commands.Command) -> Callable[[str], bool]:
     return ends
 
 
-def _expecting(position: int, end: Optional[int]) -> Callable[[dict[str, str], bytes], None]:
-    """What a window of a file must be: at this position, as long as it says, and not empty before the end."""
+def _expecting(position: int, end: Optional[int], want: int) -> Callable[[dict[str, str], bytes], None]:
+    """What a window of a file must be: placed and sized as asked, not empty, and a whole frame unless the last."""
 
     def check(ready: dict[str, str], data: bytes) -> None:
+        stop = _stop(ready, end)
         if ready.get('off') != str(position) or _size(ready, 'len') != len(data):
             raise _Retry(f'the window is not the one asked for at {position}: {ready}')
-        if not data and position < _stop(ready, end):
+        if not data and position < stop:
             raise _Retry(f'the window at {position} came back empty')
+        if position + len(data) < stop and len(data) < min(want, rtl1.MAX_PAYLOAD):
+            raise _Retry(f'the window at {position} was shorter than {rtl1.MAX_PAYLOAD} bytes and not the last')
 
     return check
 
@@ -557,20 +560,26 @@ class Session:
 
         Raises:
             SessionError: If a window comes back empty before the range ends, or says something the request
-                does not account for.
+                does not account for, or the range takes more than ceil(length / MAX_PAYLOAD) + 1 windows.
         """
         chunks: list[bytes] = []
         position = offset
         end = None if length is None else offset + length
         stop: Optional[int] = None
         total = ''
+        windows = 0
+        allowed = 0
         while stop is None or position < stop:
             want = WINDOW if end is None else min(WINDOW, end - position)
             _, ready, data = self._window(
-                command.render(path, offset=position, length=want), _expecting(position, end), _too_big
+                command.render(path, offset=position, length=want), _expecting(position, end, want), _too_big
             )
             total = total or ready.get('total', '')
             stop = _stop(ready, end)
+            windows += 1
+            allowed = allowed or -(-max(stop - offset, 0) // min(WINDOW, rtl1.MAX_PAYLOAD)) + 1
+            if windows > allowed:
+                raise SessionError(f'the read of {path} needed more windows than {allowed}, the most its length allows')
             data = data[: max(0, stop - position)]
             chunks.append(data)
             position += len(data)
