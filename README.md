@@ -1,172 +1,207 @@
 # Party Line
 
-Control a **RetroTINK 4K** from the **MiSTer** it is scaling, over the RT4K's
-USB serial port. You don't need a microcontroller, a Raspberry Pi or any other
-extra computer, because the MiSTer is the host.
+Control a **RetroTINK 4K** from the **MiSTer** it is scaling, over the RT4K's USB serial port. You don't need a
+microcontroller, a Raspberry Pi or any other extra computer, because the MiSTer is the host.
 
-> Not affiliated with RetroTINK LLC. The RT4K's extended serial interface is
-> undocumented upstream ("documentation pending"). Everything here was measured
-> on one unit. See [What it has been tested on](#what-it-has-been-tested-on).
+> Not affiliated with RetroTINK LLC. The RT4K's extended serial interface is undocumented upstream ("documentation
+> pending"). Everything here was measured on one unit. See [Tested on](#tested-on).
 
 ## What it does
 
-- **Gives DV1 a fallback.** DV1 picks an RT4K profile from the core name the
-  MiSTer tags its video with. The menu core, when run with
-  `[menu] direct_video=0` (the usual fix for the menu rendering garbled under
-  direct video), sends *untagged* 1080p. The RT4K then keeps whatever profile
-  the last game left loaded, and the menu is drawn through it.
-  `rt4k-dv1-watch.sh` watches `/tmp/CORENAME` and runs `prof load` on the
-  profile you mapped for the menu. It does the same for any other core DV1
-  misses on your setup.
-- **Fixes the Zaparoo "flaky serial" trap.** Zaparoo's reader auto-detect
-  re-programs every `/dev/ttyUSB*` to 115200 once a second. On the RT4K's port
-  that looks exactly like a bad cable. A udev rule renames the RT4K to
+- **Reads the unit**: its firmware, the loaded profile, the input and output, its on-screen menu as text, and the files
+  on its SD card.
+- **Controls it**: loads a profile, presses a remote button, wakes it, and changes named settings.
+- **Takes screenshots** of what it is scaling, and fetches them.
+- **Gives DV1 a fallback.** DV1 picks an RT4K profile from the core name the MiSTer tags its video with. The menu core,
+  when run with `[menu] direct_video=0` (the usual fix for the menu rendering garbled under direct video), sends
+  *untagged* 1080p. The RT4K then keeps whatever profile the last game left loaded. The optional watcher loads the
+  profile you mapped for the menu, and for any other core DV1 misses on your setup.
+- **Fixes the Zaparoo "flaky serial" trap.** Zaparoo's reader auto-detect re-programs every `/dev/ttyUSB*` to 115200
+  once a second. On the RT4K's port that looks exactly like a bad cable. A udev rule renames the RT4K to
   `/dev/rt4k-serial`, out of Zaparoo's reach. See [docs/zaparoo.md](docs/zaparoo.md).
-- **A serial CLI, `rt4k-serial.py`.** It sends any command, reads the OSD as
-  text, and does `get` / `put` / `ls` / `stat` of files on the RT4K's SD card,
-  plus `prof load` / `prof get`. It uses only the Python standard library and
-  runs on the MiSTer. From a workstation it re-runs itself on the MiSTer over
-  ssh, so nothing needs deploying for that.
-- **Deploys profiles over serial, with no SD-card pull.**
-  `rt4k-serial-deploy.py` pushes a local folder of profiles to the card. It
-  classifies every file card-vs-local-vs-last-deploy first, so **a profile you
-  tuned on the unit is never overwritten**. Every overwritten copy is kept, and
-  every write is read back and hashed.
+
+It uses only the Python standard library, sends a short fixed list of commands, and keeps one process on the port at a
+time. [docs/technical-audit.md](docs/technical-audit.md) lists everything it can send and write.
 
 ## Hardware
 
-The RT4K's USB-C port carries both its **power** and its serial link, and the
-RT4K needs about 5 V 2 A. A MiSTer USB port can't supply that. So:
+The RT4K's USB-C port carries both its **power** and its serial link, and the RT4K needs about 5 V 2 A. A MiSTer USB
+port can't supply that. So:
 
-- **A USB power/data splitter.** The kind sold for powering a Raspberry Pi
-  while using its data port. The RT4K keeps its own 2 A supply on the power
-  side, and only D+/D-/GND run to a MiSTer USB port. The ConsoleMods RT4K
-  wiki lists this as one of the supported ways to connect.
-  **Meter it before it touches the RT4K.** The host's 5 V must *not* reach
-  the RT4K side, and the RT4K's jack should read at least 4.75 V under load.
-- Nothing else. The MiSTer kernel has the FTDI driver built in, and the RT4K
-  appears as an FT232R (`0403:6001`).
+- **A USB power/data splitter.** The kind sold for powering a Raspberry Pi while using its data port. The RT4K keeps its
+  own 2 A supply on the power side, and only D+/D-/GND run to a MiSTer USB port. The ConsoleMods RT4K wiki lists this as
+  one of the supported ways to connect.
+  **Meter it before it touches the RT4K.** The host's 5 V must *not* reach the RT4K side, and the RT4K's jack should read
+  at least 4.75 V under load.
+- Nothing else. The MiSTer kernel has the FTDI driver built in, and the RT4K appears as an FT232R (`0403:6001`).
 
 ## Install
 
-On the MiSTer, as root, from a copy of this repository (the installer is
-plain `sh` and needs only Python 3, which the MiSTer has):
+On the MiSTer, as root, from a copy of this repository (the installer is plain `sh` and needs Python 3, which the MiSTer
+has; the package is written for 3.9 and later):
 
 ```sh
 git clone https://github.com/JudoChinX/party-line.git && cd party-line
 sh install.sh                  # the package and the udev rename
 sh install.sh --with-watcher   # also start the watcher at every boot
+sh install.sh --uninstall      # remove it all
 ```
 
-That puts everything in `/media/fat/party-line/` and adds marked blocks to
-`/media/fat/linux/user-startup.sh`: the udev rename directly after the
-shebang, so it runs before Zaparoo, and, with `--with-watcher`, the watcher at
-the bottom. The file is backed up once, to `user-startup.sh.party-line-bak`.
-Re-running is safe, and a re-run without `--with-watcher` removes the watcher
-block. `sh install.sh --uninstall` removes the folder and both blocks; it does
-not restore the backup. Your `dv1-map.ini` is kept across re-installs.
+It puts the package in `/media/fat/party-line/` and adds marked blocks to `/media/fat/linux/user-startup.sh`: the udev
+rename directly after the shebang, so it runs before Zaparoo, and, with `--with-watcher`, the watcher at the bottom. The
+file is backed up once, to `user-startup.sh.party-line-bak`. Re-running is safe, and a re-run without `--with-watcher`
+removes the watcher block. `sh install.sh --uninstall` removes the folder, both blocks and the rule, and gives back
+every byte of your `user-startup.sh` if it existed before the install (a file the installer created is left with its
+shebang); it does not restore the backup. Your `dv1-map.ini` is kept across re-installs.
+The full list of what it writes is in [the audit](docs/technical-audit.md#everything-it-writes-on-the-mister).
 
 Then check the link:
 
 ```sh
-export RT4K_HOST=root@<your-mister>
-scripts/rt4k-serial.py ver        # RT4KPRO, FW Version: ...
-scripts/rt4k-serial.py status
-scripts/rt4k-serial.py osd        # the RT4K's on-screen menu, as text
+sh /media/fat/party-line/rt4k ver        # RT4KPRO, FW Version: ...
+sh /media/fat/party-line/rt4k status
+sh /media/fat/party-line/rt4k osd        # the RT4K's on-screen menu, as text
 ```
 
-The RT4K ships with serial over USB at **2,000,000 baud** (firmware 1.75.0 and
-later), and that is what the tool expects.
+The RT4K ships with serial over USB at **2,000,000 baud** (firmware 1.75.0 and later). The package finds the speed
+itself and brings the unit to 2,000,000. The examples below write `rt4k` for `sh /media/fat/party-line/rt4k`, and `rt4k --json COMMAND`
+prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 
-## The DV1 watcher
+## Commands
 
-Edit `/media/fat/party-line/dv1-map.ini`: under `[cores]`, one
-`CORENAME = profile path` per line, with the path relative to `/profile` on the
-RT4K's card. The shipped map has `MENU = DV1/MENU.rt4` commented out. **List only cores DV1 genuinely misses.** A
-watcher that answered for every core would race DV1 and override its correct
-choice. The file explains how to spot a miss.
+| Command | Usage | What it does |
+|---|---|---|
+| `ver` | `rt4k ver` | Firmware version and build tag. |
+| `profile` | `rt4k profile` | The profile currently loaded. |
+| `input` | `rt4k input` | The selected input. |
+| `output` | `rt4k output` | The selected output. |
+| `status` | `rt4k status` | The unit, the loaded profile, the input and the output, in one call. |
+| `struct` | `rt4k struct` | The layout of the unit's settings block, and whether the package knows it. |
+| `osd` | `rt4k osd` | The on-screen menu, as text. |
+| `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries). |
+| `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
+| `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
+| `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings. |
+| `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it. |
+| `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
+| `remote` | `rt4k remote KEY` | Press one remote button (`pwr` = sleep). |
+| `wake` | `rt4k wake` | Wake the unit from sleep. |
+| `watch` | `rt4k watch [--once]` | The optional watcher; see [below](#the-optional-watcher). |
+
+A command that fails prints `rt4k: <code>: <message>` on stderr and exits non-zero; the codes and statuses are in
+[docs/api.md](docs/api.md#error-codes-and-exit-statuses). `rt4k --help` and `rt4k COMMAND --help` say the rest.
+
+## Settings
+
+`rt4k set list` prints every setting the package knows, 45 of them, with where it is in the menu and what it takes.
 
 ```sh
-sh /media/fat/party-line/rt4k watch --once   # one pass, then exit
+rt4k set get bezel.zoom                       # a name, or the end of one if it is not ambiguous
+rt4k set advanced.crt_effects.bezel.zoom -5   # a number, in the menu's units
+rt4k set bezel.style pvm                      # a choice, by its label, in any case
+```
+
+A choice can be set. A number can be set only where its menu range is known, and today that is two of them
+(`advanced.crt_effects.bezel.zoom` and `advanced.bfi.rolling.motion_clarity`); the other numbers can be read, and are
+marked read-only. Every value is checked before anything is sent, and every write is read back; one that the unit did
+not keep is `verify_failed`.
+
+**A `set` change is expected to be live only**: on firmware 1.99.8, where the settings were measured, `load`, or a core
+switch that loads a profile, discarded it. That is not confirmed on 1.99.21. Nothing here is meant to save
+settings to the unit.
+
+Settings work only where the package knows the layout of the unit's settings block, and that is firmware 1.99.21 today.
+On any other firmware, `set` says `unsupported` and sends nothing to the block.
+
+## Screenshots
+
+`rt4k shot output -o picture.png` has the unit save a picture of its output, waits for it, fetches it and saves it.
+It needs firmware **1.99.9 or later**. The capture is an uncompressed PNG on the unit's card: 6,227,343 bytes at
+1920x1080 and 24,896,239 at 4K HDR. A 262,144-byte window takes about 6.6 s, so a whole 4K capture takes roughly **ten
+minutes**.
+
+`--rows A:B` fetches only rows A up to B, and `--step N` a copy scaled down by N, built from only the rows it needs; both
+need `-o`. `rt4k get '/screenshots/snap 0.png' -o part.png --rows 0:100` does the same to a capture already on the card.
+Without `--rm` the capture stays on the card; with it, `shot` deletes that capture once your picture is saved
+(what `rm` answers on 1.99.21 is not confirmed; see [Tested on](#tested-on)).
+
+## The optional watcher
+
+Edit `/media/fat/party-line/dv1-map.ini`: under `[cores]`, one `CORENAME = profile path` per line, with the path relative
+to `/profile` on the RT4K's card. The shipped map has `MENU = DV1/MENU.rt4` commented out. **List only cores DV1
+genuinely misses.** A watcher that answered for every core would race DV1 and override its correct choice. The file
+explains the menu case, the one it was written for.
+
+```sh
+sh /media/fat/party-line/rt4k watch --once   # act on the current core, then exit
 cat /tmp/party-line/watch.log                # what it did
 ```
 
-It needs `inotifywait`, costs about 1 MB of RAM while idle, and spends about
-0.9 s of Python per core switch.
-
-## Deploying profiles
-
-Keep a local folder laid out like the root of the RT4K's card, containing
-`profile/...`:
-
-```sh
-export RT4K_HOST=root@<your-mister> RT4K_MIRROR=~/rt4k-card
-scripts/rt4k-serial-deploy.py launch --dry-run   # what would be sent
-scripts/rt4k-serial-deploy.py launch             # runs detached on the MiSTer
-scripts/rt4k-serial-deploy.py status
-scripts/rt4k-serial-deploy.py collect            # results, backups, baseline
-```
-
-A deploy takes about 1 s per 23 KB profile. **On a first deploy there is no
-baseline**, so any file already on the card that differs from yours is a
-*conflict* and is left alone. Only files the card lacks are written. After
-`collect`, `MIRROR/.deployed-manifest.txt` records what was verified, so the
-next deploy can tell "you changed it locally" (it is sent) from "someone tuned
-it on the unit" (it is left alone).
-
-Paths containing spaces are refused, because the firmware's `get`/`put`
-tokenise on spaces.
+With `--with-watcher` it starts at boot. It reads `/tmp/CORENAME` twice a second, loads the mapped profile when the
+core changes, and never holds the port: if another tool has it, the load is logged as `busy` and tried again at the
+next core change. The map is read when the watcher starts; restart it after an edit.
 
 ## Safety
 
-- One process at a time on the port. Every tool takes `/tmp/rt4k-serial.lock`,
+- **One process at a time on the port.** Every command that talks to the unit takes `/tmp/rt4k-serial.lock` first and
+  gives it back (the watcher takes it for each load only),
   because two readers on one tty interleave and corrupt binary transfers.
-- `rt4k-serial.py rm` exists and does what it says.
-- If a transfer is interrupted and the RT4K stops answering text commands,
-  **wait about a minute**. It times out of binary mode on its own (`put timeout`).
-  Don't power-cycle it.
-- There is deliberately **no firmware-flashing tool** here yet. It has only been
-  exercised on one RT4K Pro.
+- No command the package sends carries file content or a rename. By themselves, only `snap` (the unit saves a capture)
+  and `rm` (sent only for the capture the same run took, after it was fetched and saved) are meant to change the unit's
+  card. `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu
+  can, including saving a profile. What `rm` (with a path containing a space) and `apply full` do on firmware 1.99.21
+  has not been confirmed on hardware.
+- There is deliberately **no firmware-flashing tool**.
+- Everything that comes back from the unit is treated as untrusted: replies and transfers have deadlines and size
+  caps, and a unit that is silent, unplugged or babbling gives an error, not a hang.
+- To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-## What it has been tested on
+## Tested on
 
 | | |
 |---|---|
-| RT4K | **one RT4K Pro**, firmware 1.75.0 through 1.86.0 |
-| RT4K CE | **untested** |
-| MiSTer | DE10-Nano, MiSTer Linux 5.15, running Zaparoo in place of the stock menu |
-| Host link | USB power/data splitter to a MiSTer USB port |
+| RT4K | **One RT4K Pro, firmware 1.99.21.** |
+| Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, one today. |
+| Not yet confirmed | What `snap 1\|2` (the `snap` status line is recorded), `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been confirmed on hardware; nor that each setting's offset names that setting in the unit's menu (checked only offline, against a loaded profile); nor the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed-on-19921). |
+| RT4K CE | **Untested.** |
+| MiSTer | DE10-Nano, Python 3.9.6. |
+| Host link | USB power/data splitter to a MiSTer USB port. |
 
-Reports from other setups, especially a CE or a stock-menu MiSTer, are the most
-useful contribution right now.
+Reports from other setups, especially a CE, another firmware or a stock-menu MiSTer, are the most useful contribution
+right now. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Tests
 
 ```sh
-cd scripts && python3 -m unittest discover -s tests -v
-for t in scripts/tests/test-*.sh; do bash "$t"; done   # shell tests, device-free
+sh utils/pre-push.sh    # the tools CI runs, on Python 3.13
+.venv39/bin/pytest      # the tests on Python 3.9
 ```
 
-## Protocol notes
+The tests run the package against a fake RT4K on a pseudo-terminal, with replies recorded from an RT4K Pro on firmware
+1.99.21. `tests/test_docs.py` checks that the table of commands above is the command line's own set, and replays every
+example in [docs/api.md](docs/api.md). Set-up is in [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
-[docs/protocol.md](docs/protocol.md) covers the command set as measured, the
-RTL1 binary framing, and why transfers run at 1 Mbaud.
+## More documents
+
+- [docs/api.md](docs/api.md): the result, the error codes, the Python API, an example for each command.
+- [docs/technical-audit.md](docs/technical-audit.md): what it can send and write, the guarantees and the tests that hold them.
+- [docs/protocol.md](docs/protocol.md): the serial protocol as the package uses it.
+- [docs/zaparoo.md](docs/zaparoo.md): why the RT4K's port is renamed.
+- [docs/style-guide.md](docs/style-guide.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and
+  [CHANGELOG.md](CHANGELOG.md).
 
 ## Credits
 
-- **PIPe**, whose [RT4K web remote](https://rt4k-remote.pipe.hr/) established
-  the USB transport contract (baud, flow control, reply prefixes, timings)
-  this client follows.
+- **PIPe**, whose [RT4K web remote](https://rt4k-remote.pipe.hr/) established the USB transport contract (baud, flow
+  control, reply prefixes, timings) this client follows.
 - **Guspaz** ([rt4k_pi](https://github.com/Guspaz/rt4k_pi)), and **donutswdad**
   ([DonutDongle](https://github.com/svirant/DonutDongle),
-  [DonutShop](https://github.com/svirant/DonutShop)), for mapping the RT4K
-  serial world first.
+  [DonutShop](https://github.com/svirant/DonutShop)), for mapping the RT4K serial world first.
 - **RetroTINK LLC** for opening the serial interface at all.
 
-This client was written against the protocol those projects speak. The
-timing constants marked `PIPe:` in `rt4k-serial.py` come from PIPe's client.
-The file-layer commands were found by probing, and everything was re-measured
-on hardware.
+This client was written against the protocol those projects speak. The timing constants `REPLY_FIRST_S` and
+`REPLY_IDLE_S` in `party_line/session.py` come from PIPe's client. The file-layer commands were found by probing, and
+everything was re-measured on hardware.
 
 ## License
 

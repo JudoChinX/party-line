@@ -401,3 +401,31 @@ def test_a_documented_pytest_command_on_named_files_turns_the_coverage_gate_off(
     ]
     assert named
     assert [line for text in texts for line in coverage_gated(text)] == []
+
+
+def names_in_a_table(section: str) -> list[str]:
+    """The first column of a markdown table whose first cells are each one name in backticks."""
+    return re.findall(r'^\| `([a-z]+)` \|', section, re.MULTILINE)
+
+
+_table_cases = {
+    'a_name_in_each_row': ('| Command | What |\n|---|---|\n| `ver` | x |\n| `get` | y |\n', ['ver', 'get']),
+    'the_header_is_not_a_name': ('| Command | What |\n|---|---|\n', []),
+    'a_usage_is_not_a_name': ('| `get PATH` | x |\n', []),
+    'a_second_column_is_not_the_first': ('| x | `ver` |\n', []),
+}
+
+
+@pytest.mark.parametrize('case', _table_cases.values(), ids=list(_table_cases))
+def test_the_table_reader_takes_only_the_first_column_names(case: tuple[str, list[str]]) -> None:
+    """The check below compares what this reads with the parser, so it must read the names and nothing else."""
+    text, names = case
+    assert names_in_a_table(text) == names
+
+
+def test_the_readmes_commands_are_the_command_lines() -> None:
+    """Each row of the README's table of commands is a subcommand the parser takes, and each subcommand has a row."""
+    text = (ROOT / 'README.md').read_text(encoding='utf-8')
+    names = names_in_a_table(_section(text, 'Commands'))
+    assert len(names) == len(set(names))
+    assert set(names) == subcommands()
