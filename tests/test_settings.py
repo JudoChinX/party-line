@@ -11,6 +11,7 @@ from party_line import api
 from party_line import catalog
 from party_line import firmware
 from party_line import port
+from party_line import session
 from party_line import settings
 from tests.fake_rt4k import FakeRT4K
 
@@ -258,13 +259,51 @@ def test_a_write_past_the_layouts_poke_limit_pokes_nothing(rt4k: FakeRT4K, monke
     assert _words(rt4k) == ['struct'] and not any(rt4k.block)
 
 
-def test_a_refused_poke_ends_the_write_before_apply(rt4k: FakeRT4K) -> None:
-    """The unit's refusal is `refused`, and nothing is applied or read back."""
+def _second_poke() -> str:
+    """The wire line of the second poke of a write of BEZEL and BOW."""
     row = catalog.lookup(BOW)
-    rt4k.replies[f'poke 0x{row.offset:x} {(-5).to_bytes(1, "little", signed=True).hex()}'] = ['[COM] Bad Command: poke']
+    return f'poke 0x{row.offset:x} {(-5).to_bytes(1, "little", signed=True).hex()}'
+
+
+def test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_poked(rt4k: FakeRT4K) -> None:
+    """The unit's refusal keeps its code; the first setting is in the block, unapplied, and is reported."""
+    rt4k.replies[_second_poke()] = ['[COM] Bad Command: poke']
     result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
     assert (result.ok, _code(result)) == (False, 'refused')
-    assert _words(rt4k) == ['struct', 'poke', 'poke'] and 'apply full' not in rt4k.lines
+    assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: 'PVM'}
+    assert result.raw == [f'{BEZEL} = PVM']
+    assert _words(rt4k) == ['struct', 'poke', 'poke', 'peek'] and 'apply full' not in rt4k.lines
+
+
+def test_a_unit_that_goes_silent_after_a_poke_still_reports_it(rt4k: FakeRT4K) -> None:
+    """Silence is `no_reply`, and the setting that was poked is named."""
+    rt4k.replies[_second_poke()] = []
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'no_reply')
+    assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: 'PVM'}
+    assert 'apply full' not in rt4k.lines
+
+
+def test_the_settings_poked_before_a_failure_are_named_even_if_they_cannot_be_read_back(rt4k: FakeRT4K) -> None:
+    """A failed read-back says so with None and still names the setting."""
+    row = catalog.lookup(BEZEL)
+    rt4k.replies[_second_poke()] = ['[COM] Bad Command: poke']
+    rt4k.replies[f'peek 0x{row.offset:x} 1'] = ['[COM] garbage']
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: None} and result.raw == [f'{BEZEL} = unreadable']
+
+
+def test_a_first_poke_that_fails_has_written_nothing_and_says_only_that(rt4k: FakeRT4K) -> None:
+    """With no setting poked there is nothing to name."""
+    row = catalog.lookup(BEZEL)
+    rt4k.replies[f'poke 0x{row.offset:x} 05'] = ['[COM] Bad Command: poke']
+    result = settings.write([(BEZEL, 'PVM')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'refused')
+    assert 'written but not applied' not in (result.error or {})['message']
+    assert _words(rt4k) == ['struct', 'poke']
 
 
 def test_a_refused_apply_is_refused(rt4k: FakeRT4K) -> None:
@@ -296,3 +335,16 @@ def test_the_listing_marks_what_can_be_set() -> None:
     rows = settings.listing().data['settings']
     assert rows[BEZEL]['writable'] and rows[BOW]['writable'] and not rows['output.input_crop.left_trim']['writable']
     assert (rows[BOW]['minimum'], rows[BOW]['maximum'], rows[BOW]['step']) == (-30.0, 12.0, 1.0)
+
+
+def test_a_read_back_that_raises_is_still_named(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A unit that stops answering during the read-back does not hide what was poked."""
+
+    def silent(_link: session.Session, row: catalog.Setting) -> bytes:
+        raise session.NoReplyError(f'no reply to peek {row.name}')
+
+    rt4k.replies[_second_poke()] = ['[COM] Bad Command: poke']
+    monkeypatch.setattr(settings, '_peek', silent)
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: None}
