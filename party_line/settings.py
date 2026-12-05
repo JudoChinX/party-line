@@ -55,6 +55,11 @@ def _checked(rows: list[catalog.Setting], layout: firmware.Layout) -> None:
             raise commands.ValidationError(f'{row.name} is past the poke limit {layout.poke_limit}')
 
 
+def _declined(error: Exception) -> bool:
+    """Whether the unit explicitly refused a poke with a `Bad Command` line, so that nothing was written."""
+    return isinstance(error, session.RefusedError) and any(line.startswith('Bad Command') for line in error.lines)
+
+
 def _encoded(pairs: list[tuple[str, str]]) -> tuple[list[catalog.Setting], list[bytes]]:
     """The settings and the bytes to store in each, resolved and encoded before anything is sent.
 
@@ -98,34 +103,37 @@ def _poke(link: session.Session, row: catalog.Setting, data: bytes) -> tuple[boo
     """Poke one setting.
 
     Returns:
-        Whether the unit may have written it, and what is wrong with the poke, if anything is.
+        Whether the setting may be in the block now, and what is wrong with the poke, if anything is. Only an
+        explicit `Bad Command` shows that nothing was written: silence, an unexpected reply or a port that fails
+        part way leave it uncertain.
     """
     try:
         reply = link.send(commands.BY_NAME['poke'], offset=row.offset, data=data.hex())
-    except session.SessionError as error:
-        return False, error
+    except (session.SessionError, port.PortError, OSError) as error:
+        return not _declined(error), error
     # Firmware 1.99.8 answered `poke ok <count> @ <offset>`; what 1.99.21 answers is not confirmed, so a bare
     # `poke ok` or any other ending is accepted and only that form is checked against what was sent.
     said = next((found for found in map(_ACKNOWLEDGED.match, reply.lines) if found), None)
     wrong = said is not None and (int(said.group(1)), int(said.group(2))) != (len(data), row.offset)
-    return True, _Unacknowledged(
+    return False, _Unacknowledged(
         f'the unit acknowledged the poke of {row.name} as {said.group(0)!r}'
     ) if wrong else None
 
 
-def _poked(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> tuple[int, Optional[Exception]]:
+def _poked(
+    link: session.Session, rows: list[catalog.Setting], stored: list[bytes]
+) -> tuple[int, bool, Optional[Exception]]:
     """Poke each setting in turn, stopping at the first the unit does not take.
 
     Returns:
-        How many were poked, the last of them perhaps wrongly acknowledged, and what stopped the rest, if anything.
+        How many settings may be in the block, whether the last of them is only possibly there, and what stopped
+        the rest, if anything.
     """
-    done = 0
-    for row, data in zip(rows, stored):
-        written, error = _poke(link, row, data)
-        done += written
+    for done, (row, data) in enumerate(zip(rows, stored)):
+        uncertain, error = _poke(link, row, data)
         if error is not None:
-            return done, error
-    return done, None
+            return done + (uncertain or isinstance(error, _Unacknowledged)), uncertain, error
+    return len(rows), False, None
 
 
 def _refused(name: str, error: commands.ValidationError) -> api.Result:
@@ -154,14 +162,21 @@ def _shown(rows: list[catalog.Setting], values: list[Optional[str]]) -> dict[str
     return {row.name: value for row, value in zip(rows, values)}
 
 
-def _stranded(link: session.Session, rows: list[catalog.Setting], error: Exception) -> api.Result:
+def _stranded(link: session.Session, rows: list[catalog.Setting], uncertain: bool, error: Exception) -> api.Result:
     """The Result for a write that stopped after some pokes: the failure, and what those pokes left in the block.
 
     Nothing is applied, but the pokes are in the block and the next `apply` would apply them, so the settings are
-    read back and named, even when the read-back fails too.
+    read back and named, even when the read-back fails too. The last one is only said to have maybe been written
+    if the unit did not say whether it took it.
+
+    Args:
+        link: The open session.
+        rows: The settings that may be in the block.
+        uncertain: Whether the last of them is only possibly there.
+        error: What stopped the write.
 
     Raises:
-        Exception: The failure itself, when no setting was poked before it.
+        Exception: The failure itself, when no setting may have been poked before it.
     """
     if not rows:
         raise error
@@ -174,10 +189,15 @@ def _stranded(link: session.Session, rows: list[catalog.Setting], error: Excepti
         values.append(None if stored is None else catalog.decode(row, stored))
     result = api.failure(WRITE, error)
     code = api.VERIFY if isinstance(error, _Unacknowledged) else (result.error or {})['code']
-    names = ', '.join(row.name for row in rows)
+    sure = rows[:-1] if uncertain else rows
+    said = f'{error}'
+    if sure:
+        said += f'; written but not applied: {", ".join(row.name for row in sure)}'
+    if uncertain:
+        said += f'; may have been written, and not applied: {rows[-1].name}'
     result.data = {'settings': _shown(rows, values)}
     result.raw = _lines(rows, values)
-    result.error = {'code': code, 'message': f'{error}; written but not applied: {names}'}
+    result.error = {'code': code, 'message': said}
     return result
 
 
@@ -202,8 +222,8 @@ def _verified(link: session.Session, rows: list[catalog.Setting], stored: list[b
 
 def _written(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> api.Result:
     """Poke every setting and then verify them; or, if the unit stops taking pokes, say what was left in the block."""
-    done, failed = _poked(link, rows, stored)
-    return _stranded(link, rows[:done], failed) if failed is not None else _verified(link, rows, stored)
+    done, uncertain, failed = _poked(link, rows, stored)
+    return _stranded(link, rows[:done], uncertain, failed) if failed is not None else _verified(link, rows, stored)
 
 
 def listing() -> api.Result:
