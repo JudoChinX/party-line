@@ -12,11 +12,13 @@ from party_line import commands
 from party_line import firmware
 
 SHAPE = catalog.Setting('x.shape', 100, 'u8', labels={0: 'Flat', 1: 'Cylindrical'})
-BOW = catalog.Setting('x.bow', 200, 'i16', base=60.0, unit='px')
-CONVERGENCE = catalog.Setting('x.convergence', 300, 'i16', scale=0.001, unit='px')
-CROP = catalog.Setting('x.crop', 400, 'u8', base=-1.0)
-BIG = catalog.Setting('x.big', 500, 'i32')
-SMALL = catalog.Setting('x.small', 600, 'i8', base=1.0, scale=0.1, unit='%')
+BOW = catalog.Setting('x.bow', 200, 'i16', base=60.0, unit='px', minimum=-100.0, maximum=100.0)
+CONVERGENCE = catalog.Setting('x.convergence', 300, 'i16', scale=0.001, unit='px', minimum=-1.0, maximum=1.0)
+CROP = catalog.Setting('x.crop', 400, 'u8', base=-1.0, minimum=-1.0, maximum=100.0)
+BIG = catalog.Setting('x.big', 500, 'i32', minimum=-1000.0, maximum=1000.0)
+SMALL = catalog.Setting('x.small', 600, 'i8', base=1.0, scale=0.1, unit='%', minimum=-5.0, maximum=5.0)
+STEPPED = catalog.Setting('x.stepped', 700, 'u8', unit='%', minimum=10.0, maximum=100.0, step=5.0)
+UNBOUNDED = catalog.Setting('x.unbounded', 800, 'i16', step=2.0)
 
 
 def _raw(setting: catalog.Setting) -> list[int]:
@@ -86,14 +88,69 @@ def test_width_is_the_formats(fmt: str) -> None:
     assert catalog.width(catalog.Setting('a.b', 0, fmt)) == _widths[fmt]
 
 
+def _writable_values(setting: catalog.Setting) -> list[str]:
+    """What a person may type for a writable setting: each label, or the menu's least and greatest value."""
+    labels = catalog.choices(setting)
+    bounds = catalog.limits(setting)
+    return labels if labels is not None else [f'{number:g}' for number in (bounds[0], bounds[1])] if bounds else []
+
+
 @pytest.mark.parametrize('setting', catalog.SETTINGS, ids=[setting.name for setting in catalog.SETTINGS])
 def test_every_row_round_trips_at_its_ends_and_every_label(setting: catalog.Setting) -> None:
-    """Encoding what decoding shows gives back the stored bytes, for each label or the least and greatest number."""
-    for raw in _raw(setting):
-        stored = _stored(setting, raw)
-        shown = catalog.decode(setting, stored)
-        assert catalog.encode(setting, shown) == stored
+    """Encoding what decoding shows gives back the stored bytes, for each label or the menu's least and greatest."""
+    if not catalog.writable(setting):
+        assert setting.labels is None
+        return
+    for value in _writable_values(setting):
+        stored = catalog.encode(setting, value)
         assert len(stored) == catalog.width(setting)
+        assert catalog.encode(setting, catalog.decode(setting, stored)) == stored
+        assert catalog.decode(setting, stored).lower() == value.lower()
+
+
+_numbers = [setting for setting in catalog.SETTINGS if setting.labels is None]
+_writable_numbers = [setting for setting in _numbers if catalog.writable(setting)]
+
+
+@pytest.mark.parametrize('setting', _writable_numbers, ids=[setting.name for setting in _writable_numbers])
+def test_a_writable_number_is_bounded_by_the_menu_at_both_ends(setting: catalog.Setting) -> None:
+    """The ends and one step inside are taken; one step outside and half a step off are not."""
+    low, high, step = catalog.limits(setting) or (0.0, 0.0, 1.0)
+    for taken in (low, high, low + step, high - step):
+        assert catalog.decode(setting, catalog.encode(setting, f'{taken:.6f}')) == f'{taken:.6f}'.rstrip('0').rstrip(
+            '.'
+        )
+    for refused in (low - step, high + step, low + step / 2, high - step / 2):
+        with pytest.raises(commands.ValidationError):
+            catalog.encode(setting, f'{refused:.6f}')
+
+
+@pytest.mark.parametrize('setting', _writable_numbers, ids=[setting.name for setting in _writable_numbers])
+def test_a_writable_number_has_a_range_that_its_format_holds(setting: catalog.Setting) -> None:
+    """Both ends are known, and each is a value the format can store."""
+    assert setting.minimum is not None and setting.maximum is not None
+    low, high = (setting.minimum - setting.base) / setting.scale, (setting.maximum - setting.base) / setting.scale
+    bits = 8 * catalog.width(setting)
+    signed = setting.fmt.startswith('i')
+    assert (
+        (-(1 << (bits - 1)) if signed else 0) <= low <= high <= ((1 << (bits - 1)) - 1 if signed else (1 << bits) - 1)
+    )
+
+
+@pytest.mark.parametrize('setting', [row for row in _numbers if not catalog.writable(row)], ids=lambda row: row.name)
+def test_a_number_with_no_known_range_is_read_only(setting: catalog.Setting) -> None:
+    """It decodes, and it is refused by name for any value."""
+    assert catalog.decode(setting, bytes(catalog.width(setting))) is not None
+    with pytest.raises(commands.ValidationError, match='can be read but not set'):
+        catalog.encode(setting, '0')
+
+
+def test_only_the_numbers_whose_menu_states_a_range_are_writable() -> None:
+    """The ranges in the catalog are those the menu text states, and no others."""
+    assert {row.name: (row.minimum, row.maximum) for row in _writable_numbers} == {
+        'advanced.crt_effects.bezel.zoom': (-30.0, 12.0),
+        'advanced.bfi.rolling.motion_clarity': (-12.0, 12.0),
+    }
 
 
 _decodes: dict[str, tuple[catalog.Setting, bytes, str]] = {
@@ -131,7 +188,9 @@ _encodes: dict[str, tuple[catalog.Setting, str, bytes]] = {
     'a_scaled_fraction': (CONVERGENCE, '0.007', (7).to_bytes(2, 'little', signed=True)),
     'a_tenth': (SMALL, '1.7', b'\x07'),
     'a_negative_base': (CROP, '-1', b'\x00'),
-    'the_greatest_value': (BIG, '2147483647', (2**31 - 1).to_bytes(4, 'little')),
+    'the_greatest_value': (BIG, '1000', (1000).to_bytes(4, 'little')),
+    'a_stepped_least': (STEPPED, '10', b'\x0a'),
+    'a_stepped_value': (STEPPED, '55', b'\x37'),
 }
 
 
@@ -158,6 +217,11 @@ _refused: dict[str, tuple[catalog.Setting, str]] = {
     'out_of_range_below': (CROP, '-2'),
     'out_of_range_above': (CROP, '255'),
     'a_wide_number_out_of_range': (BIG, '2147483648'),
+    'just_over_the_menus_range': (BIG, '1001'),
+    'off_the_menus_step': (STEPPED, '12'),
+    'half_a_menu_step': (STEPPED, '12.5'),
+    'under_the_menus_least': (STEPPED, '5'),
+    'a_number_with_no_known_range': (UNBOUNDED, '0'),
     'infinity': (BOW, 'inf'),
     'minus_infinity': (BOW, '-inf'),
     'not_a_number': (BOW, 'nan'),
@@ -242,14 +306,14 @@ def test_the_error_for_a_choice_names_its_labels() -> None:
 
 _range_messages = {
     'a_unit_after_the_number': (
-        catalog.Setting('x.pct', 0, 'u8', base=-1.0, unit='%'),
+        catalog.Setting('x.pct', 0, 'u8', base=-1.0, unit='%', minimum=-1.0, maximum=100.0),
         '12 %',
-        '-1 to 254 in steps of 1 %',
+        '-1 to 100 in steps of 1 %',
     ),
-    'an_off_grid_fraction': (CONVERGENCE, '0.0005', '-32.768 to 32.767 in steps of 0.001 px'),
-    'words': (BOW, 'abc', '-32708 to 32827 in steps of 1 px'),
-    'out_of_range': (SMALL, '99', '-11.8 to 13.7 in steps of 0.1 %'),
-    'a_unitless_number': (BIG, 'x', '-2147483648 to 2147483647 in steps of 1'),
+    'an_off_grid_fraction': (CONVERGENCE, '0.0005', '-1 to 1 in steps of 0.001 px'),
+    'words': (BOW, 'abc', '-100 to 100 in steps of 1 px'),
+    'out_of_range': (SMALL, '99', '-5 to 5 in steps of 0.1 %'),
+    'a_unitless_number': (BIG, 'x', '-1000 to 1000 in steps of 1'),
 }
 
 
@@ -266,5 +330,15 @@ def test_limits_and_choices() -> None:
     """What the listing shows: the labels of a choice, the range and step of a number."""
     assert catalog.choices(SHAPE) == ['Flat', 'Cylindrical']
     assert catalog.choices(BOW) is None
-    assert catalog.limits(BOW) == (-32708.0, 32827.0, 1.0)
+    assert catalog.limits(BOW) == (-100.0, 100.0, 1.0)
+    assert catalog.limits(UNBOUNDED) == (-32768.0, 32767.0, 2.0)
+    assert catalog.limits(STEPPED) == (10.0, 100.0, 5.0)
     assert catalog.limits(SHAPE) is None
+
+
+@pytest.mark.parametrize('setting', [SHAPE, BOW])
+def test_a_value_over_the_cap_is_said_to_be_too_long(setting: catalog.Setting) -> None:
+    """The message says what is wrong, not what the setting takes."""
+    with pytest.raises(commands.ValidationError, match='the value is too long') as caught:
+        catalog.encode(setting, 'x' * (catalog.MAX_INPUT_CHARS + 1))
+    assert setting.name in str(caught.value)

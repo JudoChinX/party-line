@@ -122,8 +122,9 @@ def listing() -> api.Result:
 
     Returns:
         A Result whose `data` is {'settings': {name: {'values': [label, ...] or None for a number, 'minimum',
-        'maximum' and 'step' as numbers or None for a choice, 'unit': str, 'desc': str}}}; `raw` has one line for
-        each setting.
+        'maximum' and 'step' as numbers or None for a choice, 'unit': str, 'desc': str, 'writable': bool}}}; `raw` has one
+        line for each setting. A number whose range the menu is not known to limit is read-only: `writable` is
+        false, and its minimum and maximum are what its storage could hold.
     """
     data = {}
     raw = []
@@ -138,10 +139,12 @@ def listing() -> api.Result:
             'step': step,
             'unit': row.unit,
             'desc': row.desc,
+            'writable': catalog.writable(row),
         }
         unit = f' {row.unit}' if row.unit else ''
         what = ' | '.join(labels) if labels is not None else f'{low} to {high}, step {step}{unit}'
-        raw.append(f'{row.name}  [{what}]  {row.desc}')
+        only = '' if catalog.writable(row) else '  (read-only: its range is not known)'
+        raw.append(f'{row.name}  [{what}]  {row.desc}{only}')
     return api.Result(LIST, True, {'settings': data}, raw)
 
 
