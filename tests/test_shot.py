@@ -682,3 +682,36 @@ def test_a_row_outside_the_ones_read_is_not_looked_at(rt4k: FakeRT4K) -> None:
     """Only the rows asked for are checked."""
     _damaged(rt4k, 7, 5, 1)
     assert shot.get(CARD, (0, 4), 1).ok
+
+
+class _NoSend:
+    """A session that fails the test if anything is sent on it."""
+
+    def send(self, *_args: object, **_fields: object) -> None:
+        """Never expected."""
+        raise AssertionError('something was sent')
+
+
+class _IdleLink:
+    """A session that says the capture is done, and fails the test if an `rm` is sent."""
+
+    def send(self, command: Any, *_args: object, **_fields: object) -> session.Reply:
+        """The idle status; nothing else is expected."""
+        assert command.name == 'snap-status'
+        return session.Reply(['snap state 0 row 6 lost 0'])
+
+
+def test_the_rm_itself_refuses_to_go_without_a_saved_picture() -> None:
+    """The guard is in the function that sends it, not only in `take`'s check of its arguments."""
+    removed = getattr(shot, '_removed')
+    with pytest.raises(ValueError, match='not removed unless'):
+        removed(_NoSend(), '/screenshots/snap 0.png', None)
+
+
+def test_finishing_a_capture_to_remove_with_no_file_sends_nothing() -> None:
+    """Asked directly to remove without saving, the capture's wrap-up stops before the `rm`."""
+    finished = getattr(shot, '_finished')
+    keep = getattr(shot, '_Keep')(None, None, 1, True)
+    taken = {'width': 8, 'height': 6}
+    with pytest.raises(ValueError, match='not removed unless'):
+        finished(_IdleLink(), '/screenshots/snap 0.png', taken, keep)
