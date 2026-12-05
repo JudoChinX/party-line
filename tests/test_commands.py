@@ -121,6 +121,22 @@ def test_readable_path_refuses_what_neither_validator_accepts(path: str) -> None
         commands.validate_readable_path(path)
 
 
+_readable_message_cases = {
+    'a_card_path_with_a_space': ('/profile/a b.rt4', 'card paths may not contain spaces'),
+    'a_relative_path': ('profile/x.rt4', 'card paths start with'),
+    'a_screenshot_with_a_bad_name': ('/screenshots/a b/c.png', 'screenshot names are flat'),
+    'a_screenshot_with_a_space_and_no_suffix': ('/screenshots/snap 0', 'screenshot paths are'),
+}
+
+
+@pytest.mark.parametrize('case', list(_readable_message_cases.values()), ids=list(_readable_message_cases))
+def test_readable_path_reports_the_rule_that_applies(case: tuple[str, str]) -> None:
+    """Test a path outside /screenshots/ is told the card-path rule, not the screenshot one."""
+    path, message = case
+    with pytest.raises(commands.ValidationError, match=message):
+        commands.validate_readable_path(path)
+
+
 def test_readable_path_still_takes_a_card_path() -> None:
     """Test the wider validator keeps accepting what the card validator accepts."""
     commands.validate_readable_path('/profile/DV1/MENU.rt4')
