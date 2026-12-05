@@ -23,7 +23,8 @@ imports are listed and pinned by `test_no_module_imports_or_calls_what_the_audit
 A report is in scope if it shows that the package, `install.sh` or the files in `mister/` can be made to:
 
 - send the unit a word, a frame type or a field that is not in the audit's list, or write to its card other than
-  through `shot` and the fenced `rm`;
+  through `shot` and the fenced `rm` (button presses sent with `remote` do whatever the unit's menu does, and are not a
+  card-write bug in the package);
 - delete or damage something on the MiSTer other than what the audit says it writes, including a way for the installer
   to damage `/media/fat/linux/user-startup.sh` or leave it unbootable;
 - run a command, open a network connection or read the environment;
@@ -49,8 +50,8 @@ Use GitHub's private vulnerability reporting for this repository: the **Security
 vulnerability**. If that is not offered, open an issue that says only that you have a security report and asks for a
 private way to send it, with no details.
 
-Say which version (the package's, from `pyproject.toml` or the commit; and `rt4k ver` for the unit's firmware), what you did, and what happened. A failing test
-is the best report. This is a project with one maintainer: there is no service level, but a report is read, answered,
+Say which version (the package's, from `pyproject.toml` or the commit; and `rt4k ver` for the unit's firmware), what
+you did, and what happened. A failing test is the best report. This is a project with one maintainer: there is no service level, but a report is read, answered,
 and, if it holds, fixed in the next release, and credited if you want to be.
 
 ## Supported versions

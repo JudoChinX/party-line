@@ -87,12 +87,12 @@ it.
 | `status` | `ver`, `profile`, `input` and `output`, each an object as above. `raw` holds the four replies in that order. |
 | `struct` | The fields (`size`, `poke_limit`, `pad0`, `ver`): text; and `known_layout`, a boolean: whether the firmware and this exact line are a layout the package has measured. |
 | `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. |
-| `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the firmware stopped at its limit of 512 entries. `raw` ends with the unit's `ls end` line. |
+| `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21). `raw` ends with the unit's `ls end` line. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, left out when `-o` saved them to a file. With `--rows` or `--step` the data is `path` and `size`. |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
-| `wake` | Nothing. The unit answers `Bad Command: pwr on` when it is already awake, which counts as success. |
+| `wake` | Nothing. The unit answers `Bad Command: pwr on` when it is already awake (as recorded on firmware 1.75 to 1.86, not on 1.99.21), which counts as success. |
 | `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
 | `set get`, `set` | `settings`: an object from each setting's name to its value as text, or null if the unit's bytes could not be shown. For `set` it is what was read back after the write. |
 | `shot` | `path`: where the capture is on the card; `width`, `height`: numbers; `saved`: the file written with `-o`, or null; `removed`: a boolean, true once `--rm` deleted the capture. |

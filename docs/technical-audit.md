@@ -45,8 +45,7 @@ trust what comes back, and does not fight other tools for the port.
   including saving a profile. What `rm` (with a path containing a space) and `apply full` do on firmware 1.99.21 has not
   been confirmed on hardware.
 - It sends nothing meant to store settings. A `set` changes the unit's live settings block, which is expected to be
-  discarded by a profile load (as on firmware 1.99.8, where the settings were measured); that is not confirmed on
-  1.99.21.
+  discarded by a profile load (as observed on firmware 1.99.8); that is not confirmed on 1.99.21.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
 - It collects nothing and sends nothing anywhere.
@@ -60,12 +59,12 @@ defend against a local attacker. What it does defend against is **mistakes and m
 
 | Untrusted input | Why it can be wrong | What the package does |
 |---|---|---|
-| `argv` | A script, a launcher or a typo | Every argument is validated before the lock is taken or the port opened, with two exceptions: `--rows` past a capture's height is found after the picture's header is read (for `shot`, after the capture was taken), and a write past the layout's poke limit is found after `struct`. A name that is not on the list is refused by the parser. |
+| `argv` | A script, a launcher or a typo | Every argument is validated before the lock is taken or the port opened, with two exceptions: `--rows` past a capture's height is found after the picture's header is read (for `shot`, after the capture was taken), and a setting past the layout's poke limit, read or written, is found after `struct`. A name that is not on the list is refused by the parser. |
 | The watcher's map file (`dv1-map.ini`) | Edited by hand, on Windows | Read as plain text with no interpolation; a line or a profile path that is not safe is logged and skipped; the loop never exits because of it. |
 | Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format. |
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
-second USB device that presents the FT232R's USB id (it would be sent `ver`, and nothing else unless it answers like
+second USB device that presents the FT232R's USB id (it would be sent the probe, a bare line ending and `ver` at up to three speeds, and nothing else unless it answers like
 an RT4K; see [the udev rule](#the-udev-rule)); two tools that both ignore the lock.
 
 ## Architecture
@@ -152,6 +151,7 @@ While running (`rt4k`, `python3 -m party_line`):
 | `/tmp/rt4k-serial.lock/` (a folder holding `pid`) | The port lock. Made by renaming `/tmp/rt4k-serial.lock.<pid>.new` into place; a stale one is moved to `/tmp/rt4k-serial.lock.<pid>.<n>.stale` and deleted; dropped through `.<pid>.<n>.drop`. | Every command that opens the port. |
 | The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused. | `get -o`, `shot -o`. |
 | `/tmp/party-line/watch.log` | One line per event, each at most 512 characters, with control characters replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
+| `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
 
 The installer (`sh install.sh`, run by the user on the MiSTer):
@@ -160,12 +160,14 @@ The installer (`sh install.sh`, run by the user on the MiSTer):
 |---|---|
 | `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, `rt4k-serial.rules`, and with `--with-watcher` `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
 | `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. Replaced as a whole on every run, and so are the blocks an earlier version of the installer wrote. The file is built beside the original and moved into place, the card synced before and after. |
-| `/media/fat/linux/user-startup.sh.party-line-bak` | A copy of the user's own file, made once, on the first install. Not made by `--uninstall`, not restored by it. |
+| `/media/fat/linux/user-startup.sh.party-line-bak` | A copy of whatever `user-startup.sh` was there, made once, on the first install. Not made by `--uninstall`, not restored by it. |
 | `/media/fat/linux/user-startup.sh.party-line-tmp1.<pid>` to `tmp4` | Scratch files, removed on exit and cleared on the next run. |
-| `/media/fat/linux/` and `user-startup.sh` | Created, with a bare shebang, if they do not exist. |
-| `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. |
-| `/dev/rt4k-serial` | The udev rule renames the unit's `/dev/ttyUSB<n>` node to this. |
+| `/media/fat/linux/` | Created if it does not exist. |
+| `/media/fat/linux/user-startup.sh` | Created, with a bare shebang, if it does not exist. |
 | `/run/udev/rules.d/99-rt4k-serial.rules` | A copy of the rule, on tmpfs, made by the installer now and by the startup block at each boot. Removed by `--uninstall`. |
+
+The udev rule (not the package) renames the unit's `/dev/ttyUSB<n>` node to `/dev/rt4k-serial` whenever the unit is
+plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
 starts `python3 -m party_line watch` in the background if none is running. The wrapper sets
@@ -257,9 +259,10 @@ Tests: `test_find_tty_prefers_the_renamed_node`, `test_find_tty_warns_when_only_
 
 The lock is a folder that holds the owner's process id. It is built under a private name and renamed into place, so it
 never exists without its pid. A stale lock is renamed aside, checked to be the one that was judged stale (same device and inode, same pid, still
-dead, and for one with no pid, older than 5 s) and deleted; if it was not, it is put back.
+dead, and for one with no pid, older than 5 s) and deleted; if it was not, it is put back, provided the lock path is still free (if it has been taken meanwhile, the copy
+is left under its aside name).
 
-**Two known limits**, both stated in the docstrings of `port._claim` and `port._steal`.
+**Two known limits**, both stated in `port._claim` and `port._steal` (a code comment in the first, the docstring of the second).
 
 (a) `rename(2)` replaces an empty target folder without complaint, so `_claim` looks before it renames. Between that
 look and the rename, an empty folder made by a tool that claims the lock with a bare `mkdir` can be replaced, and two
@@ -340,7 +343,7 @@ example with the device's serial number) before it is used.
 | Older than 1.75.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. | Against the fake only. |
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot` is `unsupported`, and so is `set`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `set` is `unsupported`. | **Not run** on this firmware. |
-| 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro. `snap`, `rm`, `poke` and `apply full` unconfirmed (below). |
+| 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro. `snap 1|2` (the status form is recorded), `rm`, `poke` and `apply full` unconfirmed (below). |
 | Later than 1.99.21 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The listed layout is the only row of

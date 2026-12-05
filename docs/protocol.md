@@ -216,8 +216,8 @@ hardware. Each is covered by tests only against the package's own fake.
   2,000,000 baud, but has not been run there.
 - That each setting's offset names that setting in the unit's menu on 1.99.21: it was checked only offline, against a
   loaded profile.
-- That a `set` change is live only, and that `prof load` or a core switch discards it: expected from firmware 1.99.8,
-  where the settings were measured, and not confirmed on 1.99.21.
+- That a `set` change is live only, and that `prof load` or a core switch discards it: as observed on firmware 1.99.8,
+  and not confirmed on 1.99.21.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
   are tested only against a fake card and through stub tools.
 - The RT4K CE: not tested at all.
