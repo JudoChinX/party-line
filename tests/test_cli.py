@@ -650,3 +650,28 @@ def test_a_unit_that_is_already_capturing_is_exit_1(rt4k: FakeRT4K, capsys: pyte
     rt4k.faults.snap.busy = True
     assert cli.main(['shot', 'output']) == 1
     assert capsys.readouterr().err.startswith('rt4k: refused: a capture is already running')
+
+
+def test_shot_rm_saves_the_picture_and_removes_the_capture(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The line says where the capture was, where it went and that it is gone from the card."""
+    target = folder / 'in.png'
+    assert cli.main(['shot', 'input', '-o', str(target), '--rm']) == 0
+    assert capsys.readouterr().out == f'/screenshots/snap 0.png -> {target} (removed from the card)\n'
+    assert target.exists() and rt4k.files == {}
+
+
+def test_shot_rm_without_a_file_is_exit_2_and_sends_nothing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Deleting what was not fetched is refused before the port is opened."""
+    assert cli.main(['shot', 'output', '--rm']) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b''
+
+
+def test_shot_rm_keeps_the_capture_when_the_fetch_fails(rt4k: FakeRT4K, folder: Path) -> None:
+    """A failed fetch is exit 1, no file, no `rm`, and the capture still on the card."""
+    rt4k.faults.claim_total = 7
+    assert cli.main(['shot', 'output', '-o', str(folder / 'x.png'), '--rm']) == 1
+    assert os.listdir(folder) == [] and '/screenshots/snap 0.png' in rt4k.files
+    assert not [line for line in rt4k.lines if line.startswith('rm')]

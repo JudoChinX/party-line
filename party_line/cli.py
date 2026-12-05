@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from typing import Any
 from typing import Optional
 
 from party_line import api
@@ -44,7 +45,7 @@ def _emit(result: api.Result, as_json: bool) -> None:
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
     elif result.command == 'shot':
-        print(f'{result.data["path"]}' + (f' -> {result.data["saved"]}' if result.data['saved'] else ''))
+        print(_shot_line(result.data))
     else:
         lines = result.data['rows'] if result.command == 'osd' else result.raw
         if lines:
@@ -68,6 +69,12 @@ def _plain(args: argparse.Namespace) -> api.Result:
     )
 
 
+def _shot_line(data: dict[str, Any]) -> str:
+    """The one line `shot` prints: where the capture is, where it was saved, and whether it was removed."""
+    saved = f' -> {data["saved"]}' if data['saved'] else ''
+    return f'{data["path"]}{saved}' + (' (removed from the card)' if data['removed'] else '')
+
+
 def _screenshot(args: argparse.Namespace) -> api.Result:
     """Take a screenshot, or read part or a scaled copy of one, as the arguments ask."""
     try:
@@ -76,7 +83,7 @@ def _screenshot(args: argparse.Namespace) -> api.Result:
         return api.failure(args.command, error)
     step = 1 if args.step is None else args.step
     return (
-        shot.take(args.source, args.output, rows, step, api.LOCK_WAIT_S)
+        shot.take(args.source, args.output, rows, step, args.rm, api.LOCK_WAIT_S)
         if args.command == 'shot'
         else shot.get(args.value, rows, step, api.LOCK_WAIT_S)
     )
@@ -173,6 +180,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('-o', '--output', metavar='FILE', help='fetch the picture and write it here')
     sub.add_argument('--rows', metavar='A:B', help='with -o, only rows A up to B')
     sub.add_argument('--step', type=int, metavar='N', help='with -o, scale the picture down by N')
+    sub.add_argument('--rm', action='store_true', help='with -o, delete the capture from the card once it is saved')
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')
     return parser
