@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Iterator
 
 import pytest
@@ -59,12 +60,15 @@ def test_a_range_longer_than_a_window_is_read_in_windows_inside_the_stay(
     assert len(_gets(rt4k)) == 4 and len([line for line in rt4k.lines if line.startswith('baud')]) == 4
 
 
-def test_a_stalled_range_is_retried_inside_the_same_stay(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_stalled_range_is_retried_inside_the_same_stay(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """The window is aborted and asked for again; the speed is still switched only once each way."""
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 5
     got = link.fetch_ranges(GET, MENU, [(0, 12000), (12000, 10000)])
     assert got.parts == [rt4k.files[MENU][:12000], rt4k.files[MENU][12000:22000]]
+    clock.settle()
     assert len(_aborts(rt4k)) == 1 and len(_gets(rt4k)) == 3
     assert [line for line in rt4k.lines if line.startswith('baud')] == [
         'baud 1000000',

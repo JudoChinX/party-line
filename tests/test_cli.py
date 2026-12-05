@@ -198,8 +198,10 @@ def test_the_screen_prints_as_rows(rt4k: FakeRT4K, capsys: pytest.CaptureFixture
     assert 'ready' not in seen and len(seen.splitlines()) > 1
 
 
-def test_a_command_with_no_lines_prints_nothing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
-    """An empty reply is not an empty line."""
+def test_a_reply_of_nothing_but_a_prefix_is_no_reply_and_prints_nothing(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty reply is not an empty line: the command fails with exit 1 and nothing on stdout."""
     rt4k.replies['output'] = ['[COM] ']
     assert cli.main(['output']) == 1
     assert capsys.readouterr().out == ''
