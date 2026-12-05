@@ -430,3 +430,24 @@ def test_the_readmes_commands_are_the_command_lines() -> None:
     names = names_in_a_table(_section(text, 'Commands'))
     assert len(names) == len(set(names))
     assert set(names) == subcommands()
+
+
+EXPERIMENTAL = 'experimental: not yet run on firmware 1.99.21'
+_experimental_cases = {
+    'the_write': (['set', '--help'], 'set'),
+    'shot_rm': (['shot', '--help'], 'shot'),
+    'wake': (['wake', '--help'], 'wake'),
+}
+
+
+@pytest.mark.parametrize('case', _experimental_cases.values(), ids=list(_experimental_cases))
+def test_what_has_not_run_on_hardware_is_marked_experimental_in_the_readme_and_the_help(
+    case: tuple[list[str], str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The three marks go together, deliberately: each is in the command's help and in its row of the README table."""
+    argv, name = case
+    assert cli.main(argv) == 0
+    assert EXPERIMENTAL in ' '.join(capsys.readouterr().out.split())
+    table = _section((ROOT / 'README.md').read_text(encoding='utf-8'), 'Commands')
+    row = next(line for line in table.splitlines() if line.startswith(f'| `{name}` |'))
+    assert EXPERIMENTAL in row

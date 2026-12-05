@@ -17,6 +17,7 @@ from typing import Callable
 from typing import Optional
 
 DATA_FIELD = 'data'
+EXPERIMENTAL = 'experimental: not yet run on firmware 1.99.21'
 KIND_ACKED = 'acked'
 KIND_LISTING = 'listing'
 KIND_RANGED = 'ranged'
@@ -503,7 +504,9 @@ COMMANDS = (
         expect='prof load ok',
         echo='profile',
     ),
-    Command('wake', 'pwr on', KIND_TEXT, 'Wake the unit from sleep.', parse_nothing, bad_command_ok=True),
+    Command(
+        'wake', 'pwr on', KIND_TEXT, f'Wake the unit from sleep ({EXPERIMENTAL}).', parse_nothing, bad_command_ok=True
+    ),
     Command(
         'peek',
         'peek 0x{offset:x} {length}',
