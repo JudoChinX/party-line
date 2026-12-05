@@ -78,8 +78,8 @@ def _log(line: str) -> None:
         pass
 
 
-def _read_map(path: str) -> Optional[dict[str, str]]:
-    """The `[cores]` section as written, or None, with the reason in the log, if the file cannot be used."""
+def _parsed(path: str) -> Optional[configparser.ConfigParser]:
+    """The map file parsed, or None, with the reason in the log, if it cannot be read at all."""
     # No section can be written as '\n', so `[DEFAULT]` is an ordinary section, which is ignored, not inherited.
     parser = configparser.ConfigParser(
         default_section='\n',
@@ -107,12 +107,18 @@ def _read_map(path: str) -> Optional[dict[str, str]]:
     if unreadable:
         _log(f'map: cannot read {path}: {unreadable}')
         return None
-    if not parser.has_section(_SECTION):
+    return parser
+
+
+def _read_map(path: str) -> Optional[dict[str, str]]:
+    """The `[cores]` section as written, or None, with the reason in the log, if the file cannot be used."""
+    parser = _parsed(path)
+    if parser is not None and not parser.has_section(_SECTION):
         found = ', '.join(f'[{name}]' for name in parser.sections()[:_SECTIONS_NAMED])
         more = ', ...' if len(parser.sections()) > _SECTIONS_NAMED else ''
         _log(f'map: no [{_SECTION}] section in {path} (found: {found or "none"}{more})')
         return None
-    return dict(parser.items(_SECTION))
+    return None if parser is None else dict(parser.items(_SECTION))
 
 
 def _stamp() -> str:
