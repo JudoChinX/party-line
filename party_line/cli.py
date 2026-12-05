@@ -36,6 +36,8 @@ def _emit(result: api.Result, as_json: bool) -> None:
         print(result.to_json())
     elif result.error is not None:
         print(f'{PROG}: {result.error["code"]}: {result.error["message"]}', file=sys.stderr)
+        if result.error['code'] == api.VERIFY:
+            print('\n'.join(result.raw), file=sys.stderr)
     elif result.command == 'get':
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
