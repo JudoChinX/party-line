@@ -449,6 +449,55 @@ def test_save_writes_the_file_and_leaves_no_temporary_one(folder: Path) -> None:
     assert os.listdir(folder) == ['out.bin']
 
 
+def test_save_syncs_the_file_before_it_is_renamed_and_the_folder_after(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The bytes are on the disk before the name changes, so a power cut loses the new file or keeps it whole."""
+    events: list[str] = []
+    real_fsync, real_replace = os.fsync, os.replace
+
+    def fsync(descriptor: int) -> None:
+        events.append('fsync')
+        real_fsync(descriptor)
+
+    def replace(source: str, target: str) -> None:
+        events.append('replace')
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, 'fsync', fsync)
+    monkeypatch.setattr(os, 'replace', replace)
+    api.save(str(folder / 'out.bin'), b'data')
+    assert events == ['fsync', 'replace', 'fsync']
+
+
+def test_a_folder_that_cannot_be_synced_is_no_failure(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Some platforms refuse to sync a folder; the file is saved all the same."""
+    real_open = os.open
+
+    def refuse_folders(path: str, flags: int, *rest: int) -> int:
+        if flags == os.O_RDONLY:
+            raise OSError('not here')
+        return real_open(path, flags, *rest)
+
+    monkeypatch.setattr(os, 'open', refuse_folders)
+    api.save(str(folder / 'out.bin'), b'data')
+    assert (folder / 'out.bin').read_bytes() == b'data'
+
+
+def test_a_file_that_cannot_be_synced_is_not_renamed_into_place(folder: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed sync is a failed save: the old file stays and no temporary one is left."""
+    target = folder / 'out.bin'
+    target.write_bytes(b'old')
+
+    def broken(_fd: int) -> None:
+        raise OSError('io error')
+
+    monkeypatch.setattr(os, 'fsync', broken)
+    with pytest.raises(OSError, match='io error'):
+        api.save(str(target), b'new')
+    assert target.read_bytes() == b'old' and os.listdir(folder) == ['out.bin']
+
+
 def test_save_replaces_an_existing_file(folder: Path) -> None:
     """A good transfer replaces the old file whole."""
     target = folder / 'out.bin'
