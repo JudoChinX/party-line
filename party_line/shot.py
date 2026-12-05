@@ -7,6 +7,7 @@ copy, be read without reading the whole file.
 
 from __future__ import annotations
 
+import re
 import struct
 import time
 import zlib
@@ -37,6 +38,7 @@ _FILTER_BYTE = 1
 _IHDR_END = 33
 _IHDR_LENGTH = 13
 _PIXELS_AT = _BLOCK_HEADER + _FILTER_BYTE
+_NAME_OK = re.compile(r'(?![. ])[A-Za-z0-9 _.-]{1,64}\.png', re.IGNORECASE)
 _SIGNATURE = b'\x89PNG\r\n\x1a\n'
 _NAME = 'shot'
 _SLOTS = {'input': '1', 'output': '2'}
@@ -249,7 +251,8 @@ def _started(link: session.Session, slot: str) -> tuple[str, commands.Data]:
 
     Raises:
         session.SessionError: If the unit's answer lacks the file name or size, or names a file that is not one
-            that can be read back.
+            that can be read back, or whose name holds anything but letters, digits, spaces, dots, dashes and
+            underscores.
     """
     taken = commands.parse_snap_take(link.send(commands.BY_NAME['snap-take'], slot, first=SNAP_REPLY_S).lines)
     if not {'file', 'width', 'height'} <= set(taken):
@@ -259,6 +262,8 @@ def _started(link: session.Session, slot: str) -> tuple[str, commands.Data]:
         commands.validate_screenshot_path(path)
     except commands.ValidationError as error:
         raise session.SessionError(f'the unit named a capture that is not a screenshot path: {path!r}') from error
+    if _NAME_OK.fullmatch(taken['file']) is None:
+        raise session.SessionError(f'the unit named a capture with a name that is not plain: {taken["file"]!r}')
     return path, taken
 
 
