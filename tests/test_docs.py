@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -13,11 +14,16 @@ from typing import Optional
 
 import pytest
 
+import party_line
 from party_line import api
 from party_line import cli
+from party_line import commands
 from party_line import port
+from party_line import rtl1
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
+from tests.test_guarantees import ALLOWED_IMPORTS
+from tests.test_guarantees import string_constants
 
 ROOT = Path(__file__).resolve().parent.parent
 MENU = '/profile/DV1/MENU.rt4'
@@ -275,3 +281,123 @@ def test_every_relative_link_resolves() -> None:
     """Every relative link in every document goes to a file, and a heading, that is there."""
     assert documents()
     assert [problem for path in documents() for problem in broken_links(path)] == []
+
+
+def _section(text: str, heading: str) -> str:
+    """The part of a document under a `## heading`, up to the next one."""
+    found = re.search(rf'^## {re.escape(heading)}\n(.*?)(?=^## |\Z)', text, re.MULTILINE | re.DOTALL)
+    assert found, f'no section {heading!r}'
+    return found.group(1)
+
+
+def _audit() -> str:
+    """The text of docs/technical-audit.md."""
+    return (ROOT / 'docs' / 'technical-audit.md').read_text(encoding='utf-8')
+
+
+def _modules() -> list[Path]:
+    """The package's modules."""
+    return sorted(Path(party_line.__file__).parent.glob('*.py'))
+
+
+_section_cases = {
+    'the_body_of_a_section': ('## A\nbody\n## B\nmore\n', 'A', 'body\n'),
+    'the_last_section': ('## A\nbody\n## B\nmore\n', 'B', 'more\n'),
+    'a_sub_heading_does_not_end_it': ('## A\nx\n### Deep\ny\n## B\n', 'A', 'x\n### Deep\ny\n'),
+}
+
+
+@pytest.mark.parametrize('case', _section_cases.values(), ids=list(_section_cases))
+def test_a_section_is_found_whole(case: tuple[str, str, str]) -> None:
+    """The checks below read their lists from a section, so the section must be cut where it begins and ends."""
+    text, heading, body = case
+    assert _section(text, heading) == body
+
+
+def test_the_audits_words_are_the_words_the_package_can_send() -> None:
+    """The first column of the table of what can be sent is `commands.wire_words()`, the session's own word included."""
+    listed = set(re.findall(r'^\| `([a-z]+)` \|', _section(_audit(), 'Everything it can send'), re.MULTILINE))
+    own = {word for word in commands.SESSION_WORDS if any(text.startswith(word) for text in _session_strings())}
+    assert own == commands.SESSION_WORDS
+    assert listed == commands.wire_words() == {row.wire.split()[0] for row in commands.COMMANDS} | own
+
+
+def _session_strings() -> set[str]:
+    """The string constants of the session module, which sends the words the table of commands does not hold."""
+    return string_constants((Path(party_line.__file__).parent / 'session.py').read_text(encoding='utf-8'))
+
+
+def test_the_audits_frame_types_are_the_only_ones_written() -> None:
+    """The types in the audit's table are those every `encode_frame` call in the package names, and those only."""
+    written = set()
+    for module in _modules():
+        for node in ast.walk(ast.parse(module.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Call) and getattr(node.func, 'attr', '') == 'encode_frame' and len(node.args) > 1:
+                kind = node.args[1]
+                assert isinstance(kind, ast.Attribute), f'{module.name} writes a frame of a type that is not a name'
+                written.add(getattr(rtl1, kind.attr))
+    listed = {
+        int(number) for number in re.findall(r'^\| (\d+) \| ', _section(_audit(), 'Everything it can send'), re.M)
+    }
+    assert written == {rtl1.TYPE_ACK, rtl1.TYPE_ABORT} == listed
+
+
+def test_the_audits_imports_are_the_imports_of_the_package() -> None:
+    """The list under Dependencies is what the guarantee test allows and what the modules use, no more and no fewer."""
+    block = re.search(r'```\n(.*?)\n```', _section(_audit(), 'Dependencies'), re.DOTALL)
+    assert block
+    used = set()
+    for module in _modules():
+        for node in ast.walk(ast.parse(module.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.Import):
+                used |= {alias.name.split('.')[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom):
+                used.add((node.module or '').split('.')[0])
+    assert set(block.group(1).split()) == ALLOWED_IMPORTS - {'party_line'} == used - {'party_line'}
+
+
+def test_every_test_the_audit_names_exists() -> None:
+    """A name in backticks that starts `test_` is a function in the tests folder."""
+    defined = set()
+    for path in (ROOT / 'tests').glob('*.py'):
+        defined |= set(re.findall(r'^(?:async )?def (test_\w+)\(', path.read_text(encoding='utf-8'), re.MULTILINE))
+    named = set(re.findall(r'`(test_\w+)`', _audit()))
+    assert len(named) >= 50
+    assert named <= defined, sorted(named - defined)
+
+
+def test_each_guarantee_names_a_test() -> None:
+    """The five guarantees are all there, and each says which tests enforce it."""
+    parts = re.split(r'^\*\*(\d)\. ', _section(_audit(), 'The five guarantees'), flags=re.MULTILINE)
+    guarantees = dict(zip(parts[1::2], parts[2::2]))
+    assert sorted(guarantees) == ['1', '2', '3', '4', '5']
+    assert all(re.search(r'`test_\w+`', body) for body in guarantees.values())
+
+
+_cov_cases = {
+    'a_named_test_file_without_the_flag': ('```sh\n.venv/bin/pytest tests/test_x.py\n```', 1),
+    'a_named_test_file_with_it': ('```sh\n.venv/bin/pytest --no-cov tests/test_x.py\n```', 0),
+    'the_whole_suite': ('```sh\n.venv39/bin/pytest\n```', 0),
+    'a_line_outside_a_code_block': ('.venv/bin/pytest tests/test_x.py', 0),
+}
+
+
+@pytest.mark.parametrize('case', _cov_cases.values(), ids=list(_cov_cases))
+def test_the_coverage_check_sees_a_missing_flag(case: tuple[str, int]) -> None:
+    """The check below is only worth running if it fails on a named test file run with the coverage gate on."""
+    text, wrong = case
+    assert len(coverage_gated(text)) == wrong
+
+
+def test_a_documented_pytest_command_on_named_files_turns_the_coverage_gate_off() -> None:
+    """Running a few test files covers little of the package, so the 95 % gate would fail the command."""
+    texts = [path.read_text(encoding='utf-8') for path in documents()]
+    named = [
+        line
+        for text in texts
+        for block in _FENCED.findall(text)
+        for line in block.splitlines()
+        if _PYTEST_LINE.match(line)
+    ]
+    assert named
+    assert [line for text in texts for line in coverage_gated(text)] == []
