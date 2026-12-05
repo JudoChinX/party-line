@@ -1,0 +1,303 @@
+# The result and the Python API
+
+Every command the package runs gives one result, in one shape. `rt4k --json COMMAND ...` prints it as one line of
+JSON; `party_line.api` and the modules beside it return it as a `Result` object whose `to_json()` is that same line.
+
+This page is checked by a test. Every example below is replayed through `party_line.cli.main` against the test
+suite's fake RT4K, and the test fails if the JSON it prints has other keys, other value types, another `ok`,
+`command` or error code than the example shows (`tests/test_docs.py`).
+
+The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
+recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
+`peek`. It answers `load`, `remote`, `wake`, the writes of `set` and the capture of `shot` in the form the package
+expects, which has **not** been recorded on 1.99.21 (see [protocol.md](protocol.md#not-confirmed-on-19921)). The file
+in the `get` example is invented; a real profile is 23,004 bytes.
+
+## Contents
+
+- [The shape](#the-shape)
+- [Schema version](#schema-version)
+- [Error codes and exit statuses](#error-codes-and-exit-statuses)
+- [What `data` holds, per command](#what-data-holds-per-command)
+- [Text output](#text-output)
+- [Examples](#examples)
+- [The Python API](#the-python-api)
+- [Appendix: the whole of `set list`](#appendix-the-whole-of-set-list)
+
+## The shape
+
+```
+{"schema": 1, "command": "ver", "ok": true, "data": {...}, "raw": [...], "error": null}
+```
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema` | number | The version of this shape; today `1`. |
+| `command` | string | The command's name as the command line spells it: `ver`, `get`, `shot`, `status`, and for `set` one of `set list`, `set get` or `set`. |
+| `ok` | boolean | True only if the command did what it says. |
+| `data` | object | The reply parsed into fields. Its keys and their types are fixed for each command; see below. A failed result may carry what is known (the fields of a refusal, the settings a stopped write left, the path of a capture). |
+| `raw` | list of strings | What the unit said, a line each, with its `[COM] ` or `[MCU] ` prefix and trailing spaces removed. For a download it holds the unit's ready line, for a file read nothing, and for `shot` the path of the capture, and for `set list`, `set get` and `set` the package's own lines (`name = value`, or one line a setting for `set list`). |
+| `error` | null or object | `null` on success; else `{"code": ..., "message": ...}`, one of the codes below and a sentence for a person. |
+
+The keys come in this order. A `Result` also has `warning` (something that did not fail the command, such as a
+port found under its kernel name) and `content` (the bytes of a download). Neither is in the JSON: the command line
+prints the warning on stderr as `rt4k: warning: ...`, and a file's bytes are in `data.content_base64`.
+
+A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
+guess. A number the package has worked out or checked (`count`, `get`'s `size`, `width`, `height`) is a JSON number. `rows` of `osd` is a list of strings.
+
+## Schema version
+
+`schema` is `api.SCHEMA`, `1` today. It changes when a field is removed or renamed, when a field or a `data` key
+changes its JSON type, when a `data` key is removed, or when an error code or its meaning is removed or changed. It
+does not change when a command gains a `data` key or the package gains a command or an error code, so a reader
+should ignore keys it does not know.
+
+## Error codes and exit statuses
+
+Success exits 0. A failure exits with the status of its code. Every code the API can give is in this table, and a
+test fails if the table and the command line's own table (`cli.EXIT_CODES`) differ.
+
+| Code | Exit | Meaning |
+|---|---|---|
+| `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
+| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send. It is found before the lock is taken or the port opened, so nothing was sent, with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
+| `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
+| `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
+| `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a capture that lost rows or never ended. |
+| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
+| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `set`, its settings layout is not one the package has measured. |
+| `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
+
+Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
+reads the output has gone away. `rt4k watch` exits 0, also when interrupted.
+
+## What `data` holds, per command
+
+Values marked "text" are strings exactly as the unit wrote them. A key is present only when the unit's line gave
+it.
+
+| Command | `data` |
+|---|---|
+| `ver` | `model`, `firmware`, `build`: text. |
+| `profile` | The fields of the unit's line: `loaded`, `dir`, `file`: text. |
+| `input` | The fields (`input`, `ic`, `model`): text; and `name`, the bare words of the line (`HDMI`). |
+| `output` | The fields (`sel`, `live`, `model`): text. |
+| `status` | `ver`, `profile`, `input` and `output`, each an object as above. `raw` holds the four replies in that order. |
+| `struct` | The fields (`size`, `poke_limit`, `pad0`, `ver`): text; and `known_layout`, a boolean: whether the firmware and this exact line are a layout the package has measured. |
+| `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. |
+| `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the firmware stopped at its limit of 512 entries. `raw` ends with the unit's `ls end` line. |
+| `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
+| `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, left out when `-o` saved them to a file. With `--rows` or `--step` the data is `path` and `size`. |
+| `remote` | `key`: the button the unit says it pressed. |
+| `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
+| `wake` | Nothing. The unit answers `Bad Command: pwr on` when it is already awake, which counts as success. |
+| `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
+| `set get`, `set` | `settings`: an object from each setting's name to its value as text, or null if the unit's bytes could not be shown. For `set` it is what was read back after the write. |
+| `shot` | `path`: where the capture is on the card; `width`, `height`: numbers; `saved`: the file written with `-o`, or null; `removed`: a boolean, true once `--rm` deleted the capture. |
+| `watch` | No result: it prints nothing. What it did is in its log, `/tmp/party-line/watch.log`. |
+
+## Text output
+
+Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
+writes the file's bytes to stdout (or to the file `-o` names, printing nothing), and `shot` prints the capture's path,
+`-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
+`rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
+
+## Examples
+
+Each example is a line `$ rt4k --json ...` and the one line of JSON it prints. The exit status is in the table
+above. The `set advanced.crt_effects.bezel.zoom -5` example is the write; the same command is the example of
+`verify_failed` against a unit that does not keep the value.
+
+### Success
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": true, "data": {"model": "RT4KPRO", "firmware": "1.99.21", "build": "b1123h"}, "raw": ["RT4KPRO, FW Version: 1.99.21", "Build tag: b1123h"], "error": null}
+```
+
+```
+$ rt4k --json profile
+{"schema": 1, "command": "profile", "ok": true, "data": {"loaded": "1", "dir": "/profile", "file": "DV1/MENU.rt4"}, "raw": ["prof loaded=1 dir=/profile file=DV1/MENU.rt4"], "error": null}
+```
+
+```
+$ rt4k --json input
+{"schema": 1, "command": "input", "ok": true, "data": {"input": "0", "ic": "2", "model": "0", "name": "HDMI"}, "raw": ["input=0 HDMI ic=2 model=0"], "error": null}
+```
+
+```
+$ rt4k --json output
+{"schema": 1, "command": "output", "ok": true, "data": {"sel": "0", "live": "0", "model": "0"}, "raw": ["output sel=0 live=0 model=0"], "error": null}
+```
+
+```
+$ rt4k --json status
+{"schema": 1, "command": "status", "ok": true, "data": {"ver": {"model": "RT4KPRO", "firmware": "1.99.21", "build": "b1123h"}, "profile": {"loaded": "1", "dir": "/profile", "file": "DV1/MENU.rt4"}, "input": {"input": "0", "ic": "2", "model": "0", "name": "HDMI"}, "output": {"sel": "0", "live": "0", "model": "0"}}, "raw": ["RT4KPRO, FW Version: 1.99.21", "Build tag: b1123h", "prof loaded=1 dir=/profile file=DV1/MENU.rt4", "input=0 HDMI ic=2 model=0", "output sel=0 live=0 model=0"], "error": null}
+```
+
+```
+$ rt4k --json struct
+{"schema": 1, "command": "struct", "ok": true, "data": {"size": "22876", "poke_limit": "22504", "pad0": "9696", "ver": "109", "known_layout": true}, "raw": ["struct size=22876 poke_limit=22504 pad0=9696 ver=109"], "error": null}
+```
+
+```
+$ rt4k --json osd
+{"schema": 1, "command": "osd", "ok": true, "data": {"rows": [" Profile Loaded", " MENU", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]}, "raw": ["osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD"], "error": null}
+```
+
+```
+$ rt4k --json ls /screenshots
+{"schema": 1, "command": "ls", "ok": true, "data": {"entries": [{"t": "F", "sz": "1377663", "mt": "1577836800", "nm": "snap 0.png"}], "count": 1, "truncated": false}, "raw": ["ent t=F sz=1377663 mt=1577836800 nm=snap 0.png", "ls end 1"], "error": null}
+```
+
+```
+$ rt4k --json stat /profile/DV1/MENU.rt4
+{"schema": 1, "command": "stat", "ok": true, "data": {"t": "F", "sz": "23004", "mt": "1787774028", "at": "0x20", "nm": "/profile/DV1/MENU.rt4"}, "raw": ["stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4"], "error": null}
+```
+
+The content of the file is `profile bytes`, 13 invented bytes.
+
+```
+$ rt4k --json get /profile/DV1/MENU.rt4
+{"schema": 1, "command": "get", "ok": true, "data": {"size": 13, "sha256": "ded5d9e59e9b9e45965483355e990a6706b04304fec085e48cd128516d501aa0", "content_base64": "cHJvZmlsZSBieXRlcw=="}, "raw": [], "error": null}
+```
+
+`set list` prints about 17 KB on one line, so it is [at the end of this page](#appendix-the-whole-of-set-list). A
+setting that is a choice is read and written by its label, in any case; a number by its value in the menu's units.
+
+```
+$ rt4k --json set get advanced.crt_effects.bezel.zoom
+{"schema": 1, "command": "set get", "ok": true, "data": {"settings": {"advanced.crt_effects.bezel.zoom": "0"}}, "raw": ["advanced.crt_effects.bezel.zoom = 0"], "error": null}
+```
+
+```
+$ rt4k --json set advanced.crt_effects.bezel.zoom -5
+{"schema": 1, "command": "set", "ok": true, "data": {"settings": {"advanced.crt_effects.bezel.zoom": "-5"}}, "raw": ["advanced.crt_effects.bezel.zoom = -5"], "error": null}
+```
+
+```
+$ rt4k --json shot output
+{"schema": 1, "command": "shot", "ok": true, "data": {"path": "/screenshots/snap 0.png", "width": 8, "height": 6, "saved": null, "removed": false}, "raw": ["/screenshots/snap 0.png"], "error": null}
+```
+
+```
+$ rt4k --json load DV1/MENU.rt4
+{"schema": 1, "command": "load", "ok": true, "data": {"profile": "DV1/MENU.rt4"}, "raw": ["prof load ok"], "error": null}
+```
+
+```
+$ rt4k --json remote menu
+{"schema": 1, "command": "remote", "ok": true, "data": {"key": "menu"}, "raw": ["Serial Remote: menu"], "error": null}
+```
+
+```
+$ rt4k --json wake
+{"schema": 1, "command": "wake", "ok": true, "data": {}, "raw": ["Bad Command: pwr on"], "error": null}
+```
+
+`rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
+and exits 0; both print nothing.
+
+### Failure
+
+`busy`, with the lock held by a tool that has not yet written its process id (with one that has, the message says
+`process <pid>`):
+
+```
+$ rt4k --json output
+{"schema": 1, "command": "output", "ok": false, "data": {}, "raw": [], "error": {"code": "busy", "message": "the RT4K is in use by another tool, which has not yet said who it is"}}
+```
+
+`invalid_argument`, found before the port is opened:
+
+```
+$ rt4k --json stat /a/../b
+{"schema": 1, "command": "stat", "ok": false, "data": {}, "raw": [], "error": {"code": "invalid_argument", "message": "path may not contain a \"..\" segment: '/a/../b'"}}
+```
+
+`io`, here a unit unplugged in the middle of the command:
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "io", "message": "the port reports end of file: the unit is gone"}}
+```
+
+`no_reply`:
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "no_reply", "message": "no reply to ver at any speed: the unit is off, asleep or not connected"}}
+```
+
+`not_found`, with no unit attached:
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "not_found", "message": "the RT4K is not plugged in: no FT232R serial port found"}}
+```
+
+`protocol`, here a unit that never stops talking:
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "protocol", "message": "reply ran past 1024 lines"}}
+```
+
+`refused`:
+
+```
+$ rt4k --json input
+{"schema": 1, "command": "input", "ok": false, "data": {}, "raw": ["Bad Command: input"], "error": {"code": "refused", "message": "the unit refused input: Bad Command: input"}}
+```
+
+`unsupported`, here a firmware older than 1.75.0:
+
+```
+$ rt4k --json ver
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "unsupported", "message": "firmware '1.74.0' is older than 1.75.0 or not a version"}}
+```
+
+`verify_failed`, here a unit that said it took the write and kept the old value. `data` holds what it read back:
+
+```
+$ rt4k --json set advanced.crt_effects.bezel.zoom -5
+{"schema": 1, "command": "set", "ok": false, "data": {"settings": {"advanced.crt_effects.bezel.zoom": "0"}}, "raw": ["advanced.crt_effects.bezel.zoom = 0"], "error": {"code": "verify_failed", "message": "the unit did not keep: advanced.crt_effects.bezel.zoom"}}
+```
+
+## The Python API
+
+The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`,
+`settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take the port lock, find the unit,
+do their work and give both back, however it ends. `settings.listing()` does not touch the unit or take the lock, and
+`api.save` returns nothing.
+
+| Call | What it does |
+|---|---|
+| `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `ls`, `stat`, `get`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
+| `api.status(wait_s=90.0)` | `ver`, `profile`, `input` and `output` in one conversation. |
+| `settings.listing()` | `set list`; it does not touch the unit. |
+| `settings.read(names, wait_s=90.0)` | `set get`. |
+| `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |
+| `shot.take(source, out, rows, step, remove, wait_s=90.0)` | `shot`: `source` is `'input'` or `'output'`; `out` a file or `None`. |
+| `shot.get(path, rows, step, wait_s=90.0)` | `get` of a screenshot, whole, as a band of rows or scaled down. |
+| `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
+
+`wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
+
+**The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit that is silent, babbles,
+is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an unknown command name, or
+an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`), given to `api.run` is a programmer's
+mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through,
+after the port is closed, the lock released and, in a transfer, the unit told to stop.
+
+`Result.content` holds the bytes of a download; `Result.warning` the text the command line prints on stderr.
+
+## Appendix: the whole of `set list`
+
+```
+$ rt4k --json set list
+{"schema": 1, "command": "set list", "ok": true, "data": {"settings": {"advanced.hdmi_receiver.mister_dv1.auto_decimate": {"values": ["Infoframe", "Measure", "Off"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Decimate", "writable": true}, "advanced.hdmi_receiver.mister_dv1.auto_crop": {"values": ["On", "Off"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Crop", "writable": true}, "advanced.crt_effects.tube.shape": {"values": ["Flat", "Cylindrical", "Spherical"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Tube Shape", "writable": true}, "advanced.crt_effects.bezel.style": {"values": ["Off", "Classic", "Scatter", "No Bezel", "Consumer", "PVM", "Slim", "Rounded"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Style", "writable": true}, "advanced.crt_effects.glass.glow": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "notch", "desc": "Advanced -> Advanced CRT Effects -> Glass Glow (notches from 2.3 %)", "writable": false}, "advanced.crt_effects.glass.glow_blur": {"values": ["Normal", "Extra"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Glow Blur", "writable": true}, "advanced.crt_effects.tube.vertical_bow": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Vertical Bow", "writable": false}, "advanced.crt_effects.tube.horizontal_bow": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only)", "writable": false}, "advanced.crt_effects.bezel.reflection": {"values": null, "minimum": null, "maximum": 200.0, "step": null, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Reflection (to 200 % since 1.99.11)", "writable": false}, "advanced.crt_effects.tube.h_convergence": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "px", "desc": "Advanced -> Advanced CRT Effects -> H. Convergence", "writable": false}, "advanced.crt_effects.tube.v_convergence": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "line", "desc": "Advanced -> Advanced CRT Effects -> V. Convergence", "writable": false}, "advanced.crt_effects.glass.breathing": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Breathing", "writable": false}, "advanced.crt_effects.composite.encoding": {"values": ["Off", "On"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Encoding", "writable": true}, "advanced.crt_effects.composite.standard": {"values": ["NTSC", "PAL"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Standard", "writable": true}, "advanced.crt_effects.composite.cycles_per_line": {"values": ["227.5 Standard", "227.333 NES/SNES", "228 Genesis"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Cycles/Line", "writable": true}, "advanced.crt_effects.composite.comb_filter": {"values": ["Notch", "1-Line Comb", "Adaptive Comb"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Comb Filter", "writable": true}, "advanced.crt_effects.composite.lock_phase": {"values": ["Off", "On"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Lock Phase", "writable": true}, "advanced.crt_effects.composite.luma_bandwidth": {"values": ["Full", "3.4 MHz", "2.5 MHz", "1.5 MHz"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Luma Bandwidth", "writable": true}, "advanced.crt_effects.composite.rf_noise": {"values": ["Off", "Light", "Medium", "Heavy"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> RF Noise", "writable": true}, "advanced.crt_effects.composite.chroma_bandwidth": {"values": ["1.8 MHz", "1.3 MHz", "1.0 MHz", "0.6 MHz"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Chroma Bandwidth", "writable": true}, "advanced.crt_effects.bezel.size": {"values": ["4:3", "16:9", "Crop"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Size", "writable": true}, "advanced.crt_effects.bezel.brightness": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Brightness", "writable": false}, "advanced.crt_effects.bezel.zoom": {"values": null, "minimum": -30.0, "maximum": 12.0, "step": 1.0, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Zoom (-30..+12)", "writable": true}, "advanced.crt_effects.bezel.details.extended": {"values": ["Off", "On"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Extended Bezel", "writable": true}, "advanced.crt_effects.bezel.details.mitre_base": {"values": ["Default", "1/32", "1/16", "1/8", "1/4", "1/2", "Full"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Base", "writable": true}, "advanced.crt_effects.bezel.details.face_shading": {"values": ["Default", "Light", "Medium", "Strong"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Face Shading", "writable": true}, "advanced.crt_effects.bezel.details.grain": {"values": ["Default", "Light", "Medium", "Strong"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Grain", "writable": true}, "advanced.crt_effects.bezel.details.edge_reflect_tb": {"values": null, "minimum": null, "maximum": null, "step": 5.0, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (5 % steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.edge_reflect_lr": {"values": null, "minimum": null, "maximum": null, "step": 5.0, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (5 % steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.tube_corner": {"values": null, "minimum": null, "maximum": null, "step": 2.0, "unit": "px", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (2 px steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.inner_border": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "px", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Inner Border (-1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.mitre_light": {"values": null, "minimum": null, "maximum": null, "step": 5.0, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (5-unit steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.outer_rim": {"values": ["Default", "Hard", "Soft"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Outer Rim", "writable": true}, "advanced.crt_effects.bezel.details.refl_spread": {"values": ["Default", "1x", "2x", "4x"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Spread", "writable": true}, "advanced.crt_effects.bezel.details.refl_inset": {"values": null, "minimum": null, "maximum": null, "step": 4.0, "unit": "px", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.thickness": {"values": null, "minimum": null, "maximum": null, "step": 2.0, "unit": "px", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (2 px steps; -1 = style default)", "writable": false}, "advanced.crt_effects.bezel.details.corner_dimming": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "%", "desc": "Advanced -> Advanced CRT Effects -> Bezel Details -> Corner Dimming (0 = Off)", "writable": false}, "advanced.bfi.color.blending_mode": {"values": ["Solid", "Alpha", "Solid Color", "Alpha Color", "CRT Beam", "Variable MPRT"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Black Frame Insertion -> BFI Color -> Blending Mode", "writable": true}, "advanced.bfi.variable_mprt.gain": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Black Frame Insertion -> Variable MPRT -> Gain", "writable": false}, "advanced.bfi.rolling.beam_steepness": {"values": ["Smooth", "Sharp 1", "Sharp 2", "Sharp 3", "Sharp 4", "Sharp 5", "Sharp 6", "Hard"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Black Frame Insertion -> Rolling BFI -> Beam Steepness", "writable": true}, "advanced.bfi.rolling.motion_clarity": {"values": null, "minimum": -12.0, "maximum": 12.0, "step": 1.0, "unit": "", "desc": "Advanced -> Black Frame Insertion -> Rolling BFI -> Motion Clarity (-12..12)", "writable": true}, "output.input_crop.left_trim": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Scaling/Cropping -> Input Crop -> Left Trim", "writable": false}, "output.input_crop.right_trim": {"values": null, "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Scaling/Cropping -> Input Crop -> Right Trim", "writable": false}, "advanced.hdmi_receiver.mister_dv1.target_decimate": {"values": ["Off", "720", "1024", "1280", "1440", "1600"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> HDMI Receiver -> MiSTer DV1 -> Target Decimate", "writable": true}, "advanced.bfi.rolling.multi_frame_glow": {"values": ["Off", "On"], "minimum": null, "maximum": null, "step": null, "unit": "", "desc": "Advanced -> Black Frame Insertion -> Rolling BFI -> Multi-frame Glow", "writable": true}}}, "raw": ["advanced.hdmi_receiver.mister_dv1.auto_decimate  [Infoframe | Measure | Off]  Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Decimate", "advanced.hdmi_receiver.mister_dv1.auto_crop  [On | Off]  Advanced -> HDMI Receiver -> MiSTer DV1 -> Auto-Crop", "advanced.crt_effects.tube.shape  [Flat | Cylindrical | Spherical]  Advanced -> Advanced CRT Effects -> Tube Shape", "advanced.crt_effects.bezel.style  [Off | Classic | Scatter | No Bezel | Consumer | PVM | Slim | Rounded]  Advanced -> Advanced CRT Effects -> Bezel Style", "advanced.crt_effects.glass.glow  [range not known]  Advanced -> Advanced CRT Effects -> Glass Glow (notches from 2.3 %)  (read-only)", "advanced.crt_effects.glass.glow_blur  [Normal | Extra]  Advanced -> Advanced CRT Effects -> Glow Blur", "advanced.crt_effects.tube.vertical_bow  [range not known]  Advanced -> Advanced CRT Effects -> Vertical Bow  (read-only)", "advanced.crt_effects.tube.horizontal_bow  [range not known]  Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only)  (read-only)", "advanced.crt_effects.bezel.reflection  [range not known, maximum 200.0 %]  Advanced -> Advanced CRT Effects -> Bezel Reflection (to 200 % since 1.99.11)  (read-only)", "advanced.crt_effects.tube.h_convergence  [range not known]  Advanced -> Advanced CRT Effects -> H. Convergence  (read-only)", "advanced.crt_effects.tube.v_convergence  [range not known]  Advanced -> Advanced CRT Effects -> V. Convergence  (read-only)", "advanced.crt_effects.glass.breathing  [range not known]  Advanced -> Advanced CRT Effects -> Breathing  (read-only)", "advanced.crt_effects.composite.encoding  [Off | On]  Advanced -> Advanced CRT Effects -> Encoding", "advanced.crt_effects.composite.standard  [NTSC | PAL]  Advanced -> Advanced CRT Effects -> Standard", "advanced.crt_effects.composite.cycles_per_line  [227.5 Standard | 227.333 NES/SNES | 228 Genesis]  Advanced -> Advanced CRT Effects -> Cycles/Line", "advanced.crt_effects.composite.comb_filter  [Notch | 1-Line Comb | Adaptive Comb]  Advanced -> Advanced CRT Effects -> Comb Filter", "advanced.crt_effects.composite.lock_phase  [Off | On]  Advanced -> Advanced CRT Effects -> Lock Phase", "advanced.crt_effects.composite.luma_bandwidth  [Full | 3.4 MHz | 2.5 MHz | 1.5 MHz]  Advanced -> Advanced CRT Effects -> Luma Bandwidth", "advanced.crt_effects.composite.rf_noise  [Off | Light | Medium | Heavy]  Advanced -> Advanced CRT Effects -> RF Noise", "advanced.crt_effects.composite.chroma_bandwidth  [1.8 MHz | 1.3 MHz | 1.0 MHz | 0.6 MHz]  Advanced -> Advanced CRT Effects -> Chroma Bandwidth", "advanced.crt_effects.bezel.size  [4:3 | 16:9 | Crop]  Advanced -> Advanced CRT Effects -> Bezel Size", "advanced.crt_effects.bezel.brightness  [range not known]  Advanced -> Advanced CRT Effects -> Bezel Brightness  (read-only)", "advanced.crt_effects.bezel.zoom  [-30.0 to 12.0, step 1.0 %]  Advanced -> Advanced CRT Effects -> Bezel Zoom (-30..+12)", "advanced.crt_effects.bezel.details.extended  [Off | On]  Advanced -> Advanced CRT Effects -> Bezel Details -> Extended Bezel", "advanced.crt_effects.bezel.details.mitre_base  [Default | 1/32 | 1/16 | 1/8 | 1/4 | 1/2 | Full]  Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Base", "advanced.crt_effects.bezel.details.face_shading  [Default | Light | Medium | Strong]  Advanced -> Advanced CRT Effects -> Bezel Details -> Face Shading", "advanced.crt_effects.bezel.details.grain  [Default | Light | Medium | Strong]  Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Grain", "advanced.crt_effects.bezel.details.edge_reflect_tb  [range not known, step 5.0 %]  Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (5 % steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.edge_reflect_lr  [range not known, step 5.0 %]  Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (5 % steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.tube_corner  [range not known, step 2.0 px]  Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (2 px steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.inner_border  [range not known]  Advanced -> Advanced CRT Effects -> Bezel Details -> Inner Border (-1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.mitre_light  [range not known, step 5.0]  Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (5-unit steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.outer_rim  [Default | Hard | Soft]  Advanced -> Advanced CRT Effects -> Bezel Details -> Outer Rim", "advanced.crt_effects.bezel.details.refl_spread  [Default | 1x | 2x | 4x]  Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Spread", "advanced.crt_effects.bezel.details.refl_inset  [range not known, step 4.0 px]  Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.thickness  [range not known, step 2.0 px]  Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (2 px steps; -1 = style default)  (read-only)", "advanced.crt_effects.bezel.details.corner_dimming  [range not known]  Advanced -> Advanced CRT Effects -> Bezel Details -> Corner Dimming (0 = Off)  (read-only)", "advanced.bfi.color.blending_mode  [Solid | Alpha | Solid Color | Alpha Color | CRT Beam | Variable MPRT]  Advanced -> Black Frame Insertion -> BFI Color -> Blending Mode", "advanced.bfi.variable_mprt.gain  [range not known]  Advanced -> Black Frame Insertion -> Variable MPRT -> Gain  (read-only)", "advanced.bfi.rolling.beam_steepness  [Smooth | Sharp 1 | Sharp 2 | Sharp 3 | Sharp 4 | Sharp 5 | Sharp 6 | Hard]  Advanced -> Black Frame Insertion -> Rolling BFI -> Beam Steepness", "advanced.bfi.rolling.motion_clarity  [-12.0 to 12.0, step 1.0]  Advanced -> Black Frame Insertion -> Rolling BFI -> Motion Clarity (-12..12)", "output.input_crop.left_trim  [range not known]  Advanced -> Scaling/Cropping -> Input Crop -> Left Trim  (read-only)", "output.input_crop.right_trim  [range not known]  Advanced -> Scaling/Cropping -> Input Crop -> Right Trim  (read-only)", "advanced.hdmi_receiver.mister_dv1.target_decimate  [Off | 720 | 1024 | 1280 | 1440 | 1600]  Advanced -> HDMI Receiver -> MiSTer DV1 -> Target Decimate", "advanced.bfi.rolling.multi_frame_glow  [Off | On]  Advanced -> Black Frame Insertion -> Rolling BFI -> Multi-frame Glow"], "error": null}
+```
