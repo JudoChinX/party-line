@@ -63,7 +63,7 @@ def test_the_listing_of_a_choice_has_its_labels_and_no_range() -> None:
 
 
 def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
-    """A number lists the least and greatest shown value, the step and the unit, and no labels."""
+    """A number whose range the catalog does not know lists its unit and description, no values, range or step, and is read-only."""
     entry = settings.listing().data['settings']['advanced.crt_effects.tube.h_convergence']
     assert entry == {
         'values': None,
@@ -321,6 +321,7 @@ def test_a_reply_that_is_neither_ok_nor_a_refusal_leaves_the_setting_uncertain(r
     result = settings.write([(BEZEL, 'PVM')], 1.0)
     assert (result.ok, _code(result)) == (False, 'refused')
     assert (result.error or {})['message'].endswith(f'may have been written, and not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: 'Off'}
     assert 'apply full' not in rt4k.lines
 
 

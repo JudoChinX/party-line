@@ -649,34 +649,41 @@ def _aborts(rt4k: FakeRT4K) -> list[rtl1.Frame]:
     return [frame for frame in rt4k.frames if frame.kind == rtl1.TYPE_ABORT]
 
 
-def test_a_stalled_window_is_aborted_once_and_asked_for_again(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_stalled_window_is_aborted_once_and_asked_for_again(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """The unit stops after 5 frames: one abort frame (nonce and next sequence), then the whole window again."""
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 5
     reply = link.fetch(GET, MENU)
     assert reply.content == rt4k.files[MENU]
+    clock.settle()
     assert [(frame.nonce, frame.seq) for frame in _aborts(rt4k)] == [(0x5B16, 5)]
     assert _gets(rt4k) == [_wire(MENU)] * 2
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
 def test_the_units_echo_of_the_abort_does_not_refuse_the_retry(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
 ) -> None:
     """The unit answers the abort frame with `Bad Command: <frame>`; with no time to drain it, the retry reads it."""
     monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 3
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]
+    clock.settle()
     assert len(_aborts(rt4k)) == 1
 
 
-def test_a_wrong_digest_is_asked_for_again_without_an_abort(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_wrong_digest_is_asked_for_again_without_an_abort(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """The window arrived whole, so there is nothing to abort: the data is dropped and fetched again."""
     rt4k.files[MENU] = _profile()
     rt4k.faults.corrupt_sha = 1
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]
     assert _gets(rt4k) == [_wire(MENU)] * 2
+    clock.settle()
     assert not _aborts(rt4k)
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
@@ -706,22 +713,28 @@ def test_the_attempts_are_counted_for_each_window(rt4k: FakeRT4K, link: session.
     assert len(_gets(rt4k)) == 3 + 3
 
 
-def test_a_file_over_the_cap_is_refused_before_any_data(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_file_over_the_cap_is_refused_before_any_data(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """A total over MAX_FILE is RefusedError at the ready line: one abort, nothing acknowledged, speed restored."""
     rt4k.files['/huge.bin'] = b'abc'
     rt4k.faults.claim_total = session.MAX_FILE + 1
     with pytest.raises(session.RefusedError, match='over the'):
         link.fetch(GET, '/huge.bin')
+    clock.settle()
     assert len(_aborts(rt4k)) == 1
     assert not _acks(rt4k)
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_a_file_exactly_at_the_cap_is_not_refused(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_file_exactly_at_the_cap_is_not_refused(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """MAX_FILE itself is allowed; the refusal starts one byte above it."""
     rt4k.files['/edge.bin'] = b'abc'
     rt4k.faults.claim_total = session.MAX_FILE
     assert link.fetch(GET, '/edge.bin', 0, 1).content == b'a'
+    clock.settle()
     assert not _aborts(rt4k)
 
 
@@ -749,22 +762,26 @@ def test_a_nonce_that_cannot_be_used_is_a_session_error(
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_frames_with_another_nonce_are_refused_and_aborted(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_frames_with_another_nonce_are_refused_and_aborted(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """A valid nonce that the frames do not carry: abort at every attempt, then give up."""
     rt4k.files['/a.bin'] = b'abc'
     rt4k.faults.bad_nonce = '0x1234'
     with pytest.raises(session.SessionError, match='another transfer'):
         link.fetch(GET, '/a.bin')
+    clock.settle()
     assert [frame.nonce for frame in _aborts(rt4k)] == [0x1234] * session.WINDOW_ATTEMPTS
     assert not _acks(rt4k)
 
 
-def test_a_sequence_gap_is_aborted_at_the_gap(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_sequence_gap_is_aborted_at_the_gap(rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace) -> None:
     """The second frame says 2 where 1 is due: the first is acknowledged, the second is not, and the abort names 1."""
     rt4k.faults.seq_gap = True
     with pytest.raises(session.SessionError, match='sequence 2, wanted 1'):
         link.download(OSD)
     assert _acks(rt4k) == [(0xBFAD, 0)] * session.WINDOW_ATTEMPTS
+    clock.settle()
     assert [frame.seq for frame in _aborts(rt4k)] == [1] * session.WINDOW_ATTEMPTS
 
 
@@ -777,7 +794,7 @@ def test_a_damaged_checksum_is_aborted_and_not_acknowledged(rt4k: FakeRT4K, link
 
 
 def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
 ) -> None:
     """A byte every moment keeps the stall timer fresh; the window deadline ends it."""
     monkeypatch.setattr(session, 'WINDOW_MAX_S', 0.05)
@@ -785,16 +802,20 @@ def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
     rt4k.faults.trickle = True
     with pytest.raises(session.SessionError, match='took longer than'):
         link.download(OSD)
+    clock.settle()
     assert len(_aborts(rt4k)) == session.WINDOW_ATTEMPTS
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_a_unit_that_sends_more_than_a_window_is_cut_off(rt4k: FakeRT4K, link: session.Session) -> None:
+def test_a_unit_that_sends_more_than_a_window_is_cut_off(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
     """Data past WINDOW bytes in one window is a failed window, not memory without a limit."""
     rt4k.files['/big.bin'] = _bytes(session.WINDOW + 10000)
     rt4k.faults.ignore_length = True
     with pytest.raises(session.SessionError, match='more than 262144 bytes'):
         link.fetch(GET, '/big.bin')
+    clock.settle()
     assert len(_aborts(rt4k)) == session.WINDOW_ATTEMPTS
 
 
@@ -1091,7 +1112,7 @@ _abort_failures = {'port_error': OSError('gone'), 'would_not_take_it': session.S
 
 @pytest.mark.parametrize('error', _abort_failures.values(), ids=_abort_failures.keys())
 def test_ctrl_c_still_reaches_the_caller_when_the_abort_cannot_be_written(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, error: Exception
+    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, error: Exception, clock: SimpleNamespace
 ) -> None:
     """A failure of the abort write never replaces the interrupt."""
     rt4k.files[MENU] = _profile()
@@ -1099,6 +1120,7 @@ def test_ctrl_c_still_reaches_the_caller_when_the_abort_cannot_be_written(
     _fail_the_abort_write(monkeypatch, error)
     with pytest.raises(KeyboardInterrupt):
         link.fetch(GET, MENU)
+    clock.settle()
     assert not _aborts(rt4k)
 
 
