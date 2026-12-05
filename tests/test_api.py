@@ -184,6 +184,25 @@ def test_the_sessions_notes_join_the_warning(rt4k: FakeRT4K, monkeypatch: pytest
     assert port.lock_holder() is None
 
 
+def test_the_ports_warning_survives_a_failed_connection(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A unit on its kernel name that then says nothing: the warning is the likely cause and must reach the caller."""
+    path, _ = port.find_tty()
+    rt4k.faults.silent = True
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'the udev rule is not active'))
+    result = api.run('ver')
+    assert _code(result) == api.NO_REPLY
+    assert result.warning == 'the udev rule is not active'
+    _no_lock()
+
+
+def test_a_missing_port_has_no_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing found means nothing to warn about."""
+    monkeypatch.setattr(port, 'find_tty', lambda: (None, None))
+    result = api.run('ver')
+    assert _code(result) == api.NOT_FOUND
+    assert result.warning is None
+
+
 def test_a_port_that_will_not_close_cleanly_is_a_note_and_the_result_stands(
     rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
 ) -> None:

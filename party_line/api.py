@@ -155,6 +155,8 @@ def _converse(name: str, action: Action) -> Result:
         result = action(link)
     except _FAILURES as error:
         result = failure(name, error)
+        if link is None:
+            said = _port_warning()
     finally:
         if link is not None:
             said.extend(link.notes)
@@ -189,6 +191,12 @@ def _fsync_folder(path: str) -> None:
 def _part(path: str) -> str:
     """The name a download is written under before it is renamed to path: beside it, and this process's own."""
     return f'{path}.{os.getpid()}.part'
+
+
+def _port_warning() -> list[str]:
+    """What is worth saying about the port after a connection failed, which has no session to carry it."""
+    warning = port.find_tty()[1]
+    return [warning] if warning else []
 
 
 def _said(error: Exception) -> list[str]:
