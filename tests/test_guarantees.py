@@ -150,6 +150,8 @@ def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: 
         cli.main([name, *args])
     cli.main(['get', MENU, '-o', str(tmp_path / 'out.bin')])
     cli.main(['shot', 'input', '-o', str(tmp_path / 'shot.png')])
+    cli.main(['shot', 'output', '-o', str(tmp_path / 'shot2.png'), '--rm'])
+    cli.main(['shot', 'output'])
     cli.main(['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2'])
     for args in _also_driven:
         cli.main(args)
@@ -162,6 +164,8 @@ def test_only_audited_words_and_frames_reach_the_unit(rt4k: FakeRT4K, tmp_path: 
 
 MEMORY_WORDS = frozenset(['peek', 'poke', 'apply'])
 MEMORY_MODULES = frozenset(['commands.py', 'settings.py'])
+CAPTURE_WORDS = frozenset(['rm', 'snap', 'snap-status', 'snap-take'])
+CAPTURE_MODULES = frozenset(['commands.py', 'shot.py'])
 
 
 def string_constants(source: str) -> set[str]:
@@ -182,9 +186,19 @@ def string_constants(source: str) -> set[str]:
     }
 
 
+def names_a_word(source: str, words: frozenset[str]) -> bool:
+    """Whether any string in the source, a docstring aside, is or starts with one of the words."""
+    return any((text.split() or [''])[0] in words for text in string_constants(source))
+
+
 def names_a_memory_word(source: str) -> bool:
     """Whether any string in the source, a docstring aside, is or starts with one of the memory words."""
-    return any((text.split() or [''])[0] in MEMORY_WORDS for text in string_constants(source))
+    return names_a_word(source, MEMORY_WORDS)
+
+
+def names_a_capture_word(source: str) -> bool:
+    """Whether any string in the source, a docstring aside, is or starts with one of the capture words."""
+    return names_a_word(source, CAPTURE_WORDS)
 
 
 _scanned = {
@@ -211,3 +225,28 @@ def test_only_the_commands_table_and_the_settings_module_name_the_memory_command
     modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
     named = {module.name for module in modules if names_a_memory_word(module.read_text(encoding='utf-8'))}
     assert named == MEMORY_MODULES
+
+
+_capture_scanned = {
+    'a_row_name': ('x = BY_NAME["snap-take"]', True),
+    'the_delete': ('x = BY_NAME["rm"]', True),
+    'a_wire_line': ('x = f"rm {path}"', True),
+    'a_snap_wire_line': ('x = "snap 2"', True),
+    'the_status_row': ('x = "snap-status"', True),
+    'a_word_later_in_a_string': ('x = "do not rm it"', False),
+    'a_docstring': ('"""rm the capture."""\ndef f():\n    """snap it."""\n    return 1', False),
+}
+
+
+@pytest.mark.parametrize('case', _capture_scanned.values(), ids=list(_capture_scanned))
+def test_the_scan_sees_a_capture_word_however_it_is_quoted(case: tuple[str, bool]) -> None:
+    """The scan below is only worth running if it sees a word in a subscript or a wire line, and no docstring."""
+    source, found = case
+    assert names_a_capture_word(source) is found
+
+
+def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands() -> None:
+    """The words that make the unit write to or delete from its card are the strings of two modules and no other."""
+    modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
+    named = {module.name for module in modules if names_a_capture_word(module.read_text(encoding='utf-8'))}
+    assert named == CAPTURE_MODULES
