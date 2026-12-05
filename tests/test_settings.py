@@ -365,12 +365,92 @@ def test_a_first_poke_that_fails_has_written_nothing_and_says_only_that(rt4k: Fa
     assert _words(rt4k) == ['struct', 'poke']
 
 
-def test_a_refused_apply_is_refused(rt4k: FakeRT4K) -> None:
-    """A `Bad Command` for apply is the unit saying no."""
+def test_a_refused_apply_is_refused_and_names_what_was_left_poked(rt4k: FakeRT4K) -> None:
+    """A `Bad Command` for apply is the unit saying no; the settings are in the block, unapplied, and are read back."""
     rt4k.replies['apply full'] = ['[COM] Bad Command: apply full']
     result = settings.write([(BEZEL, 'PVM')], 1.0)
     assert (result.ok, _code(result)) == (False, 'refused')
-    assert _words(rt4k) == ['struct', 'poke', 'apply']
+    assert (result.error or {})['message'].endswith(f'written but not applied: {BEZEL}')
+    assert result.data['settings'] == {BEZEL: 'PVM'}
+    assert _words(rt4k) == ['struct', 'poke', 'apply', 'peek']
+
+
+def test_apply_waits_two_seconds_for_its_first_line(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its reply is unconfirmed, so a late line must not land in the next `peek`."""
+    firsts: list[tuple[str, Any]] = []
+    real = session.Session.send
+
+    def spy(link: session.Session, command: Any, value: Any = None, **fields: Any) -> Any:
+        firsts.append((command.name, fields.get('first')))
+        return real(link, command, value, **fields)
+
+    monkeypatch.setattr(session.Session, 'send', spy)
+    assert rt4k.running
+    assert settings.write([(BEZEL, 'PVM')], 1.0).ok
+    assert ('apply', 2.0) in firsts and settings.APPLY_REPLY_S == 2.0
+
+
+def _fail_peek(rt4k: FakeRT4K, how: str) -> None:
+    """Make the read-back of BEZEL fail the way `how` says."""
+    row = catalog.lookup(BEZEL)
+    rt4k.replies[f'peek 0x{row.offset:x} 1'] = {
+        'silent': [],
+        'refused': ['[COM] Bad Command: peek'],
+    }[how]
+
+
+_readback_cases = {
+    'silent': ('silent', 'no_reply'),
+    'refused': ('refused', 'refused'),
+}
+
+
+@pytest.mark.parametrize('case', _readback_cases.values(), ids=list(_readback_cases))
+def test_a_read_back_that_fails_after_apply_says_the_settings_were_applied(
+    rt4k: FakeRT4K, case: tuple[str, str]
+) -> None:
+    """The failure keeps its code, and the message says the block was applied and which setting could not be read."""
+    how, code = case
+    _fail_peek(rt4k, how)
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.ok, _code(result)) == (False, code)
+    message = (result.error or {})['message']
+    assert message.startswith('applied; could not read back: ') and BEZEL in message and BOW not in message
+    assert result.data['settings'] == {BEZEL: None, BOW: '-5'}
+    assert result.raw[-2:] == [f'{BEZEL} = unreadable', f'{BOW} = -5']
+    assert _words(rt4k) == ['struct', 'poke', 'poke', 'apply', 'peek', 'peek']
+
+
+def test_a_read_back_that_fails_for_one_setting_still_names_another_that_was_not_kept(rt4k: FakeRT4K) -> None:
+    """The unread setting and the one that read back as something else are both named."""
+    _fail_peek(rt4k, 'silent')
+    row = catalog.lookup(BOW)
+    rt4k.replies[f'peek 0x{row.offset:x} 1'] = [f'[COM] peek {row.offset:05x} 07']
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'no_reply')
+    message = (result.error or {})['message']
+    assert message.startswith('applied; could not read back: ') and f'not read: {BEZEL}' in message
+    assert message.endswith(f'; did not keep: {BOW}')
+    assert result.data['settings'] == {BEZEL: None, BOW: '7'}
+
+
+def test_a_port_that_fails_in_the_read_back_is_io_and_says_applied(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An OS error in the read-back is `io`, and every setting that could not be read is named."""
+    send = session.Session.send
+
+    def failing(link: session.Session, command: Any, value: Any = None, **fields: Any) -> Any:
+        if command.name == 'peek':
+            raise OSError('gone')
+        return send(link, command, value, **fields)
+
+    monkeypatch.setattr(session.Session, 'send', failing)
+    result = settings.write([(BEZEL, 'PVM'), (BOW, '-5')], 1.0)
+    assert (result.ok, _code(result)) == (False, 'io')
+    message = (result.error or {})['message']
+    assert message.startswith('applied; could not read back: ') and BEZEL in message and BOW in message
+    assert 'apply full' in rt4k.lines
 
 
 def test_an_apply_that_says_nothing_is_not_a_failure(rt4k: FakeRT4K) -> None:

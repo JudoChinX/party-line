@@ -309,10 +309,15 @@ only if the firmware **and** the whole `struct` line equal a row of `firmware.LA
 where its menu range is known (today two settings; the other numbers are read-only). Each setting is poked in turn,
 then `apply full` is sent once, then each is read back with `peek` and compared with what was written. A setting that
 does not read back as written is `verify_failed`. If a poke fails part way, nothing is applied, and the result names
-the settings already in the block and the values they read back as. An offset past the layout's `poke_limit` is never
+the settings already in the block and the values they read back as; so does a refusal of `apply` itself. `apply` waits
+2 s for its first reply line, so a late one cannot be read as the answer to the next `peek`. A read-back that fails after
+the apply keeps its code, and the message starts "applied; could not read back" and still names a setting that read back as something else. An offset past the layout's `poke_limit` is never
 sent: the catalog is tested against every layout, and `settings` checks again before the first poke.
 Tests: `test_a_write_pokes_applies_and_reads_back_in_that_order`, `test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings`,
-`test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_poked`, `test_catalog_fits_every_layout`.
+`test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_poked`,
+`test_a_refused_apply_is_refused_and_names_what_was_left_poked`, `test_apply_waits_two_seconds_for_its_first_line`,
+`test_a_read_back_that_fails_after_apply_says_the_settings_were_applied`,
+`test_a_read_back_that_fails_for_one_setting_still_names_another_that_was_not_kept`, `test_catalog_fits_every_layout`.
 
 ### The `rm` fence
 

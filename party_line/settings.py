@@ -17,6 +17,7 @@ from party_line import firmware
 from party_line import port
 from party_line import session
 
+APPLY_REPLY_S = 2.0
 LIST = 'set list'
 READ = 'set get'
 WRITE = 'set'
@@ -29,16 +30,23 @@ class _Unacknowledged(session.SessionError):
     """The unit's reply to a poke says it wrote other bytes than were sent."""
 
 
-def _apply(link: session.Session) -> None:
+def _apply(link: session.Session) -> Optional[session.RefusedError]:
     """Tell the unit to apply its block.
 
     The unit's reply to this is engine state, not an acknowledgement, so it is not checked and silence is not a
-    failure: the read-back is the check.
+    failure: the read-back is the check. Its first line is waited for as long as a capture command's, so that a
+    late line cannot land in the next `peek`.
+
+    Returns:
+        None, or the unit's refusal.
     """
     try:
-        link.send(commands.BY_NAME['apply'])
+        link.send(commands.BY_NAME['apply'], first=APPLY_REPLY_S)
     except session.NoReplyError:
         pass
+    except session.RefusedError as error:
+        return error
+    return None
 
 
 def _checked(rows: list[catalog.Setting], layout: firmware.Layout) -> None:
@@ -210,19 +218,51 @@ def _unsupported(name: str, link: session.Session) -> api.Result:
     )
 
 
+def _read_back(
+    link: session.Session, rows: list[catalog.Setting]
+) -> tuple[list[Optional[bytes]], list[tuple[str, Exception]]]:
+    """Peek every setting after the apply: what each holds, and which could not be read and why."""
+    found: list[Optional[bytes]] = []
+    failed: list[tuple[str, Exception]] = []
+    for row in rows:
+        try:
+            found.append(_peek(link, row))
+        except (session.SessionError, port.PortError, OSError) as error:
+            found.append(None)
+            failed.append((row.name, error))
+    return found, failed
+
+
 def _verified(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> api.Result:
-    """Apply the block and read every setting back; the Result is a failure if any is not what was written."""
-    _apply(link)
-    found = [_peek(link, row) for row in rows]
+    """Read every setting back after the apply; the Result is a failure if any is not what was written.
+
+    A setting that cannot be read back fails the Result with the code of what went wrong, and the message says
+    the block was applied.
+    """
+    found, failed = _read_back(link, rows)
     values = [None if data is None else catalog.decode(row, data) for row, data in zip(rows, found)]
     wrong = [row.name for row, data, wanted in zip(rows, found, stored) if data != wanted]
+    lines = _lines(rows, values)
     error = {'code': api.VERIFY, 'message': f'the unit did not keep: {", ".join(wrong)}'} if wrong else None
-    return api.Result(WRITE, not wrong, {'settings': _shown(rows, values)}, _lines(rows, values), error)
+    if failed:
+        said = api.failure(WRITE, failed[0][1])
+        names = ', '.join(name for name, _ in failed)
+        unread = {name for name, _ in failed}
+        changed = [name for name in wrong if name not in unread]
+        message = f'applied; could not read back: {failed[0][1]}; not read: {names}'
+        error = {
+            'code': (said.error or {})['code'],
+            'message': message + (f'; did not keep: {", ".join(changed)}' if changed else ''),
+        }
+        lines = [*said.raw, *lines]
+    return api.Result(WRITE, error is None, {'settings': _shown(rows, values)}, lines, error)
 
 
 def _written(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> api.Result:
-    """Poke every setting and then verify them; or, if the unit stops taking pokes, say what was left in the block."""
+    """Poke every setting, apply them and verify them; or say what was left in the block, unapplied."""
     done, uncertain, failed = _poked(link, rows, stored)
+    if failed is None:
+        failed, done = _apply(link), len(rows)
     return _stranded(link, rows[:done], uncertain, failed) if failed is not None else _verified(link, rows, stored)
 
 
@@ -322,7 +362,10 @@ def write(pairs: list[tuple[str, str]], wait_s: float = api.LOCK_WAIT_S) -> api.
         value that is not what was written is `verify_failed`, naming the settings; a setting that reads back
         as something other than a stored value has the value None in `data`. A `poke` the unit does not take
         ends the command with that failure's code and nothing is applied; if earlier pokes were made, the message
-        and `data` name those settings with the values they read back as: they are in the block, unapplied.
+        and `data` name those settings with the values they read back as: they are in the block, unapplied. An
+        `apply` the unit refuses ends the same way. A setting that cannot be read back once the block is applied
+        fails the command with the code of what went wrong and a message that starts "applied; could not read
+        back".
     """
     try:
         rows, stored = _encoded(pairs)
