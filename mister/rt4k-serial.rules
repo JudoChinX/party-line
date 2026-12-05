@@ -7,7 +7,7 @@
 # node out of its name search: rename it to /dev/rt4k-serial. udev cannot NAME=
 # a tty, so this is a RUN.
 #
-# Installed into /run/udev/rules.d (tmpfs) at every boot by the retrothink
+# Installed into /run/udev/rules.d (tmpfs) at every boot by the party-line
 # block in /media/fat/linux/user-startup.sh, because the MiSTer's / is
 # read-only. Matches vid:pid only, so a replacement RT4K needs no edit.
 # Harmless without Zaparoo. See docs/zaparoo.md.

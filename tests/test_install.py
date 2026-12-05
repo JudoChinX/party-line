@@ -5,11 +5,31 @@ from __future__ import annotations
 import shutil
 import subprocess  # nosec B404
 from pathlib import Path
+from typing import Callable
+from typing import Optional
 
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 SHELLS = {'sh': ['sh'], 'dash': ['dash'], 'busybox': ['busybox', 'sh']}
+SHEBANG = '#!/bin/sh\n'
+ZAPAROO = '[[ -e /media/fat/Scripts/zaparoo.sh ]] && /media/fat/Scripts/zaparoo.sh -service $1\n'
+STOCK = SHEBANG + '# stock\n' + ZAPAROO
+UDEV_OPEN = '# >>> party-line: udev >>>'
+WATCH_OPEN = '# >>> party-line: watch >>>'
+WATCH_CLOSE = '# <<< party-line: watch <<<'
+V1_UDEV = [
+    '# >>> retrothink: rt4k-serial udev rule >>>',
+    'old udev body',
+    '# <<< retrothink: rt4k-serial udev rule <<<',
+]
+V1_WATCH = [
+    '# >>> retrothink: DV1 fallback watcher >>>',
+    'old watch body',
+    '# <<< retrothink: DV1 fallback watcher <<<',
+]
+
+Install = Callable[..., 'subprocess.CompletedProcess[str]']
 
 
 @pytest.fixture(name='shell', params=sorted(SHELLS))
@@ -19,6 +39,62 @@ def _shell(request: pytest.FixtureRequest) -> list[str]:
     if shutil.which(argv[0]) is None:
         pytest.skip(f'{argv[0]} is not installed')
     return argv
+
+
+@pytest.fixture(name='bin_dir')
+def _bin_dir(shell: list[str], tmp_path: Path) -> Optional[str]:
+    """For BusyBox, a PATH holding only its applets, so the installer is tried against BusyBox's own tools."""
+    if shell[0] != 'busybox':
+        return None
+    folder = tmp_path / 'busybox-bin'
+    folder.mkdir()
+    binary = shutil.which('busybox')
+    assert binary is not None
+    listing = subprocess.run([binary, '--list'], capture_output=True, text=True, check=True)  # nosec B603
+    for applet in listing.stdout.split():
+        (folder / applet).symlink_to(binary)
+    return str(folder)
+
+
+@pytest.fixture(name='repo')
+def _repo(tmp_path: Path) -> Path:
+    """A copy of the repository's installable files, with a stray bytecode folder in the package."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    shutil.copy(ROOT / 'install.sh', repo)
+    shutil.copytree(ROOT / 'mister', repo / 'mister')
+    shutil.copytree(ROOT / 'party_line', repo / 'party_line', ignore=shutil.ignore_patterns('__pycache__'))
+    (repo / 'party_line' / '__pycache__').mkdir()
+    (repo / 'party_line' / '__pycache__' / 'api.cpython-313.pyc').write_bytes(b'junk')
+    return repo
+
+
+@pytest.fixture(name='card')
+def _card(tmp_path: Path) -> Path:
+    """A fake /media/fat with a stock user-startup.sh."""
+    (tmp_path / 'fat' / 'linux').mkdir(parents=True)
+    startup = tmp_path / 'fat' / 'linux' / 'user-startup.sh'
+    startup.write_bytes(STOCK.encode())
+    return tmp_path / 'fat'
+
+
+@pytest.fixture(name='install')
+def _install(shell: list[str], bin_dir: Optional[str], repo: Path, card: Path, tmp_path: Path) -> Install:
+    """Run the installer against the fake card, from a working directory that is not the repository."""
+
+    def run(*args: str) -> subprocess.CompletedProcess[str]:
+        env = {'PARTY_LINE_FAT': str(card), 'PATH': bin_dir or '/usr/bin:/bin'}
+        return subprocess.run(  # nosec B603
+            [*shell, str(repo / 'install.sh'), *args],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+
+    return run
 
 
 def test_wrapper_runs_the_package(shell: list[str], tmp_path: Path) -> None:
@@ -44,3 +120,225 @@ def test_wrapper_is_the_documented_script() -> None:
         '#!/bin/sh\nPYTHONPATH=/media/fat/party-line PYTHONDONTWRITEBYTECODE=1 exec python3 -m party_line "$@"\n'
     )
     assert (ROOT / 'mister' / 'rt4k').stat().st_mode & 0o111 == 0o111
+
+
+def startup_bytes(card: Path) -> bytes:
+    """What user-startup.sh holds."""
+    return (card / 'linux' / 'user-startup.sh').read_bytes()
+
+
+def test_installs_the_layout(install: Install, card: Path, repo: Path) -> None:
+    """The package, the wrapper and the rules file land in the folder; bytecode and the map do not."""
+    done = install()
+    assert done.returncode == 0, done.stderr
+    dest = card / 'party-line'
+    assert sorted(path.name for path in dest.iterdir()) == ['party_line', 'rt4k', 'rt4k-serial.rules']
+    assert sorted(path.name for path in (dest / 'party_line').iterdir()) == sorted(
+        path.name for path in (repo / 'party_line').glob('*.py')
+    )
+    assert (dest / 'rt4k').read_bytes() == (ROOT / 'mister' / 'rt4k').read_bytes()
+    assert (dest / 'rt4k-serial.rules').read_bytes() == (ROOT / 'mister' / 'rt4k-serial.rules').read_bytes()
+    assert not list(card.rglob('__pycache__'))
+
+
+def test_removes_a_module_the_package_no_longer_has(install: Install, card: Path) -> None:
+    """An upgrade leaves no module behind that the new package lacks."""
+    (card / 'party-line' / 'party_line').mkdir(parents=True)
+    (card / 'party-line' / 'party_line' / 'gone.py').write_text('x = 1\n')
+    assert install().returncode == 0
+    assert not (card / 'party-line' / 'party_line' / 'gone.py').exists()
+
+
+def test_udev_block_is_after_the_shebang_and_before_zaparoo(install: Install, card: Path) -> None:
+    """The rename runs before Zaparoo's line can open the port; the watcher block is absent without the flag."""
+    assert install().returncode == 0
+    lines = startup_bytes(card).decode().splitlines()
+    assert lines[0] == '#!/bin/sh'
+    assert lines[1] == UDEV_OPEN
+    assert lines.index(UDEV_OPEN) < lines.index(ZAPAROO.rstrip('\n'))
+    assert '# stock' in lines
+    assert WATCH_OPEN not in lines
+    assert (card / 'linux' / 'user-startup.sh.party-line-bak').read_bytes() == STOCK.encode()
+
+
+def test_rerun_changes_nothing_and_leaves_no_temp_files(install: Install, card: Path) -> None:
+    """A second run is byte-identical, keeps the first backup and leaves nothing beside the file."""
+    install('--with-watcher')
+    first = startup_bytes(card)
+    (card / 'linux' / 'user-startup.sh.party-line-bak').write_bytes(b'first backup\n')
+    assert install('--with-watcher').returncode == 0
+    assert startup_bytes(card) == first
+    assert (card / 'linux' / 'user-startup.sh.party-line-bak').read_bytes() == b'first backup\n'
+    assert sorted(path.name for path in (card / 'linux').iterdir()) == [
+        'user-startup.sh',
+        'user-startup.sh.party-line-bak',
+    ]
+
+
+def test_with_watcher_adds_the_block_last_and_the_map(install: Install, card: Path) -> None:
+    """The flag adds the watcher block at the bottom and an example map whose one entry is commented out."""
+    assert install('--with-watcher').returncode == 0
+    lines = startup_bytes(card).decode().splitlines()
+    assert lines[-1] == WATCH_CLOSE
+    assert lines.count(WATCH_OPEN) == 1
+    assert '/media/fat/party-line/rt4k watch' in startup_bytes(card).decode()
+    assert (card / 'party-line' / 'dv1-map.ini').read_text().splitlines()[-1] == '#MENU = DV1/MENU.rt4'
+
+
+def test_plain_install_after_watcher_drops_the_block_and_keeps_the_map(install: Install, card: Path) -> None:
+    """Re-installing without the flag removes the watcher block; the user's map stays."""
+    install('--with-watcher')
+    (card / 'party-line' / 'dv1-map.ini').write_text('[cores]\nMENU = mine.rt4\n')
+    assert install().returncode == 0
+    assert WATCH_OPEN not in startup_bytes(card).decode()
+    assert startup_bytes(card).decode().count(UDEV_OPEN) == 1
+    assert (card / 'party-line' / 'dv1-map.ini').read_text() == '[cores]\nMENU = mine.rt4\n'
+    assert install('--with-watcher').returncode == 0
+    assert (card / 'party-line' / 'dv1-map.ini').read_text() == '[cores]\nMENU = mine.rt4\n'
+
+
+def test_creates_user_startup_when_absent(install: Install, card: Path) -> None:
+    """A card with no user-startup.sh gets one with a shebang, the block and no backup."""
+    (card / 'linux' / 'user-startup.sh').unlink()
+    assert install().returncode == 0
+    lines = startup_bytes(card).decode().splitlines()
+    assert lines[:2] == ['#!/bin/sh', UDEV_OPEN]
+    assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()
+
+
+def test_v1_blocks_are_replaced(install: Install, card: Path) -> None:
+    """A file holding v1's blocks ends with only the new ones, and the user's own lines in order."""
+    original = '\n'.join(['#!/bin/sh', 'first', *V1_UDEV, 'between', *V1_WATCH, 'last', ''])
+    (card / 'linux' / 'user-startup.sh').write_text(original)
+    assert install('--with-watcher').returncode == 0
+    text = startup_bytes(card).decode()
+    assert 'retrothink' not in text
+    assert 'old udev body' not in text
+    assert 'old watch body' not in text
+    own = [line for line in text.splitlines() if line in ('first', 'between', 'last')]
+    assert own == ['first', 'between', 'last']
+    assert text.count(UDEV_OPEN) == 1
+    assert text.count(WATCH_OPEN) == 1
+    assert text.splitlines()[-1] == WATCH_CLOSE
+
+
+def test_both_generations_present_at_once(install: Install, card: Path) -> None:
+    """New and v1 blocks together leave one of each new block."""
+    install('--with-watcher')
+    new = startup_bytes(card).decode()
+    (card / 'linux' / 'user-startup.sh').write_text(new + '\n'.join(V1_UDEV + V1_WATCH) + '\n')
+    assert install('--with-watcher').returncode == 0
+    assert startup_bytes(card).decode() == new
+
+
+@pytest.mark.parametrize(
+    'original',
+    [
+        b'#!/bin/sh\r\nfirst\r\n' + b'echo last\r\n',
+        b'#!/bin/sh\nfirst\necho no newline',
+        b'#!/bin/sh',
+        b'echo no shebang\n',
+        b'',
+    ],
+    ids=['crlf', 'no-trailing-newline', 'shebang-only', 'no-shebang', 'empty'],
+)
+def test_other_lines_survive_byte_for_byte(install: Install, card: Path, original: bytes) -> None:
+    """Whatever the line endings or the ending, the user's own bytes are kept, in order, and a re-run is stable."""
+    (card / 'linux' / 'user-startup.sh').write_bytes(original)
+    assert install('--with-watcher').returncode == 0
+    once = startup_bytes(card)
+    body = once.replace((ROOT / 'mister' / 'user-startup.udev.sh').read_bytes(), b'', 1).replace(
+        (ROOT / 'mister' / 'user-startup.watch.sh').read_bytes(), b'', 1
+    )
+    assert body.rstrip(b'\n') == original.rstrip(b'\n') if original else body == b''
+    if original.startswith(b'#!'):
+        assert once.startswith(original.split(b'\n')[0])
+    else:
+        assert once.startswith(UDEV_OPEN.encode())
+    assert install('--with-watcher').returncode == 0
+    assert startup_bytes(card) == once
+    assert install('--uninstall').returncode == 0
+    assert startup_bytes(card).rstrip(b'\n') == original.rstrip(b'\n')
+
+
+def test_crlf_blocks_are_stripped(install: Install, card: Path) -> None:
+    """Blocks whose marker lines ended in CR (a file saved on Windows) are still recognised."""
+    text = '\r\n'.join(['#!/bin/sh', 'keep', *V1_UDEV, *V1_WATCH, ''])
+    (card / 'linux' / 'user-startup.sh').write_bytes(text.encode())
+    assert install('--uninstall').returncode == 0
+    assert startup_bytes(card) == b'#!/bin/sh\r\nkeep\r\n'
+
+
+@pytest.mark.parametrize(
+    'lines',
+    [
+        ['first', V1_UDEV[0], 'unterminated', 'last'],
+        ['first', V1_UDEV[2], V1_UDEV[0], 'last'],
+        ['first', UDEV_OPEN, UDEV_OPEN, '# <<< party-line: udev <<<', 'last'],
+    ],
+    ids=['no-close', 'close-first', 'doubled-open'],
+)
+@pytest.mark.parametrize('args', [[], ['--uninstall']])
+def test_a_broken_block_is_refused_and_nothing_changes(
+    install: Install, card: Path, lines: list[str], args: list[str]
+) -> None:
+    """A marker without its partner stops the run, leaving user-startup.sh, the folder and the directory as they were."""
+    original = ('#!/bin/sh\n' + '\n'.join(lines) + '\n').encode()
+    (card / 'linux' / 'user-startup.sh').write_bytes(original)
+    done = install(*args)
+    assert done.returncode == 1
+    assert 'unmatched' in done.stderr
+    assert startup_bytes(card) == original
+    assert [path.name for path in (card / 'linux').iterdir()] == ['user-startup.sh']
+
+
+def test_uninstall_strips_both_spellings_and_the_folder(install: Install, card: Path) -> None:
+    """Uninstall removes new and v1 blocks and the folder, keeps the user's lines and the first backup."""
+    install('--with-watcher')
+    path = card / 'linux' / 'user-startup.sh'
+    path.write_text(path.read_text() + '\n'.join(V1_UDEV + V1_WATCH) + '\nafter\n')
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert startup_bytes(card).decode() == STOCK + 'after\n'
+    assert not (card / 'party-line').exists()
+    assert (card / 'linux' / 'user-startup.sh.party-line-bak').read_bytes() == STOCK.encode()
+
+
+def test_uninstall_on_a_card_without_it(install: Install, card: Path) -> None:
+    """Nothing installed, nothing to strip: it succeeds and changes nothing."""
+    done = install('--uninstall')
+    assert done.returncode == 0
+    assert startup_bytes(card) == STOCK.encode()
+    (card / 'linux' / 'user-startup.sh').unlink()
+    assert install('--uninstall').returncode == 0
+    assert not (card / 'linux' / 'user-startup.sh').exists()
+
+
+@pytest.mark.parametrize(
+    'args', [['--nope'], ['--uninstall', '--with-watcher'], ['-h']], ids=['unknown', 'both', 'help']
+)
+def test_bad_arguments_print_usage(install: Install, card: Path, args: list[str]) -> None:
+    """Unknown or contradictory arguments, and --help, print the usage and change nothing."""
+    done = install(*args)
+    assert done.returncode == 2
+    assert 'sh install.sh --with-watcher' in done.stdout
+    assert startup_bytes(card) == STOCK.encode()
+    assert not (card / 'party-line').exists()
+
+
+def test_a_missing_card_is_an_error(install: Install, card: Path) -> None:
+    """Without the card's folder the installer says so and creates nothing."""
+    shutil.rmtree(card)
+    done = install()
+    assert done.returncode == 1
+    assert 'is this a MiSTer' in done.stderr
+    assert not card.exists()
+
+
+def test_must_run_from_the_repository(install: Install, repo: Path, card: Path) -> None:
+    """A copy of install.sh alone, without the package beside it, is refused."""
+    shutil.rmtree(repo / 'party_line')
+    done = install()
+    assert done.returncode == 1
+    assert 'copy of the party-line repository' in done.stderr
+    assert not (card / 'party-line').exists()
