@@ -434,3 +434,21 @@ def test_uninstall_never_writes_a_backup(install: Install, card: Path) -> None:
     (card / 'linux' / 'user-startup.sh.party-line-bak').unlink()
     assert install('--uninstall').returncode == 0
     assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()
+
+
+def test_a_failed_backup_leaves_none_behind(
+    shell: list[str], install: Install, card: Path, stub: Callable[[str, str], None]
+) -> None:
+    """A copy that fails midway on a full card must not stay as the backup, which is never rewritten."""
+    if shell[0] == 'busybox':
+        pytest.skip('busybox sh runs its own cp, so a stub cannot stand in for it')
+    stub(
+        'cp',
+        'case "$*" in *party-line-tmp*) head -c 5 "$1" >"$2"; exit 1;; esac\nexec /bin/cp "$@"\n',
+    )
+    done = install()
+    assert done.returncode != 0
+    assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()
+    assert startup_bytes(card) == STOCK.encode()
+    assert sorted(path.name for path in (card / 'linux').iterdir()) == ['user-startup.sh']
+    assert not (card / 'party-line').exists()
