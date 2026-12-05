@@ -17,6 +17,7 @@ SHEBANG = '#!/bin/sh\n'
 ZAPAROO = '[[ -e /media/fat/Scripts/zaparoo.sh ]] && /media/fat/Scripts/zaparoo.sh -service $1\n'
 STOCK = SHEBANG + '# stock\n' + ZAPAROO
 UDEV_OPEN = '# >>> party-line: udev >>>'
+UDEV_CLOSE = '# <<< party-line: udev <<<'
 WATCH_OPEN = '# >>> party-line: watch >>>'
 WATCH_CLOSE = '# <<< party-line: watch <<<'
 V1_UDEV = [
@@ -246,34 +247,38 @@ def test_both_generations_present_at_once(install: Install, card: Path) -> None:
     assert startup_bytes(card).decode() == new
 
 
-@pytest.mark.parametrize(
-    'original',
-    [
-        b'#!/bin/sh\r\nfirst\r\n' + b'echo last\r\n',
-        b'#!/bin/sh\nfirst\necho no newline',
-        b'#!/bin/sh',
-        b'echo no shebang\n',
-        b'',
-    ],
-    ids=['crlf', 'no-trailing-newline', 'shebang-only', 'no-shebang', 'empty'],
-)
-def test_other_lines_survive_byte_for_byte(install: Install, card: Path, original: bytes) -> None:
-    """Whatever the line endings or the ending, the user's own bytes are kept, in order, and a re-run is stable."""
+ORIGINALS = {
+    'crlf': b'#!/bin/sh\r\nfirst\r\necho last\r\n',
+    'no-trailing-newline': b'#!/bin/sh\nfirst\necho no newline',
+    'shebang-only': b'#!/bin/sh',
+    'shebang-only-newline': b'#!/bin/sh\n',
+    'no-shebang': b'echo no shebang\n',
+    'no-shebang-no-newline': b'echo no shebang',
+    'empty': b'',
+    'shell-characters': b'#!/bin/sh\nback\\slash $HOME `x` & %s \\n\ttab   \n  trailing   \n',
+    'utf8': '#!/bin/sh\necho h\u00e9llo \u2603\n'.encode(),
+    'invalid-bytes': b'#!/bin/sh\n\xff\xfe\x80 raw\n',
+    'indented-marker': b'#!/bin/sh\n  ' + UDEV_OPEN.encode() + b'\nx\n  ' + UDEV_CLOSE.encode() + b'\n',
+    'marker-with-text': b'#!/bin/sh\n' + UDEV_OPEN.encode() + b' extra\nx\n' + WATCH_CLOSE.encode() + b' more\n',
+    'marker-in-echo': b'#!/bin/sh\necho "' + WATCH_OPEN.encode() + b'"\n',
+    'marker-text-last': b'#!/bin/sh\necho "x"\n# a comment, no newline',
+}
+
+
+@pytest.mark.parametrize('original', ORIGINALS.values(), ids=ORIGINALS.keys())
+@pytest.mark.parametrize('flag', [[], ['--with-watcher']], ids=['plain', 'watcher'])
+def test_install_then_uninstall_restores_every_byte(
+    install: Install, card: Path, original: bytes, flag: list[str]
+) -> None:
+    """Whatever the user's file holds, install then uninstall gives it back exactly, and a re-run is stable."""
     (card / 'linux' / 'user-startup.sh').write_bytes(original)
-    assert install('--with-watcher').returncode == 0
+    assert install(*flag).returncode == 0
     once = startup_bytes(card)
-    body = once.replace((ROOT / 'mister' / 'user-startup.udev.sh').read_bytes(), b'', 1).replace(
-        (ROOT / 'mister' / 'user-startup.watch.sh').read_bytes(), b'', 1
-    )
-    assert body.rstrip(b'\n') == original.rstrip(b'\n') if original else body == b''
-    if original.startswith(b'#!'):
-        assert once.startswith(original.split(b'\n')[0])
-    else:
-        assert once.startswith(UDEV_OPEN.encode())
-    assert install('--with-watcher').returncode == 0
+    assert once.startswith(original.split(b'\n')[0] if original.startswith(b'#!') else UDEV_OPEN.encode())
+    assert install(*flag).returncode == 0
     assert startup_bytes(card) == once
     assert install('--uninstall').returncode == 0
-    assert startup_bytes(card).rstrip(b'\n') == original.rstrip(b'\n')
+    assert startup_bytes(card) == original
 
 
 def test_crlf_blocks_are_stripped(install: Install, card: Path) -> None:
@@ -359,7 +364,6 @@ def test_must_run_from_the_repository(install: Install, repo: Path, card: Path) 
     assert not (card / 'party-line').exists()
 
 
-UDEV_CLOSE = '# <<< party-line: udev <<<'
 WATCH_V1_OPEN, WATCH_V1_CLOSE = V1_WATCH[0], V1_WATCH[2]
 USER_TAIL = ['user line A', 'user line B', 'zaparoo start']
 
