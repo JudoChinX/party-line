@@ -47,6 +47,15 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
   command line waits 90 s for it and the watcher does not wait.
 - Everything the package installs is in `/media/fat/party-line/`.
 
+### Removed
+
+- The standalone scripts of the earlier version: the serial client (`rt4k-serial.py`), the deploy tool that pushed
+  profiles to the card (`rt4k-serial-deploy.py`), the shell watcher (`rt4k-dv1-watch.sh`) and its tab-separated map
+  (`rt4k-dv1-map.conf`). `rt4k` replaces the client; nothing replaces the deploy tool, since the package never writes
+  a profile to the card; `rt4k watch` with `dv1-map.ini` replaces the watcher and its map. An install made by the earlier
+  version is cleaned up by the new installer: its `user-startup.sh` blocks are replaced and its running watcher is
+  stopped. Its folder on the card is left alone, for you to delete.
+
 ### Tested on
 
 One RT4K Pro on firmware 1.99.21 with a DE10-Nano MiSTer running Python 3.9.6. Reads are expected to work from firmware
