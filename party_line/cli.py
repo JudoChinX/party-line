@@ -29,10 +29,11 @@ SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
-WATCH_HELP = (
-    "Load the profile a map names for the MiSTer's running core, now and each time the core changes, until interrupted."
-)
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
+WATCH_HELP = (
+    "Load the profile a map names for the MiSTer's running core, now and each time the core changes, until "
+    f'interrupted. It prints nothing; what it did is in the log, {watch.LOG}.'
+)
 
 
 def _emit(result: api.Result, as_json: bool) -> None:

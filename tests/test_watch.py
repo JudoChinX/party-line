@@ -388,3 +388,9 @@ def test_a_huge_core_file_is_read_as_its_first_256_characters(rt4k: FakeRT4K) ->
     assert watch.run(once=True) == 0
     assert loads(rt4k) == ['prof load DV1/long.rt4']
     assert logged() == [f'{"A" * 256} -> DV1/long.rt4: ok']
+
+
+def test_the_help_says_where_the_watcher_reports() -> None:
+    """The command prints nothing and its exit code says nothing, so its help names the log."""
+    assert 'prints nothing' in cli.WATCH_HELP
+    assert '/tmp/party-line/watch.log' in cli.WATCH_HELP
