@@ -285,14 +285,21 @@ def test_rows_past_this_picture_are_refused_once_its_height_is_known(rt4k: FakeR
 class _ShortLink:
     """A session whose reads come back with fewer bytes than were asked for, as a unit changing its mind would."""
 
-    def __init__(self, content: bytes, total: int) -> None:
+    def __init__(self, content: bytes, total: int, ranged_total: Optional[int] = None) -> None:
         self._content = content
         self._total = total
+        self._ranged_total = total if ranged_total is None else ranged_total
 
     def fetch(self, _command: object, _path: str, offset: int = 0, length: Optional[int] = None) -> session.Reply:
         """Part of the file, one byte short of what was asked for when a length was."""
         end = len(self._content) - 1 if length is None else offset + length - 1
         return session.Reply([], self._content[offset:end], {'total': str(self._total)})
+
+    def fetch_ranges(self, _command: object, _path: str, ranges: list[tuple[int, int]]) -> session.Ranged:
+        """Each range one byte short."""
+        return session.Ranged(
+            [self._content[offset : offset + length - 1] for offset, length in ranges], str(self._ranged_total)
+        )
 
 
 @pytest.mark.parametrize('case', [(None, 1), ((0, 2), 1), (None, 2)], ids=['whole', 'band', 'scaled'])
@@ -590,3 +597,28 @@ def test_the_wire_order_is_status_take_polls_reads_then_rm(rt4k: FakeRT4K, tmp_p
     wire = _wire(rt4k)
     assert wire[:2] == ['snap', 'snap 2'] and wire[-1] == 'rm /screenshots/snap 0.png'
     assert set(wire[2:-2]) <= {'snap'} | {line for line in wire if line.startswith('get ')}
+
+
+@pytest.mark.parametrize('height', [4, 40, 200])
+def test_a_scaled_picture_costs_two_stays_at_the_transfer_speed_whatever_its_height(
+    rt4k: FakeRT4K, height: int
+) -> None:
+    """The header, then every kept row: four `baud` lines for each of two stays, never a pair for each row."""
+    _card(rt4k, 16, height)
+    assert shot.get(CARD, None, 4).ok
+    assert len([line for line in rt4k.lines if line.startswith('baud')]) <= 8
+    assert len(_gets(rt4k)) == 1 + len(range(0, height, 4))
+
+
+def test_a_band_costs_two_stays_too(rt4k: FakeRT4K) -> None:
+    """The header, then one run."""
+    _card(rt4k, 16, 40)
+    assert shot.get(CARD, (5, 25), 1).ok
+    assert len([line for line in rt4k.lines if line.startswith('baud')]) == 8
+
+
+def test_a_size_that_changes_between_the_header_and_the_rows_is_an_error() -> None:
+    """The unit's size for the file must agree with the header in the read of the rows too."""
+    content = pngs.stored_png(pngs.pixels(8, 8))
+    with pytest.raises(session.SessionError, match='its header implies|it has'):
+        shot.fetch_picture(_ShortLink(content, len(content), len(content) + 1), CARD, (0, 2), 1)

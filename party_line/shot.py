@@ -90,16 +90,19 @@ def _busy(found: commands.Data) -> api.Result:
     return api.Result(_NAME, False, error={'code': api.REFUSED, 'message': message})
 
 
-def _bytes(link: session.Session, path: str, offset: int, length: int) -> session.Reply:
-    """Read exactly this range of a file on the card.
+def _read(link: session.Session, path: str, header: Header, ranges: list[tuple[int, int]]) -> list[bytes]:
+    """Read these ranges of the capture in one stay at the transfer speed, each exactly as long as asked.
 
     Raises:
-        session.SessionError: If the unit's answer is not that many bytes.
+        session.SessionError: If a range comes back shorter, or the unit's size for the file is not the header's.
     """
-    reply = link.fetch(commands.BY_NAME['get'], path, offset, length)
-    if len(reply.content) != length:
-        raise session.SessionError(f'read {len(reply.content)} bytes at {offset} of {path}, not the {length} asked for')
-    return reply
+    got = link.fetch_ranges(commands.BY_NAME['get'], path, ranges)
+    if got.total != str(file_size(header)):
+        raise session.SessionError(f'{path} is {got.total!r} bytes by the unit, not the {file_size(header)} it has')
+    for (offset, length), part in zip(ranges, got.parts):
+        if len(part) != length:
+            raise session.SessionError(f'read {len(part)} bytes at {offset} of {path}, not the {length} asked for')
+    return got.parts
 
 
 def _capture(link: session.Session, slot: str, keep: _Keep) -> api.Result:
@@ -334,7 +337,7 @@ def fetch_picture(link: session.Session, path: str, rows: Rows, step: int) -> by
     """Read a capture from the card: whole as the unit stored it, or a band of its rows, or a scaled copy.
 
     With neither rows nor a step, the whole file is read as it is. Otherwise the header is read, then only the rows
-    asked for, one read for a band and one for each kept row of a scaled copy; the picture is rebuilt as an
+    asked for, in one more stay at the transfer speed: one read for a band and one for each kept row of a scaled copy; the picture is rebuilt as an
     ordinary PNG whose pixels are the per-channel means of each run of `step` source pixels, of every `step`th row.
 
     Args:
@@ -364,13 +367,11 @@ def fetch_picture(link: session.Session, path: str, rows: Rows, step: int) -> by
     start, end = _rows_of(header, rows)
     stride = row_stride(header.width)
     if step == 1:
-        band = _bytes(link, path, row_offset(header, start) - _PIXELS_AT, (end - start) * stride).content
+        band = _read(link, path, header, [(row_offset(header, start) - _PIXELS_AT, (end - start) * stride)])[0]
         kept = [band[at * stride + _PIXELS_AT : (at + 1) * stride] for at in range(end - start)]
     else:
-        kept = [
-            _average(_bytes(link, path, row_offset(header, y), header.width * 3).content, step)
-            for y in range(start, end, step)
-        ]
+        wanted = [(row_offset(header, y), header.width * 3) for y in range(start, end, step)]
+        kept = [_average(part, step) for part in _read(link, path, header, wanted)]
     return build_png(len(kept[0]) // 3, kept, header.hdr)
 
 
