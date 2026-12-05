@@ -57,6 +57,19 @@ def _bin_dir(shell: list[str], tmp_path: Path) -> Optional[str]:
     return str(folder)
 
 
+@pytest.fixture(name='stub')
+def _stub(tmp_path: Path) -> Callable[[str, str], None]:
+    """Put a command first on the installer's PATH: stub(name, body) writes it as a shell script."""
+    (tmp_path / 'stubs').mkdir(exist_ok=True)
+
+    def make(name: str, body: str) -> None:
+        path = tmp_path / 'stubs' / name
+        path.write_text('#!/bin/sh\n' + body)
+        path.chmod(0o755)
+
+    return make
+
+
 @pytest.fixture(name='repo')
 def _repo(tmp_path: Path) -> Path:
     """A copy of the repository's installable files, with a stray bytecode folder in the package."""
@@ -84,7 +97,8 @@ def _install(shell: list[str], bin_dir: Optional[str], repo: Path, card: Path, t
     """Run the installer against the fake card, from a working directory that is not the repository."""
 
     def run(*args: str) -> subprocess.CompletedProcess[str]:
-        env = {'PARTY_LINE_FAT': str(card), 'PATH': bin_dir or '/usr/bin:/bin'}
+        (tmp_path / 'stubs').mkdir(exist_ok=True)
+        env = {'PARTY_LINE_FAT': str(card), 'PATH': f'{tmp_path / "stubs"}:{bin_dir or "/usr/bin:/bin"}'}
         return subprocess.run(  # nosec B603
             [*shell, str(repo / 'install.sh'), *args],
             cwd=tmp_path,
@@ -404,3 +418,19 @@ def test_a_refusal_leaves_the_install_folder_alone(install: Install, card: Path)
     assert install('--with-watcher').returncode != 0
     after = {path: path.read_bytes() for path in (card / 'party-line').rglob('*') if path.is_file()}
     assert after == {path: data for path, data in before.items() if path.name != 'dv1-map.ini'}
+
+
+def test_uninstall_never_writes_a_backup(install: Install, card: Path) -> None:
+    """The backup is of the file as it was before the first install; uninstall neither makes nor touches one."""
+    (card / 'linux' / 'user-startup.sh').unlink()
+    install()
+    assert install('--uninstall').returncode == 0
+    assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()
+    (card / 'linux' / 'user-startup.sh').write_bytes(STOCK.encode())
+    (card / 'linux' / 'user-startup.sh.party-line-bak').write_bytes(b'mine\n')
+    install()
+    assert install('--uninstall').returncode == 0
+    assert (card / 'linux' / 'user-startup.sh.party-line-bak').read_bytes() == b'mine\n'
+    (card / 'linux' / 'user-startup.sh.party-line-bak').unlink()
+    assert install('--uninstall').returncode == 0
+    assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()

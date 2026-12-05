@@ -112,11 +112,16 @@ stop_watcher() {
     fi
 }
 
-# Back up user-startup.sh once, then move the new file in whole.
-replace_startup() {
+# Keep the first user-startup.sh this installer sees; install only, so the
+# backup is the user's own file and never one that already holds our blocks.
+back_up() {
     if [ -f "$STARTUP" ] && [ ! -e "$BACKUP" ]; then
         cp "$STARTUP" "$BACKUP"
     fi
+}
+
+# Move the new file in whole.
+replace_startup() {
     mv "$1" "$STARTUP"
 }
 
@@ -214,6 +219,7 @@ fi
 
 mkdir -p "$FAT/linux"
 build_startup
+back_up
 install_files
 replace_startup "$TMP1"
 echo "installed to $DEST"
