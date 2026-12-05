@@ -24,6 +24,7 @@ MAP = '/media/fat/party-line/dv1-map.ini'
 POLL_S = 0.5
 
 SECTION = 'cores'
+_SECTIONS_NAMED = 8
 
 
 def _act(core: str, mapped: dict[str, str]) -> None:
@@ -75,8 +76,8 @@ def _log(line: str) -> None:
         pass
 
 
-def _read_map(path: str) -> dict[str, str]:
-    """The `[cores]` section as written, or {} (with a line in the log) if the file cannot be used."""
+def _read_map(path: str) -> Optional[dict[str, str]]:
+    """The `[cores]` section as written, or None, with the reason in the log, if the file cannot be used."""
     parser = configparser.ConfigParser(
         delimiters=('=',), comment_prefixes=('#',), inline_comment_prefixes=('#',), interpolation=None, strict=False
     )
@@ -96,8 +97,13 @@ def _read_map(path: str) -> dict[str, str]:
         unreadable = str(error)
     if unreadable:
         _log(f'map: cannot read {path}: {unreadable}')
-        return {}
-    return dict(parser.items(SECTION)) if parser.has_section(SECTION) else {}
+        return None
+    if not parser.has_section(SECTION):
+        found = ', '.join(f'[{name}]' for name in parser.sections()[:_SECTIONS_NAMED])
+        more = ', ...' if len(parser.sections()) > _SECTIONS_NAMED else ''
+        _log(f'map: no [{SECTION}] section in {path} (found: {found or "none"}{more})')
+        return None
+    return dict(parser.items(SECTION))
 
 
 def _stamp() -> str:
@@ -117,16 +123,20 @@ def load_map(path: str) -> dict[str, str]:
         path: The map file.
 
     Returns:
-        Core name to profile path; {} if the file is missing or cannot be read.
+        Core name to profile path; {} if the file is missing, cannot be read or holds no usable entry, each said in the
+        log.
     """
+    entries = _read_map(path)
     mapped = {}
-    for core, profile in _read_map(path).items():
+    for core, profile in (entries or {}).items():
         try:
             commands.validate_profile_path(profile)
         except commands.ValidationError as error:
             _log(f'map: {core}: {error}')
         else:
             mapped[core] = profile
+    if entries is not None and not mapped:
+        _log(f'map: no usable entries in {path}')
     return mapped
 
 
