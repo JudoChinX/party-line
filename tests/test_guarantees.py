@@ -187,7 +187,7 @@ def _talked(lines: list[str]) -> bool:
 def test_only_audited_words_and_frames_reach_the_unit(
     rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Guarantee 2 and 3: the first word of every line sent is a wire word, and frames are acknowledgements or aborts."""
+    """Guarantee 2: the first word of every line sent is a wire word, and frames are acknowledgements or aborts."""
     (tmp_path / 'CORENAME').write_text('SNES', encoding='ascii')
     (tmp_path / 'map.ini').write_text('[cores]\nSNES = DV1/MENU.rt4\n', encoding='ascii')
     monkeypatch.setattr(watch, 'CORENAME', str(tmp_path / 'CORENAME'))
