@@ -430,6 +430,7 @@ class Session:
         """
         self._buffer = b''
         self._pos = 0
+        self._echoed = False
         if line:
             self._write(line.encode('latin-1') + b'\r')
         lines: list[str] = []
@@ -536,13 +537,13 @@ class Session:
                 self._pos = end + 1
                 text = _clean(raw) or None
                 if text is not None and _is_abort_echo(text):
-                    # The echo's length is not known, and a line feed in the frame can cut it short: the next
-                    # line, if it is not a reply, is its tail.
+                    # The echo's length is not known, and line feeds in the frame can cut it short: every
+                    # line after it that is not a reply is its tail.
                     self._echoed = True
                     text = None
                 elif text is not None and self._echoed:
-                    self._echoed = False
-                    text = None if not raw.startswith(_PREFIXES) else text
+                    self._echoed = not raw.startswith(_PREFIXES)
+                    text = None if self._echoed else text
         return text
 
     def _ranged(
