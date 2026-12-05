@@ -149,7 +149,7 @@ While running (`rt4k`, `python3 -m party_line`):
 | Where | What | When |
 |---|---|---|
 | `/tmp/rt4k-serial.lock/` (a folder holding `pid`) | The port lock. Made by renaming `/tmp/rt4k-serial.lock.<pid>.new` into place; a stale one is moved to `/tmp/rt4k-serial.lock.<pid>.<n>.stale` and deleted; dropped through `.<pid>.<n>.drop`. | Every command that opens the port. |
-| The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused. | `get -o`, `shot -o`. |
+| The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. | `get -o`, `shot -o`. |
 | `/tmp/party-line/watch.log` | One line per event, each at most 512 characters, with control characters replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |

@@ -105,6 +105,9 @@ writes the file's bytes to stdout (or to the file `-o` names, printing nothing),
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
 
+`-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
+`invalid_argument` before the lock or the port is touched.
+
 ## Examples
 
 Each example is a line `$ rt4k --json ...` and the one line of JSON it prints. The exit status is in the table
