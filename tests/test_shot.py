@@ -647,3 +647,38 @@ def test_an_odd_capture_name_is_a_protocol_error_and_nothing_is_fetched_or_remov
     result = shot.take('output', str(tmp_path / 'out.png'), None, 1, True)
     assert _code(result) == 'protocol'
     assert not [line for line in rt4k.lines if line.startswith(('rm', 'get'))]
+
+
+def _damaged(rt4k: FakeRT4K, row: int, at: int, value: int, width: int = 6, height: int = 8) -> None:
+    """Change one byte of a row's block header or filter byte in the stored capture on the card."""
+    _card(rt4k, width, height)
+    content = bytearray(rt4k.files[CARD])
+    content[shot.row_offset(shot.Header(width, height, 41, False), row) - 6 + at] = value
+    rt4k.files[CARD] = bytes(content)
+
+
+_bad_rows: dict[str, tuple[int, int]] = {
+    'a_compressed_block': (0, 0x02),
+    'a_length_that_is_not_the_row': (1, 0x05),
+    'a_check_that_does_not_match': (3, 0x00),
+    'a_filter_of_sub': (5, 1),
+    'a_filter_of_paeth': (5, 4),
+}
+
+
+@pytest.mark.parametrize('case', _bad_rows.values(), ids=list(_bad_rows))
+@pytest.mark.parametrize('how', [((2, 5), 1), (None, 2)], ids=['band', 'scaled'])
+def test_a_row_that_is_not_one_unfiltered_stored_block_is_a_protocol_error(
+    rt4k: FakeRT4K, case: tuple[int, int], how: tuple[Optional[tuple[int, int]], int]
+) -> None:
+    """Pixels are never taken from a row whose filter or block would change what they mean."""
+    _damaged(rt4k, 4, *case)
+    result = shot.get(CARD, *how)
+    assert _code(result) == 'protocol' and 'unfiltered block' in (result.error or {})['message']
+    assert result.content == b''
+
+
+def test_a_row_outside_the_ones_read_is_not_looked_at(rt4k: FakeRT4K) -> None:
+    """Only the rows asked for are checked."""
+    _damaged(rt4k, 7, 5, 1)
+    assert shot.get(CARD, (0, 4), 1).ok
