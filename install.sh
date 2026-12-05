@@ -36,6 +36,7 @@ PAIRS='# >>> party-line: udev >>>|# <<< party-line: udev <<<
 
 TMP1="$STARTUP.party-line-tmp1.$$"
 TMP2="$STARTUP.party-line-tmp2.$$"
+TMP3="$STARTUP.party-line-tmp3.$$"
 WITH_WATCHER=0
 UNINSTALL=0
 
@@ -116,7 +117,8 @@ stop_watcher() {
 # backup is the user's own file and never one that already holds our blocks.
 back_up() {
     if [ -f "$STARTUP" ] && [ ! -e "$BACKUP" ]; then
-        cp "$STARTUP" "$BACKUP"
+        cp "$STARTUP" "$TMP3"
+        mv "$TMP3" "$BACKUP"
     fi
 }
 
@@ -205,7 +207,7 @@ for arg in "$@"; do
 done
 [ "$UNINSTALL" -eq 0 ] || [ "$WITH_WATCHER" -eq 0 ] || usage
 
-trap 'rm -f "$TMP1" "$TMP2"' EXIT
+trap 'rm -f "$TMP1" "$TMP2" "$TMP3"' EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ "$UNINSTALL" -eq 1 ]; then
