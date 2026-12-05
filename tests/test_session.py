@@ -994,6 +994,7 @@ _echo_cases = {
     'short_echo': {'frame': rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3), 'cut': 4},
     'full_echo': {'frame': rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3), 'cut': None},
     'line_feed_in_the_echo': {'frame': rtl1.encode_frame(0x5B0A, rtl1.TYPE_ABORT, 3), 'cut': None},
+    'three_line_feeds_in_the_echo': {'frame': rtl1.encode_frame(0x0A0A, rtl1.TYPE_ABORT, 10), 'cut': None},
 }
 
 
@@ -1003,8 +1004,18 @@ def test_an_abort_echo_never_costs_the_next_real_line_anything(
 ) -> None:
     """Whatever length the echo has, and wherever a line feed cuts it, the reply after it comes back whole."""
     frame = case['frame'][: case['cut']]
-    assert frame.count(b'\n') <= 1
+    assert frame.count(b'\n') <= 3
     rt4k.replies['snap'] = [f'[COM] Bad Command: {frame.decode("latin-1")}', '[COM] snap state 0 row 0 lost 0']
+    assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
+
+
+def test_an_echo_left_open_does_not_hide_the_next_exchange(rt4k: FakeRT4K, link: session.Session) -> None:
+    """An echo with no reply after it ends with its exchange; the next one starts with nothing to drop."""
+    echo = rtl1.encode_frame(0x0A0A, rtl1.TYPE_ABORT, 10).decode('latin-1')
+    rt4k.replies['snap'] = [f'[COM] Bad Command: {echo}']
+    with pytest.raises(session.NoReplyError):
+        link.send(SNAP)
+    rt4k.replies['snap'] = ['snap state 0 row 0 lost 0']
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
 
 
