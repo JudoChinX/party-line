@@ -503,6 +503,18 @@ def test_take_lock_waits_no_longer_than_asked(locks: Path, clock: Clock) -> None
     assert _leftovers(locks) == []
 
 
+def test_take_lock_waiting_interrupted_leaves_no_staging_folder(locks: Path) -> None:
+    """Ctrl-C during the wait passes through, and the folder the lock was built in is removed."""
+    _hold(locks, 4242)
+
+    def interrupted(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        port.take_lock(90.0, _sleep=interrupted)
+    assert _leftovers(locks) == []
+
+
 def test_take_lock_takes_the_port_the_moment_it_is_freed(locks: Path, clock: Clock) -> None:
     """A holder that lets go during the wait is replaced at the next poll."""
     lock = _hold(locks, 4242)
