@@ -452,3 +452,22 @@ def test_a_failed_backup_leaves_none_behind(
     assert startup_bytes(card) == STOCK.encode()
     assert sorted(path.name for path in (card / 'linux').iterdir()) == ['user-startup.sh']
     assert not (card / 'party-line').exists()
+
+
+@pytest.mark.parametrize('uninstall', [False, True], ids=['install', 'uninstall'])
+def test_the_card_is_flushed_around_the_rename(
+    shell: list[str], install: Install, card: Path, tmp_path: Path, stub: Callable[[str, str], None], uninstall: bool
+) -> None:
+    """FAT has no journal, so the new file and the backup are flushed before the rename, and the rename after it."""
+    if shell[0] == 'busybox':
+        pytest.skip('busybox sh runs its own sync, so a stub cannot stand in for it')
+    startup = card / 'linux' / 'user-startup.sh'
+    if uninstall:
+        install()
+    log = tmp_path / 'sync.log'
+    stub('sync', f'echo "$(grep -c "^# >>> party-line: udev" {startup}) $(ls {card}/linux | grep -c "bak$")" >>{log}\n')
+    assert install('--uninstall' if uninstall else '--with-watcher').returncode == 0
+    calls = [line.split() for line in log.read_text().splitlines()]
+    assert len(calls) >= 2
+    assert [calls[0][0], calls[-1][0]] == (['1', '0'] if uninstall else ['0', '1'])
+    assert uninstall or calls[0][1] == '1'
