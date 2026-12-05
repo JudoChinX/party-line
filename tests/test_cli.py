@@ -404,7 +404,7 @@ def test_set_list_in_json_is_the_catalog(capsys: pytest.CaptureFixture[str]) -> 
     parsed = json.loads(capsys.readouterr().out)
     assert (parsed['command'], parsed['ok']) == ('set list', True)
     entry = parsed['data']['settings'][BEZEL]
-    assert set(entry) == {'values', 'minimum', 'maximum', 'step', 'unit', 'desc'}
+    assert set(entry) == {'values', 'minimum', 'maximum', 'step', 'unit', 'desc', 'writable'}
 
 
 def test_set_get_prints_name_equals_value(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
@@ -426,8 +426,8 @@ def test_set_get_in_json_has_the_settings_by_name(rt4k: FakeRT4K, capsys: pytest
 def test_set_writes_pairs_and_prints_what_it_read_back(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
     """Names and values alternate; the output is the read-back, and a negative number is a value, not an option."""
     row = catalog.lookup(BEZEL)
-    assert cli.main(['set', 'bezel.style', 'pvm', 'edge_reflect_tb', '-1']) == 0
-    assert capsys.readouterr().out == f'{BEZEL} = PVM\nadvanced.crt_effects.bezel.details.edge_reflect_tb = -1\n'
+    assert cli.main(['set', 'bezel.style', 'pvm', 'bezel.zoom', '-1']) == 0
+    assert capsys.readouterr().out == f'{BEZEL} = PVM\nadvanced.crt_effects.bezel.zoom = -1\n'
     assert rt4k.block[row.offset] == 5
 
 
@@ -454,7 +454,7 @@ _set_usage = {
     'get_without_a_name': ['set', 'get'],
     'list_with_a_name': ['set', 'list', 'bezel.style'],
     'a_name_without_its_value': ['set', 'bezel.style'],
-    'an_odd_number_of_words': ['set', 'bezel.style', 'pvm', 'edge_reflect_tb'],
+    'an_odd_number_of_words': ['set', 'bezel.style', 'pvm', 'bezel.zoom'],
 }
 
 
@@ -471,9 +471,10 @@ def test_set_given_an_incomplete_command_is_a_usage_error_and_sends_nothing(
 _set_refused = {
     'an_unknown_name': ['set', 'nonsense', '1'],
     'an_ambiguous_name': ['set', 'advanced', '1'],
-    'an_invalid_second_value': ['set', 'bezel.style', 'pvm', 'vertical_bow', 'abc'],
-    'a_value_out_of_range': ['set', 'vertical_bow', '99999'],
+    'an_invalid_second_value': ['set', 'bezel.style', 'pvm', 'bezel.zoom', 'abc'],
+    'a_value_out_of_range': ['set', 'bezel.zoom', '99999'],
     'an_unknown_name_to_read': ['set', 'get', 'nonsense'],
+    'a_number_with_no_known_range': ['set', 'vertical_bow', '55'],
 }
 
 
