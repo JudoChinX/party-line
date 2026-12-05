@@ -331,7 +331,8 @@ def test_limits_and_choices() -> None:
     assert catalog.choices(SHAPE) == ['Flat', 'Cylindrical']
     assert catalog.choices(BOW) is None
     assert catalog.limits(BOW) == (-100.0, 100.0, 1.0)
-    assert catalog.limits(UNBOUNDED) == (-32768.0, 32767.0, 2.0)
+    assert catalog.limits(UNBOUNDED) == (None, None, 2.0)
+    assert catalog.limits(catalog.Setting('x.nothing', 0, 'u8')) == (None, None, None)
     assert catalog.limits(STEPPED) == (10.0, 100.0, 5.0)
     assert catalog.limits(SHAPE) is None
 

@@ -490,17 +490,17 @@ def encode(setting: Setting, value: str) -> bytes:
     return raw.to_bytes(width(setting), 'little', signed=_FORMATS[setting.fmt][1])
 
 
-def limits(setting: Setting) -> Optional[tuple[float, float, float]]:
+def limits(setting: Setting) -> Optional[tuple[Optional[float], Optional[float], Optional[float]]]:
     """The least and greatest value a number takes and the step between values; None for a choice.
 
-    The menu's own range and step where they are known, else what the storage format could hold.
+    Only what is known: a writable number has all three, and a read-only one has just the ends and the step its
+    description states, never what its storage format could hold.
     """
     if setting.labels is not None:
         return None
-    low, high = _bounds(setting)
-    least = setting.base + low * setting.scale if setting.minimum is None else setting.minimum
-    greatest = setting.base + high * setting.scale if setting.maximum is None else setting.maximum
-    return round(least, 6), round(greatest, 6), round(setting.step or setting.scale, 6)
+    step = setting.step or (setting.scale if writable(setting) else None)
+    least, greatest = (None if number is None else round(number, 6) for number in (setting.minimum, setting.maximum))
+    return least, greatest, None if step is None else round(step, 6)
 
 
 def lookup(name: str) -> Setting:
