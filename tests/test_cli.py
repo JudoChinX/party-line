@@ -18,6 +18,7 @@ from party_line import api
 from party_line import catalog
 from party_line import cli
 from party_line import port
+from party_line import session
 from tests.fake_rt4k import FakeRT4K
 
 MENU = '/profile/DV1/MENU.rt4'
@@ -388,8 +389,21 @@ def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFix
 BEZEL = 'advanced.crt_effects.bezel.style'
 
 
-def test_set_list_needs_no_unit_and_prints_a_line_for_each_setting(capsys: pytest.CaptureFixture[str]) -> None:
+def _no_unit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make taking the lock or finding the unit fail the test, even if the lock were released again."""
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError('the unit or its lock was touched')
+
+    monkeypatch.setattr(port, 'take_lock', forbidden)
+    monkeypatch.setattr(session, 'connect', forbidden)
+
+
+def test_set_list_needs_no_unit_and_prints_a_line_for_each_setting(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """No port, no lock: the catalog is the answer."""
+    _no_unit(monkeypatch)
     assert cli.main(['set', 'list']) == 0
     seen = capsys.readouterr()
     lines = seen.out.splitlines()
@@ -398,8 +412,9 @@ def test_set_list_needs_no_unit_and_prints_a_line_for_each_setting(capsys: pytes
     assert not os.path.exists(port.LOCK)
 
 
-def test_set_list_in_json_is_the_catalog(capsys: pytest.CaptureFixture[str]) -> None:
+def test_set_list_in_json_is_the_catalog(capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     """The JSON has each setting's values, range, step, unit and description."""
+    _no_unit(monkeypatch)
     assert cli.main(['--json', 'set', 'list']) == 0
     parsed = json.loads(capsys.readouterr().out)
     assert (parsed['command'], parsed['ok']) == ('set list', True)
