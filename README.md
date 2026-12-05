@@ -79,7 +79,7 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `status` | `rt4k status` | The unit, the loaded profile, the input and the output, in one call. |
 | `struct` | `rt4k struct` | The layout of the unit's settings block, and whether the package knows it. |
 | `osd` | `rt4k osd` | The on-screen menu, as text. |
-| `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries). |
+| `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries; a folder of more than 1,023 entries is a `protocol` failure, the reply-line cap). |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
 | `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings (the write, `set NAME VALUE`, is experimental: not yet run on firmware 1.99.21). |

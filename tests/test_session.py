@@ -115,6 +115,18 @@ def test_a_babbling_unit_is_cut_off_by_the_line_cap(rt4k: FakeRT4K, link: sessio
         link.send(VER)
 
 
+def test_a_folder_of_more_than_1023_entries_is_a_protocol_error(rt4k: FakeRT4K, link: session.Session) -> None:
+    """The reply-line cap counts the `ls end` line, so 1,023 entries list and 1,024 do not."""
+    ls = commands.BY_NAME['ls']
+    for count, listed in ((1023, True), (1024, False)):
+        rt4k.replies['ls /big'] = [f'[COM] ent t=F sz=1 mt=1 nm=f{n}' for n in range(count)] + [f'[COM] ls end {count}']
+        if listed:
+            assert len(link.send(ls, '/big').lines) == count + 1
+        else:
+            with pytest.raises(session.SessionError, match='lines'):
+                link.send(ls, '/big')
+
+
 def test_a_babbling_unit_is_cut_off_by_the_clock(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:

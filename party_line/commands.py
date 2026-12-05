@@ -458,7 +458,7 @@ COMMANDS = (
         'ls',
         'ls {}',
         KIND_LISTING,
-        'List a folder on the card (firmware stops at 512 entries).',
+        'List a folder on the card (earlier firmware stopped at 512 entries).',
         parse_listing,
         'DIR',
         validate_card_path,
