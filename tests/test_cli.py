@@ -449,10 +449,12 @@ def test_set_writes_pairs_and_prints_what_it_read_back(rt4k: FakeRT4K, capsys: p
 def test_a_write_that_does_not_stick_exits_1_with_verify_failed(
     rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The read-back differs: exit 1, the settings named on stderr."""
+    """The read-back differs: exit 1, the settings named on stderr with what the unit actually holds."""
     rt4k.faults.poke_sticks = False
     assert cli.main(['set', 'bezel.style', 'pvm']) == 1
-    assert capsys.readouterr().err == f'rt4k: verify_failed: the unit did not keep: {BEZEL}\n'
+    seen = capsys.readouterr()
+    assert seen.err == f'rt4k: verify_failed: the unit did not keep: {BEZEL}\n{BEZEL} = Off\n'
+    assert seen.out == ''
 
 
 def test_an_unknown_layout_is_exit_2(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
