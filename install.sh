@@ -27,7 +27,7 @@ STARTUP="$FAT/linux/user-startup.sh"
 BACKUP="$STARTUP.party-line-bak"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WATCH_RUNNING='[p]ython3 -m party_line watch'
-V1_WATCH_RUNNING='[s]h [^ ]*/rt4k-dv1-watch\.sh$'
+V1_WATCH_RUNNING='[ /][s]h [^ ]*/rt4k-dv1-watch\.sh$'
 V1_INOTIFY_RUNNING='[i]notifywait -q -m -e close_write --format %f /tmp'
 
 # Every marker pair this installer writes or replaces: "<opening line>|<closing line>".
