@@ -97,3 +97,33 @@ def test_a_full_hd_capture_is_the_size_that_was_measured() -> None:
     assert shot.file_size(shot.Header(1920, 1080, 41, False)) == 6227343
     assert shot.row_stride(1920) == 5766
     assert shot.file_size(shot.Header(3840, 2160, 57, True)) == 24896239
+
+
+@pytest.mark.parametrize('hdr', [False, True], ids=['sdr', 'hdr'])
+@pytest.mark.parametrize('size', [(1, 1), (5, 4), (300, 3)], ids=['one_pixel', 'small', 'wide'])
+def test_a_built_picture_decodes_to_the_rows_given(size: tuple[int, int], hdr: bool) -> None:
+    """The PNG is compressed, has the HDR chunk only when asked for, and holds exactly the rows."""
+    rows = pngs.pixels(*size)
+    assert pngs.decoded(shot.build_png(size[0], rows, hdr)) == (size[0], rows, hdr)
+
+
+def test_a_built_picture_is_smaller_than_a_stored_one_of_flat_colour() -> None:
+    """Rebuilding compresses; a flat picture shrinks to a fraction of what the unit stores."""
+    rows = [bytes(300)] * 40
+    assert len(shot.build_png(100, rows, False)) < len(pngs.stored_png(rows)) // 10
+
+
+_unbuildable: dict[str, tuple[int, list[bytes]]] = {
+    'no_rows': (2, []),
+    'zero_width': (0, [b'']),
+    'a_short_row': (2, [bytes(6), bytes(5)]),
+    'a_long_row': (2, [bytes(7)]),
+    'too_wide': (shot.MAX_DIMENSION + 1, [bytes(3 * (shot.MAX_DIMENSION + 1))]),
+}
+
+
+@pytest.mark.parametrize('case', _unbuildable.values(), ids=list(_unbuildable))
+def test_rows_that_do_not_make_a_picture_are_refused(case: tuple[int, list[bytes]]) -> None:
+    """A width and rows that disagree, or are out of range, are a ValueError."""
+    with pytest.raises(ValueError):
+        shot.build_png(case[0], case[1], False)

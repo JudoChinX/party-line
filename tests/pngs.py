@@ -37,3 +37,20 @@ def stored_png(rows: list[bytes], hdr: bool = False, depth: int = 8, interlace: 
         chunk(b'IDAT', stream),
         chunk(b'IEND', b''),
     ])
+
+
+def decoded(png: bytes) -> tuple[int, list[bytes], bool]:
+    """The width, the rows and whether there is a `cICP` chunk of a PNG whose rows all use filter 0."""
+    position, data, width, hdr = len(SIGNATURE), b'', 0, False
+    while position < len(png):
+        length, kind = struct.unpack('>I4s', png[position : position + 8])
+        body = png[position + 8 : position + 8 + length]
+        assert struct.unpack('>I', png[position + 8 + length : position + 12 + length])[0] == zlib.crc32(kind + body)
+        width = struct.unpack('>I', body[:4])[0] if kind == b'IHDR' else width
+        data += body if kind == b'IDAT' else b''
+        hdr = hdr or kind == b'cICP'
+        position += 12 + length
+    raw = zlib.decompress(data)
+    stride = 1 + width * 3
+    assert len(raw) % stride == 0 and all(raw[start] == 0 for start in range(0, len(raw), stride))
+    return width, [raw[start + 1 : start + stride] for start in range(0, len(raw), stride)], hdr
