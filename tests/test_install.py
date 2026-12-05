@@ -645,19 +645,29 @@ def test_going_live_stops_a_v1_watcher_and_its_helper(
         'ps',
         'echo "  $(cat v1) root 100 S    /bin/sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
         'echo "  $(cat editor) root 100 S    vi /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
+        'echo "  $(cat editors) root 100 S    vi a.sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
+        'echo "  $(cat bare) root 100 S    sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
         'echo "  $(cat helper) root 100 S    inotifywait -q -m -e close_write --format %f /tmp"\n'
         'echo "  $(cat other) root 100 S    inotifywait -m /somewhere/else"\n',
     )
     done = live(
+        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >editors\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >bare\n'
         'tail -f /dev/null >/dev/null 2>&1 &\necho $! >editor\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >v1\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >helper\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >other\n'
         'V1_WATCHER=1\nWITH_WATCHER=0\ngo_live\n'
-        'for name in v1 helper; do wait "$(cat $name)" 2>/dev/null || true; done\n'
-        'for name in v1 helper other editor; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
-        'kill "$(cat other)" "$(cat editor)"\n'
+        'for name in v1 bare helper; do wait "$(cat $name)" 2>/dev/null || true; done\n'
+        'for name in v1 bare helper other editor editors; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
+        'kill "$(cat other)" "$(cat editor)" "$(cat editors)" 2>/dev/null || true\n'
     )
     assert done.returncode == 0, done.stderr
     assert 'earlier version' in done.stdout
-    assert done.stdout.split()[-4:] == ['v1-dead', 'helper-dead', 'other-alive', 'editor-alive']
+    assert done.stdout.split()[-6:] == [
+        'v1-dead',
+        'bare-dead',
+        'helper-dead',
+        'other-alive',
+        'editor-alive',
+        'editors-alive',
+    ]
 
 
 @pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
