@@ -443,6 +443,11 @@ _garbled: dict[str, tuple[str, list[str]]] = {
     'no_name': ('snap 2', ['[COM] snap: 8x6']),
     'a_garbled_size': ('snap 2', ['[COM] snap: snap 0.png 8xsix']),
     'a_name_that_is_not_a_screenshot': ('snap 2', ['[COM] snap: ../x 8x6']),
+    'a_wildcard': ('snap 2', ['[COM] snap: *.png 8x6']),
+    'a_semicolon': ('snap 2', ['[COM] snap: a;b.png 8x6']),
+    'a_name_starting_with_a_space': ('snap 2', ['[COM] snap:  .png 8x6']),
+    'a_dollar': ('snap 2', ['[COM] snap: $(x).png 8x6']),
+    'a_name_too_long': ('snap 2', [f'[COM] snap: {"a" * 65}.png 8x6']),
     'a_name_that_is_not_a_picture': ('snap 2', ['[COM] snap: snap 0.txt 8x6']),
 }
 
@@ -622,3 +627,23 @@ def test_a_size_that_changes_between_the_header_and_the_rows_is_an_error() -> No
     content = pngs.stored_png(pngs.pixels(8, 8))
     with pytest.raises(session.SessionError, match='its header implies|it has'):
         shot.fetch_picture(_ShortLink(content, len(content), len(content) + 1), CARD, (0, 2), 1)
+
+
+@pytest.mark.parametrize('name', ['snap 0.png', 'SNAP-1_x.PNG', 'a.b.png', 'a' * 64 + '.png'])
+def test_a_plain_capture_name_is_accepted_and_removed_by_that_name(rt4k: FakeRT4K, tmp_path: Path, name: str) -> None:
+    """Letters, digits, spaces, dots, dashes and underscores: the name the unit gave is the one removed."""
+    rt4k.replies['snap 2'] = [f'[COM] snap: {name} 8x6']
+    rt4k.files[f'/screenshots/{name}'] = pngs.stored_png(pngs.pixels(8, 6))
+    assert shot.take('output', str(tmp_path / 'out.png'), None, 1, True).ok
+    assert [line for line in rt4k.lines if line.startswith('rm')] == [f'rm /screenshots/{name}']
+
+
+@pytest.mark.parametrize('name', ['*.png', 'a;b.png', ' .png', '.hidden.png'])
+def test_an_odd_capture_name_is_a_protocol_error_and_nothing_is_fetched_or_removed(
+    rt4k: FakeRT4K, tmp_path: Path, name: str
+) -> None:
+    """The unit's name is untrusted: a wildcard or a separator is never put in a command."""
+    rt4k.replies['snap 2'] = [f'[COM] snap: {name} 8x6']
+    result = shot.take('output', str(tmp_path / 'out.png'), None, 1, True)
+    assert _code(result) == 'protocol'
+    assert not [line for line in rt4k.lines if line.startswith(('rm', 'get'))]
