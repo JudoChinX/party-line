@@ -10,10 +10,12 @@ import termios
 import threading
 import tty
 from dataclasses import dataclass
+from dataclasses import field
 from pathlib import Path
 from typing import Optional
 
 from party_line import rtl1
+from tests import pngs
 
 BLOCK_SIZE = 22876
 BUILD_TAG = 'b1123h'
@@ -50,6 +52,8 @@ _CAPTURES = {
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
 _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
+_RM = re.compile(r'rm (.+)')
+_SNAP = re.compile(r'snap ([12])')
 _POKE = re.compile(r'poke 0x([0-9a-f]+) ((?:[0-9a-f]{2})+)')
 _SPEEDS = {
     termios.B38400: 38400,
@@ -58,6 +62,25 @@ _SPEEDS = {
     termios.B1000000: 1000000,
     termios.B2000000: 2000000,
 }
+
+
+@dataclass
+class Snap:
+    """How the unit's captures go, set per test.
+
+    Attributes:
+        busy: When true a capture is already running when the test starts: `snap` says state 2 until a test
+            turns it off.
+        polls: How many times `snap` says the unit is capturing, after a `snap 1` or `snap 2`, before it says
+            idle.
+        lost: The `lost` count `snap` reports once a capture has been taken.
+        size: The width and height of the pictures a capture makes, which are patterned stored PNGs.
+    """
+
+    busy: bool = False
+    polls: int = 2
+    lost: int = 0
+    size: tuple[int, int] = (8, 6)
 
 
 @dataclass
@@ -81,6 +104,7 @@ class Faults:
         ignore_length: When true a ranged `get` sends the rest of the file whatever length it was asked for.
         short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
+        snap: How the unit's captures go; see `Snap`.
         poke_sticks: When false a `poke` is acknowledged but leaves the block as it was, like a write that fails;
             it is true, not false, until a test turns it off.
     """
@@ -99,6 +123,7 @@ class Faults:
     ignore_length: bool = False
     short_echo: bool = False
     eio: bool = False
+    snap: Snap = field(default_factory=Snap)
     poke_sticks: bool = True
 
 
@@ -109,6 +134,8 @@ class _Link:
     previous: Optional[int] = None
     send: Optional[_Send] = None
     busy: bool = False
+    polls: int = 0
+    snaps: int = 0
 
 
 @dataclass
@@ -344,6 +371,8 @@ class FakeRT4K:
         """What the unit sends for a line."""
         if line == 'baud ok' or _BAUD.fullmatch(line):
             lines = self._baud(line)
+        elif self._snapping(line):
+            lines = self._snap(line)
         elif line == 'ver':
             lines = [f'{PREFIX}RT4KPRO, FW Version: {self.firmware}', f'{PREFIX}Build tag: {BUILD_TAG}']
         else:
@@ -385,6 +414,42 @@ class FakeRT4K:
             self._begin(ready, NONCE, _window_frames(data))
         else:
             self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
+
+    def _snap(self, line: str) -> list[str]:
+        """The unit's capture dialogue.
+
+        `snap 1|2` saves a picture and says its name, `snap` says how far the capture is, and `rm <path>` deletes a
+        file, as the unit answered them.
+        """
+        removed = _RM.fullmatch(line)
+        taken = _SNAP.fullmatch(line)
+        if removed:
+            gone = self.files.pop(removed.group(1), None)
+            lines = [f'{PREFIX}rm ok'] if gone is not None else [f'{PREFIX}rm err: no such file']
+        elif taken:
+            name = f'snap {self._link.snaps}.png'
+            width, height = self.faults.snap.size
+            self.files[f'/screenshots/{name}'] = pngs.stored_png(pngs.pixels(width, height))
+            self._link.snaps += 1
+            self._link.polls = self.faults.snap.polls
+            lines = [f'{PREFIX}snap: {name} {width}x{height}']
+        else:
+            busy = self._link.polls > 0 or self.faults.snap.busy
+            self._link.polls = max(0, self._link.polls - 1)
+            lost = 0 if busy else self.faults.snap.lost
+            lines = [
+                f'{PREFIX}snap state {2 if busy else 0} row {100 if busy else self.faults.snap.size[1]} lost {lost}'
+            ]
+        return lines
+
+    def _snapping(self, line: str) -> bool:
+        """Whether a line is answered by the capture dialogue and not from the reply table.
+
+        The `snap` status is, once a capture was taken or the unit is set to be busy; `snap 1|2` and `rm` always are,
+        unless a test has scripted that line.
+        """
+        dialogue = bool(_SNAP.fullmatch(line) or _RM.fullmatch(line)) and line not in self.replies
+        return dialogue or line == 'snap' and (self._link.snaps > 0 or self.faults.snap.busy)
 
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
