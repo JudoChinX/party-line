@@ -106,7 +106,7 @@ A choice can be set. A number can be set only where its menu range is known, and
 marked read-only. Every value is checked before anything is sent, and every write is read back; one that the unit did
 not keep is `verify_failed`.
 
-**A `set` change is expected to be live only**: on firmware 1.99.8, where the settings were measured, `load`, or a core
+**A `set` change is expected to be live only**: as observed on firmware 1.99.8, `load`, or a core
 switch that loads a profile, discarded it. That is not confirmed on 1.99.21. Nothing here is meant to save
 settings to the unit.
 

@@ -7,8 +7,8 @@
 #   sh install.sh --with-watcher   also start the watcher at every boot
 #   sh install.sh --uninstall      remove it all
 #
-# Everything lands in /media/fat/party-line/. The only file outside it that is
-# touched is /media/fat/linux/user-startup.sh, which gets marked blocks: the
+# Everything lands in /media/fat/party-line/, except the backup of user-startup.sh and, live,
+# the udev rule in /run/udev/rules.d/. user-startup.sh in /media/fat/linux/ gets marked blocks: the
 # udev rename directly after the shebang (it must run before Zaparoo starts)
 # and, with --with-watcher, the watcher at the bottom. Re-running replaces the
 # blocks rather than adding more, and blocks an earlier version wrote under the

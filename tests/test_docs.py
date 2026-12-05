@@ -220,7 +220,7 @@ def test_the_exit_codes_in_the_api_document_are_the_command_lines() -> None:
 _FENCED = re.compile(r'```.*?```', re.DOTALL)
 _HEADING = re.compile(r'^#{1,6} (.+)$', re.MULTILINE)
 _LINK = re.compile(r'\]\(([^)\s]+)\)')
-_PYTEST_LINE = re.compile(r'^\.venv\d*/bin/pytest\b.*\btests/\S+')
+_PYTEST_LINE = re.compile(r'^(?:\.venv\d*/bin/)?pytest\b.*\btests/\S+')
 
 
 def documents() -> list[Path]:
@@ -377,6 +377,7 @@ def test_each_guarantee_names_a_test() -> None:
 _cov_cases = {
     'a_named_test_file_without_the_flag': ('```sh\n.venv/bin/pytest tests/test_x.py\n```', 1),
     'a_named_test_file_with_it': ('```sh\n.venv/bin/pytest --no-cov tests/test_x.py\n```', 0),
+    'a_bare_pytest_command': ('```sh\npytest tests/test_x.py\n```', 1),
     'the_whole_suite': ('```sh\n.venv39/bin/pytest\n```', 0),
     'a_line_outside_a_code_block': ('.venv/bin/pytest tests/test_x.py', 0),
 }

@@ -19,8 +19,8 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
   statuses ([docs/api.md](docs/api.md)).
 - `set`: list, read and write the unit's settings by name, 45 of them. A choice can be set; a number only where its
   menu range is known, which is two today. A write is read back, and it is refused unless the unit's firmware and
-  settings layout are ones that have been measured (firmware 1.99.21). A change is expected to be live only, as on firmware
-  1.99.8 where the settings were measured; that is not confirmed on 1.99.21.
+  settings layout are ones that have been measured (firmware 1.99.21). A change is expected to be live only, as observed on
+  firmware 1.99.8; that is not confirmed on 1.99.21.
 - `shot`: have the unit take a screenshot of its input or output (firmware 1.99.9 or later), fetch it, a band of its
   rows or a scaled-down copy, and with `--rm` remove it from the card afterwards.
 - `get` of a file in acknowledged windows of 262,144 bytes, each checked against the unit's SHA-256 and tried up to
