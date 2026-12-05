@@ -214,6 +214,9 @@ hardware. Each is covered by tests only against the package's own fake.
   `apply full`.
 - `apply full`: its reply and effect on the unit.
 - `remote`, `prof load` and `pwr on`: their replies on this firmware.
+- `wake` (`pwr on`) is experimental for a further reason: every command first asks the unit for `ver`, and a sleeping
+  unit is believed not to answer it, so `wake` may report `no_reply` without ever sending `pwr on`. This has not been
+  tried.
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - That each setting's offset names that setting in the unit's menu on 1.99.21: it was checked only offline, against a

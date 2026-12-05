@@ -27,7 +27,8 @@ EXIT_CODES = {
 }
 PROG = 'rt4k'
 SET_HELP = (
-    'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
+    'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]` '
+    f'(the write is {commands.EXPERIMENTAL}).'
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
@@ -220,7 +221,11 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_argument('-o', '--output', metavar='FILE', help='fetch the picture and write it here')
     sub.add_argument('--rows', metavar='A:B', help='with -o, only rows A up to B')
     sub.add_argument('--step', type=int, metavar='N', help='with -o, scale the picture down by N')
-    sub.add_argument('--rm', action='store_true', help='with -o, delete the capture from the card once it is saved')
+    sub.add_argument(
+        '--rm',
+        action='store_true',
+        help=f'with -o, delete the capture from the card once it is saved ({commands.EXPERIMENTAL})',
+    )
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')
     sub = subparsers.add_parser('watch', help=WATCH_HELP, description=WATCH_HELP)

@@ -82,11 +82,11 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries). |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
-| `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings. |
-| `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it. |
+| `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings (the write, `set NAME VALUE`, is experimental: not yet run on firmware 1.99.21). |
+| `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it (`--rm` is experimental: not yet run on firmware 1.99.21). |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
 | `remote` | `rt4k remote KEY` | Press one remote button (`pwr` = sleep). |
-| `wake` | `rt4k wake` | Wake the unit from sleep. |
+| `wake` | `rt4k wake` | Wake the unit from sleep (experimental: not yet run on firmware 1.99.21). |
 | `watch` | `rt4k watch [--once]` | The optional watcher; see [below](#the-optional-watcher). |
 
 A command that fails prints `rt4k: <code>: <message>` on stderr and exits non-zero; the codes and statuses are in
@@ -168,6 +168,7 @@ next core change. The map is read when the watcher starts; restart it after an e
 | RT4K | **One RT4K Pro, firmware 1.99.21.** |
 | Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, one today. |
 | Not yet confirmed | What `snap 1\|2` (the `snap` status line is recorded), `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been confirmed on hardware; nor that each setting's offset names that setting in the unit's menu (checked only offline, against a loaded profile); nor the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed-on-19921). |
+| Experimental | `rt4k set NAME VALUE` (the write; `set list` and `set get` are not experimental), `rt4k shot ... --rm` and `rt4k wake` have not yet been run on firmware 1.99.21, and `--help` says so. `wake` has a specific doubt: every command first asks the unit for `ver`, and a sleeping unit is believed not to answer, so `wake` may report `no_reply` without ever sending `pwr on`; this has not been tried. |
 | RT4K CE | **Untested.** |
 | MiSTer | DE10-Nano, Python 3.9.6. |
 | Host link | USB power/data splitter to a MiSTer USB port. |
