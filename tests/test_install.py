@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess  # nosec B404
+import time
 from pathlib import Path
 from typing import Callable
 from typing import Optional
@@ -526,3 +527,133 @@ def test_the_readme_describes_this_installer() -> None:
     assert '/media/fat/party-line/' in text
     assert 'dv1-map.ini' in text
     assert 'sh install.sh --uninstall' in text
+
+
+PS_MATCHING_UNTIL = """n=$(cat {count} 2>/dev/null || echo 0)
+echo $((n + 1)) >{count}
+if [ "$n" -lt {until} ]; then echo "  123 root 9000 S    python3 -m party_line watch"; fi
+echo "    1 root  100 S    init"
+"""
+Live = Callable[[str], 'subprocess.CompletedProcess[str]']
+
+
+@pytest.fixture(name='live')
+def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) -> Live:
+    """Run a snippet in a shell that has the installer's live-path functions and constants, stubs first on PATH."""
+    if shell[0] == 'busybox':
+        pytest.skip('busybox sh runs its own ps and sleep, so stubs cannot stand in for them')
+    text = (ROOT / 'install.sh').read_text(encoding='utf-8')
+    names = ['is_running', 'stop_process', 'wait_gone', 'stop_watcher', 'stop_v1_watcher', 'go_live']
+    functions = [re.search(rf'^{name}\(\) \{{\n.*?^\}}\n', text, re.S | re.M) for name in names]
+    constants = re.findall(r'^(?:WATCH_RUNNING|V1_WATCH_RUNNING|V1_INOTIFY_RUNNING)=.*$', text, re.M)
+    assert all(functions), names
+    (tmp_path / 'stubs').mkdir(exist_ok=True)
+
+    def run(body: str) -> subprocess.CompletedProcess[str]:
+        script = tmp_path / 'live.sh'
+        script.write_text(
+            'set -eu\n'
+            + '\n'.join(constants)
+            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nV1_WATCHER=0\n'
+            + ''.join(match.group(0) for match in functions if match)
+            + body
+        )
+        env = {'PATH': f'{tmp_path / "stubs"}:{bin_dir or "/usr/bin:/bin"}'}
+        return subprocess.run(  # nosec B603
+            [*shell, str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+
+    return run
+
+
+@pytest.mark.parametrize(('until', 'calls', 'status'), [(0, 1, 0), (2, 3, 0), (99, 6, 1)])
+def test_waiting_for_the_old_watcher_to_exit(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None], until: int, calls: int, status: int
+) -> None:
+    """It polls once a second, up to 5 times, for the old watcher to be gone, and says whether it is."""
+    count = tmp_path / 'ps.count'
+    stub('ps', PS_MATCHING_UNTIL.format(count=count, until=until))
+    stub('sleep', 'exit 0\n')
+    done = live(
+        'wait_gone "$WATCH_RUNNING"\necho "status=$?"\n'
+        if status == 0
+        else 'wait_gone "$WATCH_RUNNING" || echo "status=1"\n'
+    )
+    assert done.returncode == 0, done.stderr
+    assert f'status={status}' in done.stdout
+    assert int(count.read_text()) == calls
+
+
+def test_stopping_a_process_kills_only_the_matches(live: Live, stub: Callable[[str, str], None]) -> None:
+    """The ps scan kills the processes whose line matches the pattern and leaves the rest."""
+    stub(
+        'ps',
+        'echo "  $(cat victim) root 9000 S    python3 -m party_line watch"\n'
+        'echo "  $(cat bystander) root 100 S    sleep 30"\n',
+    )
+    done = live(
+        'sleep 30 &\necho $! >victim\nsleep 30 &\necho $! >bystander\n'
+        'stop_process "$WATCH_RUNNING"\nwait "$(cat victim)" 2>/dev/null || true\n'
+        'kill -0 "$(cat victim)" 2>/dev/null && echo victim-alive || echo victim-dead\n'
+        'kill -0 "$(cat bystander)" 2>/dev/null && echo bystander-alive || echo bystander-dead\n'
+        'kill "$(cat bystander)"\n'
+    )
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.split() == ['victim-dead', 'bystander-alive']
+
+
+def test_going_live_waits_before_starting_the_new_watcher(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
+) -> None:
+    """The new watcher starts once the old one is gone, and not while it is still exiting."""
+    (tmp_path / 'dest').mkdir()
+    (tmp_path / 'dest' / 'rt4k').write_text(f'echo started >>{tmp_path}/started\n')
+    stub('sleep', 'exit 0\n')
+    stub('udevadm', 'exit 0\n')
+    stub('ps', PS_MATCHING_UNTIL.format(count=tmp_path / 'ps.count', until=2))
+    done = live('go_live\n')
+    assert done.returncode == 0, done.stderr
+    assert 'not starting another' not in done.stdout
+    deadline = time.monotonic() + 10
+    while not (tmp_path / 'started').exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert (tmp_path / 'started').exists()
+
+
+def test_going_live_will_not_start_a_second_watcher(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
+) -> None:
+    """If the old watcher is still there after the wait, the new one is not started, and it says so."""
+    (tmp_path / 'dest').mkdir()
+    (tmp_path / 'dest' / 'rt4k').write_text(f'echo started >>{tmp_path}/started\n')
+    stub('sleep', 'exit 0\n')
+    stub('ps', PS_MATCHING_UNTIL.format(count=tmp_path / 'ps.count', until=999))
+    done = live('go_live\n')
+    assert done.returncode == 0, done.stderr
+    assert 'still running; not starting another' in done.stdout
+    assert not (tmp_path / 'started').exists()
+
+
+def test_going_live_stops_a_v1_watcher_and_its_helper(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
+) -> None:
+    """When v1's watcher block was removed, its still-running shell and inotifywait are stopped too."""
+    (tmp_path / 'dest').mkdir()
+    (tmp_path / 'dest' / 'rt4k').write_text('exit 0\n')
+    stub('sleep', 'exit 0\n')
+    stub(
+        'ps',
+        'echo "  $(cat v1) root 100 S    {sh /media/fat/retrothink/rt4k-dv1-watch.sh}"\n'
+        'echo "  $(cat helper) root 100 S    inotifywait -q -m -e close_write --format %f /tmp"\n'
+        'echo "  $(cat other) root 100 S    inotifywait -m /somewhere/else"\n',
+    )
+    done = live(
+        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >v1\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >helper\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >other\n'
+        'V1_WATCHER=1\nWITH_WATCHER=0\ngo_live\n'
+        'for name in v1 helper; do wait "$(cat $name)" 2>/dev/null || true; done\n'
+        'for name in v1 helper other; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
+        'kill "$(cat other)"\n'
+    )
+    assert done.returncode == 0, done.stderr
+    assert 'earlier version' in done.stdout
+    assert done.stdout.split()[-3:] == ['v1-dead', 'helper-dead', 'other-alive']
