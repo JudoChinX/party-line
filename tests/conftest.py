@@ -11,6 +11,7 @@ import pytest
 
 from party_line import port
 from party_line import session
+from party_line import shot
 from tests.fake_rt4k import FakeRT4K
 
 CEILING_S = 5.0
@@ -47,17 +48,26 @@ def _sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
 
 
 @pytest.fixture(name='clock', autouse=True)
-def _clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _isolated_port: None) -> SimpleNamespace:
+def _clock(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, _isolated_port: None, sleeps: list[float]
+) -> SimpleNamespace:
     """Run the session on virtual time, which passes only when the fake unit has nothing more to say.
 
     A wait that ends because the unit answered costs what the answer costs; a wait that would end in silence
     ends at once, by the clock moving on by the whole wait. So deadlines and stalls are decided by what the unit
     does, never by how fast the machine is.
     """
-    if 'rt4k' not in request.fixturenames:
-        return SimpleNamespace(now=[0.0], settle=lambda: None)
-    unit: FakeRT4K = request.getfixturevalue('rt4k')
     now = [0.0]
+
+    def wait(seconds: float) -> None:
+        sleeps.append(seconds)
+        now[0] += seconds
+
+    monkeypatch.setattr(shot, '_now', lambda: now[0])
+    monkeypatch.setattr(shot, '_sleep', wait)
+    if 'rt4k' not in request.fixturenames:
+        return SimpleNamespace(now=now, settle=lambda: None)
+    unit: FakeRT4K = request.getfixturevalue('rt4k')
     written = [0]
     read = getattr(session.Session, '_read')
     write = getattr(session.Session, '_write')

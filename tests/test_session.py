@@ -70,6 +70,18 @@ def test_a_unit_that_says_nothing_is_no_reply(rt4k: FakeRT4K, link: session.Sess
         link.send(VER)
 
 
+def test_a_text_command_waits_as_long_as_it_is_told_for_the_first_line(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
+    """Silence costs `first` seconds, 0.6 unless the caller asks for more."""
+    rt4k.faults.silent = True
+    for first, waited in ((None, session.REPLY_FIRST_S), (2.0, 2.0)):
+        before = clock.now[0]
+        with pytest.raises(session.NoReplyError):
+            link.send(VER, **({} if first is None else {'first': first}))
+        assert waited <= clock.now[0] - before < waited + 0.1
+
+
 def test_a_reply_is_paced_before_the_next_command(sleeps: list[float], link: session.Session) -> None:
     """The unit gets a breath after every reply."""
     link.send(VER)

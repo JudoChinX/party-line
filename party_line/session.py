@@ -719,7 +719,9 @@ class Session:
         ready, data = self._transfer(lambda: self._ranged(command, path, offset, length))
         return Reply([], data, ready)
 
-    def send(self, command: commands.Command, value: Optional[str] = None, **fields: object) -> Reply:
+    def send(
+        self, command: commands.Command, value: Optional[str] = None, first: float = REPLY_FIRST_S, **fields: object
+    ) -> Reply:
         """Send one text or listing command and return what the unit answered.
 
         A listing runs at TRANSFER_BAUD, because long ones overrun the unit's serial chip at RUN_BAUD, and ends at
@@ -728,6 +730,8 @@ class Session:
         Args:
             command: The row to send; its kind must be KIND_TEXT or KIND_LISTING.
             value: The command's argument, if it takes one.
+            first: How long a text command waits for the first line of its reply, for a command the unit is slow
+                to start answering; a listing has its own wait.
             **fields: Named parts of the wire text.
 
         Returns:
@@ -743,7 +747,7 @@ class Session:
         """
         wire = command.render(value, **fields)
         if command.kind == commands.KIND_TEXT:
-            return Reply(_checked(command, self._exchange(wire, until=_ends(command))))
+            return Reply(_checked(command, self._exchange(wire, until=_ends(command), first=first)))
         if command.kind != commands.KIND_LISTING:
             raise ValueError(f'{command.name} is not a text or listing command')
         return Reply(

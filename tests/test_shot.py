@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import struct
+import time
+from pathlib import Path
 from typing import Any
 from typing import Optional
 
 import pytest
 
+from party_line import api
 from party_line import commands
 from party_line import session
 from party_line import shot
@@ -15,6 +18,8 @@ from tests import pngs
 from tests.fake_rt4k import FakeRT4K
 
 CARD = '/screenshots/snap 0.png'
+_real_now = getattr(shot, '_now')
+_real_sleep = getattr(shot, '_sleep')
 
 
 def _png(width: int = 5, height: int = 4, hdr: bool = False) -> bytes:
@@ -321,3 +326,184 @@ def test_rows_are_two_decimal_numbers_around_a_colon(case: tuple[str, Optional[t
             shot.parse_rows(text)
     else:
         assert shot.parse_rows(text) == expected
+
+
+def _snaps(rt4k: FakeRT4K) -> list[str]:
+    """The lines of the capture dialogue the fake was sent."""
+    return [line for line in rt4k.lines if line.split()[0] in ('snap', 'rm')]
+
+
+def _code(result: Any) -> str:
+    """The error code of a Result that failed."""
+    assert not result.ok
+    return str(result.error['code'])
+
+
+def test_a_capture_is_asked_for_and_polled_until_the_unit_is_idle(rt4k: FakeRT4K, sleeps: list[float]) -> None:
+    """`snap`, `snap 2` for the output, then `snap` every SNAP_POLL_S until it says idle; nothing is fetched."""
+    result = shot.take('output', None, None, 1)
+    assert result.ok and result.raw == ['/screenshots/snap 0.png']
+    assert result.data == {'path': '/screenshots/snap 0.png', 'width': 8, 'height': 6, 'saved': None, 'removed': False}
+    assert _snaps(rt4k) == ['snap', 'snap 2', 'snap', 'snap', 'snap']
+    assert sleeps.count(shot.SNAP_POLL_S) == 3
+    assert not _gets(rt4k) and '/screenshots/snap 0.png' in rt4k.files
+
+
+def test_the_input_is_slot_one(rt4k: FakeRT4K) -> None:
+    """`input` is `snap 1`."""
+    assert shot.take('input', None, None, 1).ok
+    assert _snaps(rt4k)[1] == 'snap 1'
+
+
+def test_a_second_capture_is_a_second_file(rt4k: FakeRT4K) -> None:
+    """The unit numbers its captures; each run reports its own."""
+    paths = [shot.take('output', None, None, 1).data['path'] for _ in range(2)]
+    assert paths == ['/screenshots/snap 0.png', '/screenshots/snap 1.png']
+    assert set(paths) <= set(rt4k.files)
+
+
+def test_the_timing_is_the_proven_one(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reply to `snap 1|2` is waited for 2 s, and a capture polled every 2 s for at most 900 s."""
+    firsts: list[object] = []
+    real = session.Session.send
+
+    def spy(link: session.Session, command: Any, value: Optional[str] = None, **fields: Any) -> session.Reply:
+        firsts.append((command.name, fields.get('first')))
+        return real(link, command, value, **fields)
+
+    monkeypatch.setattr(session.Session, 'send', spy)
+    assert rt4k.running
+    assert shot.take('input', None, None, 1).ok
+    assert ('snap-take', 2.0) in firsts and (shot.SNAP_REPLY_S, shot.SNAP_POLL_S, shot.SNAP_MAX_S) == (2.0, 2.0, 900)
+
+
+def test_a_capture_is_saved_to_the_file(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """With a file, the picture is fetched whole as stored, saved, and still on the card."""
+    target = tmp_path / 'out.png'
+    result = shot.take('output', str(target), None, 1)
+    assert result.ok and result.data['saved'] == str(target) and result.data['removed'] is False
+    assert target.read_bytes() == rt4k.files['/screenshots/snap 0.png']
+    assert [line.split()[0] for line in _snaps(rt4k)] == ['snap'] * 5 and len(_gets(rt4k)) == 1
+
+
+def test_a_band_and_a_scale_go_to_the_picture_saved(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """The rows and step are those of `fetch_picture`, with the capture's name from the unit."""
+    rt4k.faults.snap.size = (8, 12)
+    target = tmp_path / 'band.png'
+    assert shot.take('output', str(target), (4, 8), 2).ok
+    assert pngs.decoded(target.read_bytes())[0] == 4 and len(pngs.decoded(target.read_bytes())[1]) == 2
+
+
+def test_a_firmware_without_snap_is_unsupported_and_snap_is_never_sent(rt4k: FakeRT4K) -> None:
+    """1.99.8 is below the first firmware with `snap`."""
+    rt4k.firmware = '1.99.8'
+    result = shot.take('output', None, None, 1)
+    assert _code(result) == 'unsupported' and _snaps(rt4k) == []
+
+
+def test_a_unit_already_capturing_is_refused_and_no_capture_is_started(rt4k: FakeRT4K) -> None:
+    """State 2 at the start: nothing but the status is sent."""
+    rt4k.faults.snap.busy = True
+    result = shot.take('output', None, None, 1)
+    assert _code(result) == 'refused' and 'already running' in (result.error or {})['message']
+    assert _snaps(rt4k) == ['snap']
+
+
+def test_lost_rows_are_a_protocol_error_that_says_where_the_capture_is(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """A capture with lost rows is not fetched, and the operator is told where it is."""
+    rt4k.faults.snap.lost = 3
+    result = shot.take('output', str(tmp_path / 'out.png'), None, 1)
+    assert _code(result) == 'protocol' and '3 rows' in (result.error or {})['message']
+    assert result.data['path'] == '/screenshots/snap 0.png' and 'snap 0.png' in (result.error or {})['message']
+    assert not _gets(rt4k) and not (tmp_path / 'out.png').exists()
+
+
+def test_a_capture_that_never_ends_is_given_up_on_at_the_deadline(
+    rt4k: FakeRT4K, clock: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The clock reaching SNAP_MAX_S, polled every 2 s, is a protocol error; the limit is shortened to keep this quick."""
+    monkeypatch.setattr(shot, 'SNAP_MAX_S', 60)
+    rt4k.faults.snap.polls = 10**9
+    result = shot.take('output', None, None, 1)
+    assert _code(result) == 'protocol' and 'still running after 60 s' in (result.error or {})['message']
+    assert 60 <= clock.now[0] < 70
+    assert 20 < len(_snaps(rt4k)) < 35
+
+
+_garbled: dict[str, tuple[str, list[str]]] = {
+    'a_status_without_its_numbers': ('snap', ['[COM] snap state x row 0 lost 0']),
+    'a_status_that_is_something_else': ('snap', ['[COM] hello']),
+    'no_name': ('snap 2', ['[COM] snap: 8x6']),
+    'a_garbled_size': ('snap 2', ['[COM] snap: snap 0.png 8xsix']),
+    'a_name_that_is_not_a_screenshot': ('snap 2', ['[COM] snap: ../x 8x6']),
+    'a_name_that_is_not_a_picture': ('snap 2', ['[COM] snap: snap 0.txt 8x6']),
+}
+
+
+@pytest.mark.parametrize('case', _garbled.values(), ids=list(_garbled))
+def test_an_answer_that_cannot_be_read_is_a_protocol_error(rt4k: FakeRT4K, case: tuple[str, list[str]]) -> None:
+    """A garbled number is dropped by the parser, and a dropped key is never read as idle or as done."""
+    rt4k.replies[case[0]] = case[1]
+    assert _code(shot.take('output', None, None, 1)) == 'protocol'
+
+
+def test_a_refusal_of_snap_is_refused(rt4k: FakeRT4K) -> None:
+    """The unit's `Bad Command` is a refusal."""
+    rt4k.replies['snap 2'] = ['[COM] Bad Command: snap 2']
+    assert _code(shot.take('output', None, None, 1)) == 'refused'
+
+
+def test_a_failure_after_the_capture_says_where_it_is_and_saves_nothing(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """The fetch fails: the capture stays on the card, the file is not made, and the message names the capture."""
+    rt4k.faults.claim_total = 7
+    target = tmp_path / 'out.png'
+    result = shot.take('output', str(target), None, 1)
+    assert _code(result) == 'protocol' and result.data['path'] == '/screenshots/snap 0.png'
+    assert '/screenshots/snap 0.png' in (result.error or {})['message']
+    assert not target.exists() and '/screenshots/snap 0.png' in rt4k.files
+
+
+def test_a_file_that_cannot_be_written_is_io_and_the_capture_stays(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The write fails after the fetch: `io`, with the capture still on the card and said to be."""
+
+    def full(_path: str, _content: bytes) -> None:
+        raise OSError('disk full')
+
+    monkeypatch.setattr(api, 'save', full)
+    result = shot.take('output', str(tmp_path / 'out.png'), None, 1)
+    assert _code(result) == 'io' and 'disk full' in (result.error or {})['message']
+    assert '/screenshots/snap 0.png' in (result.error or {})['message'] and '/screenshots/snap 0.png' in rt4k.files
+
+
+_never_opened: dict[str, tuple[str, Optional[str], Any, int]] = {
+    'a_source_that_is_neither': ('menu', None, None, 1),
+    'rows_without_a_file': ('output', None, (0, 2), 1),
+    'a_step_without_a_file': ('output', None, None, 2),
+    'a_missing_folder': ('output', 'NO/out.png', None, 1),
+    'a_step_too_large': ('output', 'OUT', None, 17),
+    'a_step_of_zero': ('output', 'OUT', None, 0),
+    'reversed_rows': ('output', 'OUT', (5, 1), 1),
+}
+
+
+@pytest.mark.parametrize('case', _never_opened.values(), ids=list(_never_opened))
+def test_an_argument_that_is_not_allowed_never_opens_the_port_for_a_capture(
+    rt4k: FakeRT4K, tmp_path: Path, case: tuple[str, Optional[str], Any, int]
+) -> None:
+    """Source, file, rows and step are all checked first."""
+    source, out, rows, step = case
+    out = None if out is None else out.replace('NO', str(tmp_path / 'no')).replace('OUT', str(tmp_path / 'out.png'))
+    assert _code(shot.take(source, out, rows, step)) == 'invalid_argument'
+    assert rt4k.written == b''
+
+
+def test_the_real_clock_and_wait_are_the_monotonic_clock_and_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the tests replace is `time.monotonic` and `time.sleep`."""
+    before = time.monotonic()
+    assert before <= _real_now() <= time.monotonic()
+    waited: list[float] = []
+    monkeypatch.setattr(time, 'sleep', waited.append)
+    _real_sleep(2.0)
+    assert waited == [2.0]
