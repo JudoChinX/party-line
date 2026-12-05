@@ -110,6 +110,19 @@ class Reply:
     ready: dict[str, str] = field(default_factory=dict)
 
 
+@dataclass
+class Ranged:
+    """What several ranges of a file came to.
+
+    Attributes:
+        parts: The bytes of each range, in the order they were asked for.
+        total: The file's size as the unit wrote it; empty if nothing was read.
+    """
+
+    parts: list[bytes]
+    total: str
+
+
 class _Receiver:
     """The receiving end of one acknowledged window: what has arrived and what is owed to the unit."""
 
@@ -718,6 +731,46 @@ class Session:
             return Reply([])
         ready, data = self._transfer(lambda: self._ranged(command, path, offset, length))
         return Reply([], data, ready)
+
+    def fetch_ranges(self, command: commands.Command, path: str, ranges: list[tuple[int, int]]) -> Ranged:
+        """Read several ranges of a file from the card, all inside one stay at TRANSFER_BAUD.
+
+        Every range is read as `fetch` reads one (windows of WINDOW bytes, each retried, checked and acknowledged),
+        but the speed is switched up once and back once, not once for each range. Ranges are read in the order
+        given and need not be adjacent or in order; none is merged with another.
+
+        Args:
+            command: The row to send; its kind must be KIND_RANGED.
+            path: The file, as the row's validation accepts it.
+            ranges: Each range's offset and length in bytes. A range of length 0 reads nothing.
+
+        Returns:
+            The bytes of each range, and `total`, the file's size as the unit wrote it, which every range must agree on.
+
+        Raises:
+            commands.ValidationError: If the path or any range is not safe to send; nothing is sent.
+            ValueError: If the command is not a ranged read.
+            MissingError: If the unit says the file is not there.
+            NoReplyError: If the unit says nothing.
+            RefusedError: If the unit refuses.
+            SessionError: If a transfer fails, or two ranges report different sizes for the file.
+        """
+        for offset, length in ranges:
+            command.render(path, offset=offset, length=length)
+            if offset + length > commands.MAX_FIELD_NUMBER:
+                raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+        if command.kind != commands.KIND_RANGED:
+            raise ValueError(f'{command.name} is not a ranged read')
+        wanted = [(offset, length) for offset, length in ranges if length > 0]
+        if not wanted:
+            return Ranged([b''] * len(ranges), '')
+        found = self._transfer(lambda: [self._ranged(command, path, offset, length) for offset, length in wanted])
+        if len({ready['total'] for ready, _ in found}) != 1:
+            raise SessionError(
+                f'the unit gave different sizes for {path} in one read: {[ready["total"] for ready, _ in found]}'
+            )
+        parts = iter(data for _, data in found)
+        return Ranged([next(parts) if length > 0 else b'' for _, length in ranges], found[0][0]['total'])
 
     def send(
         self, command: commands.Command, value: Optional[str] = None, first: float = REPLY_FIRST_S, **fields: object
