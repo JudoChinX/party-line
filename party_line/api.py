@@ -6,6 +6,7 @@ so the command line and any other program share one path. `Result.to_json` is ex
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import stat
@@ -62,8 +63,10 @@ class Result:
         error: None, or {'code': ..., 'message': ...}.
         warning: Something the caller should know that did not fail the command, such as a port that is
             not under its udev name. Not part of the JSON.
-        content: The bytes of a download. Not part of the JSON, which has them in `data` as base64.
+        content: The bytes of a download. Not part of `data`; the JSON has them as `data.content_base64`.
         schema: The version of this shape.
+        inline: Whether the JSON carries `content`, as `data.content_base64`, made only when the JSON is. True for a
+            whole download, until the caller has saved the bytes elsewhere and cleared it.
     """
 
     command: str
@@ -74,18 +77,25 @@ class Result:
     warning: Optional[str] = None
     content: bytes = b''
     schema: int = SCHEMA
+    inline: bool = False
 
     def to_json(self) -> str:
         """The text `rt4k --json` prints.
 
         Returns:
-            One JSON object on one line, with the fields schema, command, ok, data, raw and error.
+            One JSON object on one line, with the fields schema, command, ok, data, raw and error. A download's
+            `data` ends with `content_base64`, built here and nowhere else.
         """
+        data = (
+            {**self.data, 'content_base64': base64.b64encode(self.content).decode('ascii')}
+            if self.inline
+            else self.data
+        )
         return json.dumps({
             'schema': self.schema,
             'command': self.command,
             'ok': self.ok,
-            'data': self.data,
+            'data': data,
             'raw': self.raw,
             'error': self.error,
         })
@@ -108,7 +118,7 @@ def _answer(
         data[command.echo] = value
     if command.name == 'struct':
         data['known_layout'] = any(firmware.layout_for(link.firmware, line) is not None for line in reply.lines)
-    return Result(command.name, True, data, reply.lines, content=reply.content)
+    return Result(command.name, True, data, reply.lines, content=reply.content, inline=command.name == 'get')
 
 
 def _busy(name: str) -> Result:

@@ -50,7 +50,7 @@ _data_cases: dict[str, dict[str, Any]] = {
     'load': {'args': ['load', 'DV1/MENU.rt4'], 'types': {'profile': str}},
     'wake': {'args': ['wake'], 'types': {}},
     'osd': {'args': ['osd'], 'types': {'rows': list}},
-    'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str, 'content_base64': str}},
+    'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str}},
 }
 
 
@@ -69,7 +69,9 @@ def test_every_command_gives_data_of_its_documented_types(
     result = api.run(*args)
     assert (result.ok, result.error) == (True, None)
     assert {key: type(value) for key, value in result.data.items()} == types
-    assert json.loads(result.to_json())['data'] == result.data
+    shown = json.loads(result.to_json())['data']
+    shown.pop('content_base64', None)
+    assert shown == result.data
     assert port.lock_holder() is None
     assert not os.path.exists(port.LOCK)
 
@@ -85,6 +87,8 @@ def test_to_json_is_one_line_of_the_documented_fields_in_order(rt4k: FakeRT4K) -
     assert (parsed['schema'], parsed['command'], parsed['ok'], parsed['error']) == (api.SCHEMA, 'get', True, None)
     assert parsed['data']['size'] == 3
     assert result.content == b'abc'
+    assert list(parsed['data']) == ['size', 'sha256', 'content_base64']
+    assert parsed['data']['content_base64'] == 'YWJj' and 'content_base64' not in result.data
     assert 'warning' not in parsed
 
 

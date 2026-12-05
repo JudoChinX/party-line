@@ -312,6 +312,29 @@ def test_a_file_in_json_is_base64(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[
     assert (base64.b64decode(data['content_base64']), data['size']) == (b'hello', 5)
 
 
+def test_the_bytes_are_encoded_only_for_the_json_that_carries_them(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Saving with -o, or writing raw to stdout, never builds the base64 text; `--json` without -o builds it once."""
+    built: list[int] = []
+    real = base64.b64encode
+
+    def spy(data: bytes) -> bytes:
+        built.append(len(data))
+        return real(data)
+
+    monkeypatch.setattr(base64, 'b64encode', spy)
+    rt4k.files[MENU] = b'hello'
+    assert cli.main(['get', MENU, '-o', str(folder / 'out.bin')]) == 0
+    assert cli.main(['--json', 'get', MENU, '-o', str(folder / 'again.bin')]) == 0
+    assert cli.main(['get', MENU]) == 0
+    assert not built
+    capsys.readouterr()
+    assert cli.main(['--json', 'get', MENU]) == 0
+    assert built == [5]
+    assert json.loads(capsys.readouterr().out)['data']['content_base64'] == 'aGVsbG8='
+
+
 def test_a_warning_goes_to_stderr(
     rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

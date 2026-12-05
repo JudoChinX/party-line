@@ -514,11 +514,10 @@ def test_osd_has_at_most_256_rows() -> None:
 
 
 def test_parse_file() -> None:
-    """Test get's data describes the bytes: size, SHA-256 and base64."""
+    """Test get's data describes the bytes: size and SHA-256; the base64 is made only for the JSON."""
     assert commands.BY_NAME['get'].parse(b'hi', {}) == {
         'size': 2,
         'sha256': '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
-        'content_base64': 'aGk=',
     }
 
 

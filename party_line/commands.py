@@ -8,7 +8,6 @@ command.
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import re
 from dataclasses import dataclass
@@ -129,13 +128,9 @@ def parse_file(data: bytes, _ready: dict[str, str]) -> Data:
         _ready: The ready line's fields; unused.
 
     Returns:
-        size, sha256 (hex) and content_base64.
+        size and sha256 (hex). The bytes themselves stay on the Result; base64 is made only for JSON.
     """
-    return {
-        'size': len(data),
-        'sha256': hashlib.sha256(data).hexdigest(),
-        'content_base64': base64.b64encode(data).decode('ascii'),
-    }
+    return {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
 
 
 def parse_input(lines: list[str]) -> Data:
