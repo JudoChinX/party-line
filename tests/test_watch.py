@@ -31,7 +31,7 @@ def logged() -> list[str]:
     try:
         with open(watch.LOG, encoding='utf-8') as handle:
             return [line.split(' ', 1)[1].rstrip('\n') for line in handle]
-    except FileNotFoundError:
+    except OSError:
         return []
 
 
@@ -118,6 +118,18 @@ def test_a_log_that_cannot_be_written_is_carried_on_without(paths: Path) -> None
     """A file where the log's folder should be does not stop the map loading."""
     (paths / 'party-line').write_text('in the way', encoding='ascii')
     assert not watch.load_map(str(paths / 'nope.ini'))
+
+
+def test_a_watcher_with_an_unwritable_log_still_loads(rt4k: FakeRT4K, paths: Path) -> None:
+    """The log is for the person; the loop does its work whether or not it can be written."""
+    (paths / 'party-line').write_text('in the way', encoding='ascii')
+    accepts(rt4k, 'DV1/SNES.rt4', 'DV1/NES.rt4')
+    write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
+    set_core('SNES')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('NES'))
+    assert loads(rt4k) == ['prof load DV1/SNES.rt4', 'prof load DV1/NES.rt4']
+    assert not logged()
 
 
 class Stop(Exception):
@@ -268,8 +280,8 @@ def test_a_core_file_that_comes_and_goes_changes_nothing(rt4k: FakeRT4K) -> None
     assert logged() == ['SNES -> DV1/SNES.rt4: ok', 'NES -> DV1/NES.rt4: ok']
 
 
-def test_an_unreadable_core_file_is_logged_once_per_occurrence(paths: Path) -> None:
-    """A core file that cannot be read is one line, however many polls it lasts, and the loop goes on."""
+def test_an_unreadable_core_file_is_logged_once_per_occurrence() -> None:
+    """A core file that cannot be read is one line however many polls it lasts; a second failure is a second line."""
     write_map(b'[cores]\nSNES = DV1/SNES.rt4\n')
     os.mkdir(watch.CORENAME)
     polls = [0]
@@ -278,14 +290,17 @@ def test_an_unreadable_core_file_is_logged_once_per_occurrence(paths: Path) -> N
         polls[0] += 1
         if polls[0] == 3:
             os.rmdir(watch.CORENAME)
+            set_core('SNES')
+        if polls[0] == 4:
+            os.unlink(watch.CORENAME)
             os.mkdir(watch.CORENAME)
-        if polls[0] == 6:
+        if polls[0] == 7:
             raise Stop
 
     with pytest.raises(Stop):
         watch.run(sleep=sleep)
-    assert [line.split(':')[0] for line in logged()] == ['corename']
-    assert paths
+    assert len([line for line in logged() if line.startswith('corename: ')]) == 2
+    assert any(line.startswith('SNES -> DV1/SNES.rt4: ') for line in logged())
 
 
 def test_a_missing_map_does_not_stop_the_loop() -> None:
