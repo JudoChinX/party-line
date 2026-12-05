@@ -37,6 +37,7 @@ PAIRS='# >>> party-line: udev >>>|# <<< party-line: udev <<<
 TMP1="$STARTUP.party-line-tmp1.$$"
 TMP2="$STARTUP.party-line-tmp2.$$"
 TMP3="$STARTUP.party-line-tmp3.$$"
+TMP4="$STARTUP.party-line-tmp4.$$"
 WITH_WATCHER=0
 UNINSTALL=0
 
@@ -85,20 +86,48 @@ block_script() {
             if (closes[line] != cur) refuse(NR, "a closing marker for another block than the one opened at line " start "; fix it by hand first")
             print start "," NR "d"
             cur = 0
+            last = NR
         }
         END {
             if (bad) exit 1
             if (cur) refuse(start, "a block that is never closed; fix it by hand first")
+            if (last == NR) print "tail"
         }' "$1"
 }
 
-# Write FILE without any block this installer writes or v1 wrote to DEST.
+# True if FILE is not empty and its last byte is not a newline.
+lacks_newline() {
+    [ -s "$1" ] && [ -n "$(tail -c 1 "$1")" ]
+}
+
+# Drop the final newline of FILE, if it ends in one.
+drop_newline() {
+    if [ -s "$1" ] && [ -z "$(tail -c 1 "$1")" ]; then
+        head -c "$(($(wc -c <"$1") - 1))" "$1" >"$TMP4"
+        mv "$TMP4" "$1"
+    fi
+}
+
+# Write FILE without any block this installer writes or v1 wrote to DEST. A
+# block at the very end of a file whose last line had no newline was written
+# without one, so that the line before it keeps the newline it never had:
+# stripping gives the original bytes back.
 strip_into() {
     script="$(block_script "$1")" || exit 1
+    ends_file=0
+    case "$script" in
+        *tail)
+            ends_file=1
+            script="${script%tail}"
+            ;;
+    esac
     if [ -n "$script" ]; then
         sed "$script" "$1" >"$2"
     else
         cat "$1" >"$2"
+    fi
+    if [ "$ends_file" -eq 1 ] && lacks_newline "$1"; then
+        drop_newline "$2"
     fi
 }
 
@@ -166,10 +195,14 @@ install_files() {
 
 # Build the whole new user-startup.sh in TMP1; nothing else is touched.
 build_startup() {
+    lacks=0
     if [ -f "$STARTUP" ]; then
         strip_into "$STARTUP" "$TMP2"
     else
         printf '#!/bin/sh\n' >"$TMP2"
+    fi
+    if lacks_newline "$TMP2"; then
+        lacks=1
     fi
     if head -n 1 "$TMP2" | grep -q '^#!'; then
         printf '%s\n' "$(head -n 1 "$TMP2")" >"$TMP1"
@@ -182,6 +215,12 @@ build_startup() {
         # A last line without its newline would swallow the opening marker.
         [ -z "$(tail -c 1 "$TMP1")" ] || printf '\n' >>"$TMP1"
         cat "$HERE/mister/user-startup.watch.sh" >>"$TMP1"
+    fi
+    # Our block now ends the file: it gives up the newline the user's last line lacked.
+    if [ "$lacks" -eq 1 ]; then
+        case "$(tail -n 1 "$TMP1")" in
+            "# <<< party-line: "*) drop_newline "$TMP1" ;;
+        esac
     fi
 }
 
@@ -211,7 +250,7 @@ for arg in "$@"; do
 done
 [ "$UNINSTALL" -eq 0 ] || [ "$WITH_WATCHER" -eq 0 ] || usage
 
-trap 'rm -f "$TMP1" "$TMP2" "$TMP3"' EXIT
+trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4"' EXIT
 trap 'exit 1' HUP INT TERM
 
 if [ "$UNINSTALL" -eq 1 ]; then
