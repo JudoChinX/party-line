@@ -201,7 +201,7 @@ The package pokes at most 64 bytes at a time, in lower-case hex, and reads a rep
 contiguous from the offset asked for and number at most 64.
 
 A write is allowed only when the firmware **and** the unit's `struct` line equal a layout the package has measured,
-exactly. There is one today: firmware `1.99.21` with `struct size=22876 poke_limit=22504 pad0=9696 ver=109`. On any
+exactly. There are two today, firmware `1.99.21` and firmware `1.99.26`, each with `struct size=22876 poke_limit=22504 pad0=9696 ver=109` (the same line). On any
 other the setting commands answer `unsupported` and send nothing but the connection's own lines (`\r\n`, `ver`, the `baud` handshake) and `struct`. The sequence is `struct`;
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.

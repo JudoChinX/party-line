@@ -110,6 +110,17 @@ def test_an_unlabelled_stored_value_is_named_not_guessed(rt4k: FakeRT4K) -> None
     assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'unknown(200)'}}
 
 
+@pytest.mark.parametrize('version', [row.firmware for row in firmware.LAYOUTS], ids=lambda text: text)
+def test_a_read_and_a_write_work_on_every_firmware_with_a_measured_layout(rt4k: FakeRT4K, version: str) -> None:
+    """Each firmware in the table reads and writes; the table is the two measured, 1.99.21 and 1.99.26."""
+    assert [row.firmware for row in firmware.LAYOUTS] == ['1.99.21', '1.99.26']
+    rt4k.firmware = version
+    _store(rt4k, BEZEL, 5)
+    assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'PVM'}}
+    result = settings.write([(BEZEL, 'classic')], 1.0)
+    assert (result.ok, result.data) == (True, {'settings': {BEZEL: 'Classic'}})
+
+
 _unknown_layouts = {
     'a_struct_line_that_moved': {'struct': [STRUCT_MOVED], 'firmware': '1.99.21'},
     'another_firmware': {'struct': [STRUCT], 'firmware': '1.99.22'},

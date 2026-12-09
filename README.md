@@ -111,7 +111,7 @@ not keep is `verify_failed`.
 switch that loads a profile, discarded it. That is not confirmed on 1.99.21. Nothing here is meant to save
 settings to the unit.
 
-Settings work only where the package knows the layout of the unit's settings block, and that is firmware 1.99.21 today.
+Settings work only where the package knows the layout of the unit's settings block, and that is firmware 1.99.21 and 1.99.26 today.
 On any other firmware, `set` says `unsupported` and sends nothing to the block.
 
 ## Screenshots
@@ -168,7 +168,7 @@ next core change. The map is read when the watcher starts; restart it after an e
 | | |
 |---|---|
 | RT4K | **One RT4K Pro, firmware 1.99.21.** |
-| Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, one today. |
+| Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, two today (1.99.21 and 1.99.26). |
 | Not yet confirmed | What `snap 1\|2` (the `snap` status line is recorded), `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been confirmed on hardware; nor that each setting's offset names that setting in the unit's menu (checked only offline, against a loaded profile); nor the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed-on-19921). |
 | Experimental | `rt4k set NAME VALUE` (the write; `set list` and `set get` are not experimental) and `rt4k shot ... --rm` have not yet been run on firmware 1.99.21, and `--help` says so. |
 | Waking | Seen on one RT4K Pro on firmware 1.99.26: after `rt4k remote pwr` the unit is asleep and answers nothing to `ver` at any speed; `rt4k wake` then sends a bare line ending and `pwr on` at 2,000,000 baud, and the unit answers `Power On Requested`; about 8 s later `ver` answers again. Awake, `pwr on` is answered `Bad Command: pwr on`. After waking, the unit has loaded its own start-up profile. |

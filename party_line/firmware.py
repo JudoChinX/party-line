@@ -34,7 +34,10 @@ class Layout:
     poke_limit: int
 
 
-LAYOUTS = (Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),)
+LAYOUTS = (
+    Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
+    Layout('1.99.26', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
+)
 
 
 def _at_least(firmware: str, minimum: tuple[int, ...]) -> bool:

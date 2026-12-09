@@ -55,6 +55,7 @@ _gate_cases = {
     'shot_below': {'text': '1.99.8', 'reads': True, 'shot': False},
     'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True},
     'measured': {'text': '1.99.21', 'reads': True, 'shot': True},
+    'measured_later': {'text': '1.99.26', 'reads': True, 'shot': True},
     'two_parts_at_boundary': {'text': '1.75', 'reads': True, 'shot': False},
     'two_parts_below_shot': {'text': '1.99', 'reads': True, 'shot': False},
     'four_parts_past_shot': {'text': '1.99.9.1', 'reads': True, 'shot': True},
@@ -67,6 +68,10 @@ _MEASURED = 'struct size=22876 poke_limit=22504 pad0=9696 ver=109'
 
 _layout_cases = {
     'measured': {'firmware': '1.99.21', 'line': _MEASURED, 'matches': True},
+    'measured_later': {'firmware': '1.99.26', 'line': _MEASURED, 'matches': True},
+    'between_the_two': {'firmware': '1.99.22', 'line': _MEASURED, 'matches': False},
+    'later_than_both': {'firmware': '1.99.27', 'line': _MEASURED, 'matches': False},
+    'later_other_pad': {'firmware': '1.99.26', 'line': _MEASURED.replace('pad0=9696', 'pad0=9692'), 'matches': False},
     'other_pad': {'firmware': '1.99.21', 'line': _MEASURED.replace('pad0=9696', 'pad0=9692'), 'matches': False},
     'other_firmware': {'firmware': '1.99.19', 'line': _MEASURED, 'matches': False},
     'newer_firmware': {'firmware': '1.99.22', 'line': _MEASURED, 'matches': False},
@@ -107,7 +112,15 @@ def test_layout_for(case: dict) -> None:
     layout = firmware.layout_for(case['firmware'], case['line'])
     assert (layout is not None) is case['matches']
     if case['matches']:
-        assert layout == firmware.LAYOUTS[0]
+        assert layout == next(row for row in firmware.LAYOUTS if row.firmware == case['firmware'])
+
+
+def test_the_table_holds_the_two_measured_layouts() -> None:
+    """1.99.21 and 1.99.26 printed the same `struct` line, and each has its own row."""
+    assert [(row.firmware, row.struct) for row in firmware.LAYOUTS] == [
+        ('1.99.21', _MEASURED),
+        ('1.99.26', _MEASURED),
+    ]
 
 
 @pytest.mark.parametrize('layout', firmware.LAYOUTS, ids=[row.firmware for row in firmware.LAYOUTS])
