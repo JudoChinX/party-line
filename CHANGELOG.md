@@ -6,7 +6,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 0.1.0 and 0.2.0 label the history in git, 0.1.0 for the first import and 0.2.0 for the version `pyproject.toml` has
 carried since 2026-09-28.
 
-## [0.3.0] - unreleased
+## [0.3.0] - 2026-12-09
 
 A rewrite as a Python package, `party_line`, run on the MiSTer as `rt4k`. It sends
 the unit a short fixed list of commands, checks every reply, and keeps one process on the serial port at a time.

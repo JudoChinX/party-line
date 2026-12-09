@@ -66,7 +66,7 @@ defend against a local attacker. What it does defend against is **mistakes and m
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
 second USB device that presents the FT232R's USB id (it would be sent the probe, a bare line ending and `ver` at up to three speeds, and nothing else unless it answers like
-an RT4K, except that one that stays silent to `ver` would be sent a single `pwr on` by `rt4k wake` only; see [the udev rule](#the-udev-rule)); two tools that both ignore the lock.
+an RT4K, except that one that does not answer `ver` as an RT4K does would be sent a single `pwr on` by `rt4k wake` only; see [the udev rule](#the-udev-rule)); two tools that both ignore the lock.
 
 ## Architecture
 
@@ -196,7 +196,7 @@ that starts a process or reads the environment (`system`, `popen`, `exec*`, `spa
 `putenv`, `unsetenv`), however `os` is imported or aliased. The scan reads names and attribute syntax; an attribute looked up by name at run
 time (`getattr`) would not be caught.
 - `test_no_module_imports_or_calls_what_the_audit_forbids` walks every module's syntax tree, and that of the
-  three-line launcher `mister/rt4k.py`, which imports only `sys` and `party_line.cli`.
+  short launcher `mister/rt4k.py`, which imports only `sys` and `party_line.cli`.
 - `test_the_checker_finds_what_it_forbids` and `test_the_checker_passes_what_is_allowed` show that the walk fails on
   each forbidden thing, and passes the look-alikes (`re.compile`, `os.replace`).
 - `bandit -r party_line/ -lll` runs in CI as well.
@@ -356,7 +356,7 @@ alone; see [zaparoo.md](zaparoo.md). **Its limit:** it matches FTDI's generic FT
 RT4K. A second FT232R on the MiSTer (another serial adapter) would match too, and the two would fight over the name
 `/dev/rt4k-serial`; the one that appears later replaces the other's node. The package then finds the unit by the id and the node's device
 numbers, so it may open the wrong FT232R; it sends that device `\r\n` and `ver`, and sends nothing more unless the
-device answers `ver` as an RT4K does (`rt4k wake` alone sends a device that stays silent to `ver` one `pwr on`). If a second FT232R is needed, the rule has to be narrowed by hand (for
+device answers `ver` as an RT4K does (`rt4k wake` alone sends a device that does not answer `ver` as an RT4K does one `pwr on`). If a second FT232R is needed, the rule has to be narrowed by hand (for
 example with the device's serial number) before it is used.
 
 ## Firmware
@@ -367,7 +367,7 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot` is `unsupported`, and so is `set`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `set` is `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Tube Shape and Bezel Style were checked against the unit's own menu, and all 45 rows decode identically from the live block and from a loaded profile. |
+| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and all 45 rows decode identically from the live block and from a loaded profile. |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
@@ -430,24 +430,24 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 ## File sizes
 
 Re-measured at the last commit before the first release. `Lines` is `wc -l party_line/*.py`; `Statements` is the `Stmts` column of
-`pytest --cov-report=term` on Python 3.13 (1,879 in all on 3.9). Every statement is covered.
+`pytest --cov-report=term` on Python 3.13 (1,928 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
 | `__init__.py` | 1 | 0 |
 | `__main__.py` | 10 | 5 |
-| `api.py` | 361 | 164 |
-| `catalog.py` | 539 | 94 |
-| `cli.py` | 270 | 155 |
-| `commands.py` | 559 | 195 |
-| `firmware.py` | 76 | 30 |
+| `api.py` | 381 | 176 |
+| `catalog.py` | 545 | 94 |
+| `cli.py` | 269 | 155 |
+| `commands.py` | 577 | 197 |
+| `firmware.py` | 79 | 30 |
 | `port.py` | 354 | 175 |
 | `rtl1.py` | 142 | 58 |
-| `session.py` | 948 | 477 |
+| `session.py` | 1,027 | 512 |
 | `settings.py` | 382 | 177 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **4,395** | **1,880** |
+| **Total** | **4,520** | **1,929** |
 
 ## Verification
 

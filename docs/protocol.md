@@ -31,7 +31,7 @@ reply was not recorded there, this page says so; the list is at the end,
 - A reply is lines ended by `\n`. Each begins with `[COM] ` or `[MCU] `; the package strips either, and any
   trailing spaces and `\r`.
 - A line the unit does not know comes back as `Bad Command: <the text>` (as the earlier notes recorded it on firmware
-  1.75.0 to 1.86.0; not recorded on 1.99.21).
+  1.75.0 to 1.86.0, and seen again for `pwr on` on 1.99.26).
 - The package holds one descriptor for the whole conversation and never toggles DTR.
 
 ## Speed
@@ -69,9 +69,10 @@ answered `Bad Command: pwr on`. **Waking makes the unit load its own start-up pr
 before it slept**, so load the profile you want afterwards.
 
 Every command connects first, and connecting needs `ver` to be answered, so a sleeping unit would be `no_reply` to
-all of them. `wake` alone does not stop there: with the port found and opened and the probe answered by no speed,
-it sets 2,000,000 baud, sends a bare line ending and `pwr on` (and nothing else), and waits 2 s for a reply line.
-`Power On Requested` or `Bad Command: pwr on` is success; no reply is the probe's own `no_reply`; any other line is `refused`. When the probe is answered, `wake` is an
+all of them. `wake` alone does not stop there: with the port found and opened and no speed answering the probe `ver`
+as an RT4K does, it sets 2,000,000 baud, sends a bare line ending and `pwr on` (and nothing else), and waits 2 s for
+a reply line. `Power On Requested` or `Bad Command: pwr on` is success; no reply is the probe's own `no_reply`; any
+other line is `refused`. When the probe is answered, `wake` is an
 ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
@@ -178,7 +179,7 @@ is over 64 MiB is refused before any data is taken, with an abort. A window must
 have the length it says, and it may not be empty before the end of the range, nor shorter than one frame (2,048 bytes) unless it is the last
 of the range (a unit that caps its windows below 262,144 bytes but not below 2,048 still works). A range is read in at
 most ceil(length / 2,048) + 1 windows. A file that is not there is answered
-`get err: cannot open <path>` (not recorded on 1.99.21).
+`get err: cannot open <path>` (seen on 1.99.26).
 
 Why windows. A transfer that stalls or arrives damaged would otherwise cost the whole file: with windows the
 package aborts only the window, asks for it again, and tries up to 4 times before giving up. Each window is also
@@ -260,6 +261,10 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   base 50, menu step 5; Bezel Reflection base 70, step 1; the convergences 0.001 per stored unit, the menu moving
   0.01 per step; Breathing 1.0 + raw * 0.1; Bezel Zoom step 1. These rows are still read-only where their range is not
   known.
+- With this package installed on the MiSTer: `rt4k wake` on the sleeping unit returned ok with `woken` true and
+  `Power On Requested`, and `ver` answered 12 s later. `rt4k set advanced.crt_effects.tube.shape Cylindrical` printed
+  `... = Cylindrical`, `set get` read it back, the unit's own menu showed Cylindrical, and `load` put it back to Flat.
+  `shot input -o FILE --rm --step 4` worked and removed its capture.
 - `snap 2` took a capture (`/screenshots/snap 1.png`, 24,896,239 bytes) in about 97 s. `rt4k shot input -o FILE --rm`
   worked end to end: `snap 1` took `/screenshots/snap 2.png` (1920x1080), the whole file, 6,227,343 bytes, was fetched in
   about 3 minutes including the capture, and `rm` of that path, which holds a space, was accepted (`rm ok`); the
@@ -276,6 +281,7 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - The remote keys other than `menu`, `down` and `pwr`.
+- That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
   are tested only against a fake card and through stub tools.
