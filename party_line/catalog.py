@@ -1,7 +1,9 @@
 """The unit's named settings and how each is stored in its live settings block.
 
-Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21, and on firmware 1.99.26
-checked again: Tube Shape and Bezel Style against the unit's own menu, and every row against a loaded profile. Its
+Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21. On firmware 1.99.26 fourteen rows of the Advanced
+CRT Effects page (Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow, Horizontal Bow, Bezel Reflection,
+H. and V. Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and Encoding) were checked against the unit's
+own menu, which found and corrected one scale (Bezel Brightness); the other rows were checked against a loaded profile only. Its
 offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and scale
 are what the unit's menu shows for the stored number. Values are little-endian.
 """
@@ -110,6 +112,7 @@ SETTINGS = (
         9658,
         'i16',
         base=50.0,
+        step=5.0,
         desc='Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only)',
     ),
     Setting(
@@ -127,6 +130,7 @@ SETTINGS = (
         'i16',
         scale=0.001,
         unit='px',
+        step=0.01,
         desc='Advanced -> Advanced CRT Effects -> H. Convergence',
     ),
     Setting(
@@ -135,6 +139,7 @@ SETTINGS = (
         'i16',
         scale=0.001,
         unit='line',
+        step=0.01,
         desc='Advanced -> Advanced CRT Effects -> V. Convergence',
     ),
     Setting(
@@ -214,8 +219,8 @@ SETTINGS = (
         9677,
         'i8',
         base=40.0,
-        scale=5.0,
         unit='%',
+        step=5.0,
         desc='Advanced -> Advanced CRT Effects -> Bezel Brightness',
     ),
     Setting(

@@ -62,6 +62,10 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
   the next command is written; a unit that never sends it costs one wait of 1 s for the connection. A leftover one is
   also skipped where the reply to the next command is read. Seen on an RT4K Pro on firmware 1.99.21 and 1.99.26.
 
+- Bezel Brightness was shown five times too coarse: the unit's menu steps it 40 % to 45 % when the stored byte goes 0 to
+  5, so it is 40 plus the stored value, in steps of 5 (seen on firmware 1.99.26). `set list` now gives the step the menu
+  moves in for it, for Horizontal Bow (5) and for the two convergences (0.01).
+
 ### Removed
 
 - The standalone scripts of the earlier version: the serial client (`rt4k-serial.py`), the deploy tool that pushed

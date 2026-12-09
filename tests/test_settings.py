@@ -71,18 +71,31 @@ def test_the_listing_of_a_choice_has_its_labels_and_no_range() -> None:
 
 def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
     """A number whose range the catalog does not know lists its unit and description, no values, range or step, and is read-only."""
-    entry = settings.listing().data['settings']['advanced.crt_effects.tube.h_convergence']
+    entry = settings.listing().data['settings']['advanced.crt_effects.glass.breathing']
     assert entry == {
         'values': None,
         'minimum': None,
         'maximum': None,
         'step': None,
-        'unit': 'px',
+        'unit': '%',
         'desc': entry['desc'],
         'writable': False,
     }
-    line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.tube.h_convergence'))
+    line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.glass.breathing'))
     assert '[range not known]' in line and line.endswith('(read-only)')
+
+
+def test_the_listing_gives_the_step_the_menu_moves_in_for_a_number_whose_range_is_not_known() -> None:
+    """Seen on firmware 1.99.26: Bezel Brightness and Horizontal Bow move 5 at a time, the convergences 0.01."""
+    shown = settings.listing().data['settings']
+    steps = {
+        name: shown[f'advanced.crt_effects.{name}']['step'] for name in ('bezel.brightness', 'tube.horizontal_bow')
+    }
+    steps.update({
+        name: shown[f'advanced.crt_effects.tube.{name}']['step'] for name in ('h_convergence', 'v_convergence')
+    })
+    assert steps == {'bezel.brightness': 5.0, 'tube.horizontal_bow': 5.0, 'h_convergence': 0.01, 'v_convergence': 0.01}
+    assert not shown['advanced.crt_effects.bezel.brightness']['writable']
 
 
 def test_a_read_gives_the_settings_values_by_name(rt4k: FakeRT4K) -> None:
