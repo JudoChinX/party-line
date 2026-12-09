@@ -253,6 +253,13 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 - The unit's own menu, stepped one notch at a time with the live block read back after each step, put Tube Shape at live
   offset 0x25b4 (1 = Cylindrical, 2 = Spherical) and Bezel Style at 0x25b5 (1 = Classic, 3 = No Bezel): the catalog's
   offsets and codes. All 45 catalog rows decode identically from the live block and from the loaded profile.
+- The same stepping, with the live block read back after each step, was done for fourteen rows of the Advanced CRT
+  Effects page. Their offsets, widths, bases and scales are the catalog's, except Bezel Brightness: the menu went from
+  40 % to 45 % while the stored byte at live offset 0x25cd went 0 to 5 (and 35 % for 0xFB), so it is `40 + raw`, in steps
+  of 5, not `40 + raw * 5`. Seen: Bezel Style 4 Consumer, 5 PVM and 6 Slim; Vertical Bow base 60, step 1; Horizontal Bow
+  base 50, menu step 5; Bezel Reflection base 70, step 1; the convergences 0.001 per stored unit, the menu moving
+  0.01 per step; Breathing 1.0 + raw * 0.1; Bezel Zoom step 1. These rows are still read-only where their range is not
+  known.
 - `snap 2` took a capture (`/screenshots/snap 1.png`, 24,896,239 bytes) in about 97 s. `rt4k shot input -o FILE --rm`
   worked end to end: `snap 1` took `/screenshots/snap 2.png` (1920x1080), the whole file, 6,227,343 bytes, was fetched in
   about 3 minutes including the capture, and `rm` of that path, which holds a space, was accepted (`rm ok`); the

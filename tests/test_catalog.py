@@ -161,6 +161,8 @@ _decodes: dict[str, tuple[catalog.Setting, bytes, str]] = {
     'a_fraction_that_is_whole': (SMALL, b'\x0a', '2'),
     'a_negative_base': (CROP, b'\x00', '-1'),
     'zero_shown_plainly': (CONVERGENCE, b'\x00\x00', '0'),
+    'bezel_brightness_one_notch': (catalog.lookup('bezel.brightness'), b'\x05', '45'),
+    'bezel_brightness_below_forty': (catalog.lookup('bezel.brightness'), b'\xfb', '35'),
     'a_wide_number': (BIG, (-5).to_bytes(4, 'little', signed=True), '-5'),
 }
 
