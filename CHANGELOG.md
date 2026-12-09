@@ -50,6 +50,14 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 - The `rt4k` wrapper runs a small launcher, `rt4k.py`, installed beside it, which imports the installed package
   whatever folder `rt4k` is run from; nothing in the current directory can shadow it.
 
+### Fixed
+
+- A transfer ends with the unit's `get done` or `osd done` line, which the package did not read. The unit answers no
+  command written before it, so `osd` and `get -o` warned that the unit would not return to 2,000,000 baud and `shot`
+  could be refused as `get done`. The line is now read after every acknowledged window, a bad digest included, before
+  the next command is written; a unit that never sends it costs one wait of 1 s for the connection. A leftover one is
+  also skipped where the reply to the next command is read. Seen on an RT4K Pro on firmware 1.99.21 and 1.99.26.
+
 ### Removed
 
 - The standalone scripts of the earlier version: the serial client (`rt4k-serial.py`), the deploy tool that pushed

@@ -61,7 +61,7 @@ defend against a local attacker. What it does defend against is **mistakes and m
 |---|---|---|
 | `argv` | A script, a launcher or a typo | Every argument is validated before the lock is taken or the port opened, with two exceptions: `--rows` past a capture's height is found after the picture's header is read (for `shot`, after the capture was taken), and a setting past the layout's poke limit, read or written, is found after `struct`. A name that is not on the list is refused by the parser. |
 | The watcher's map file (`dv1-map.ini`) | Edited by hand, on Windows | Read as plain text with no interpolation; a line or a profile path that is not safe is logged and skipped; the loop never exits because of it. |
-| Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format, except the file name the unit reports for a capture, which is checked against a strict pattern before it is used as the path for `get` and `rm`. |
+| Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format, except the file name the unit reports for a capture, which is checked against a strict pattern before it is used as the path for `get` and `rm`. The line that closes a transfer is waited for before the next command is written, 1 s at most and at most 8 lines, and not at all once a window has ended without it; a leftover one is never taken for a reply. |
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
 second USB device that presents the FT232R's USB id (it would be sent the probe, a bare line ending and `ver` at up to three speeds, and nothing else unless it answers like
@@ -425,7 +425,7 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 ## File sizes
 
 Re-measured at the last commit before the first release. `Lines` is `wc -l party_line/*.py`; `Statements` is the `Stmts` column of
-`pytest --cov-report=term` on Python 3.13 (1,848 in all on 3.9). Every statement is covered.
+`pytest --cov-report=term` on Python 3.13 (1,879 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
@@ -438,11 +438,11 @@ Re-measured at the last commit before the first release. `Lines` is `wc -l party
 | `firmware.py` | 76 | 30 |
 | `port.py` | 354 | 175 |
 | `rtl1.py` | 142 | 58 |
-| `session.py` | 888 | 446 |
+| `session.py` | 948 | 477 |
 | `settings.py` | 382 | 177 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **4,335** | **1,849** |
+| **Total** | **4,395** | **1,880** |
 
 ## Verification
 

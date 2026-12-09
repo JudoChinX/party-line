@@ -121,6 +121,21 @@ acknowledged too. The package accepts a frame only if its CRC is right, its nonc
 is the next one and its type is data or response; and it throws the window away if more than 262,144 bytes arrive or
 the digest does not match the data. A nonce that is missing or does not fit in 16 bits makes the transfer unusable.
 
+**The closing line.** After the transfer's last frame the unit prints one text line that names the command and says it
+is done: `[COM] get done` after `get -a ...`, `[COM] osd done` after `osd -a`. It ends both recordings
+(`get-profile.raw` and `osd-acked-1M.raw`, made on firmware 1.99.21) and was seen again on 1.99.26. The unit answers no
+command written before it has printed the line: on 1.99.26 the next `get` of a multi-range read, written at once, was
+answered with `get done` alone, and the `baud` after an `osd` or a one-window `get` went unanswered. So the package, after
+every acknowledged window, **reads lines until it has `<verb> done`, where the verb is the first word of the command it
+sent, before it writes anything else.** That is so for a window whose digest did not match as well: every frame was
+acknowledged, so the line is coming before the retry can be heard. The wait is 1 s at most and 8 lines at most. A unit
+that does not send the line is not an error; once a window has ended without it, the package stops waiting for it for
+the rest of that connection, so that a read in hundreds of ranges pays the wait once. (The recordings hold only what the
+unit sent, so where the line sits relative to the last acknowledgement is not known; the package's fake prints it
+after it.) As a backstop for one that still arrives late, the readers of the ready line of the next window and of the
+answers to `baud` drop a line of exactly the form `<word> done` (one lower-case word, a space, `done`). Any other
+line, a refusal included, is read as before.
+
 `osd -a` returns 2,048 character cells then 2,048 colour bytes: 32 rows of a stride of 64, of which 40 columns
 are shown. The package turns the cells into text rows and ignores the colours.
 
