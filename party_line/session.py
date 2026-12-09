@@ -547,8 +547,8 @@ class Session:
 
         Raises:
             _Retry: If the window failed; the unit has been told to stop.
-            _Mismatch: If every frame was acknowledged and the digest does not agree; the unit has not been told to stop,
-                and still has its closing line to print.
+            _Mismatch: If every frame was acknowledged and the digest does not agree; the unit has not been told
+                to stop, and still has its closing line to print.
             OSError: If the port fails.
         """
         receiver = _Receiver(nonce)
@@ -569,6 +569,7 @@ class Session:
                     if receiver.digest is None:
                         self._write(receiver.accept(frame))
                 pending = b''
+            self._buffer, self._pos = decoder.rest, 0
         except BaseException as error:
             # Whatever ends the window, Ctrl-C included, the unit is told to stop sending; a broken port is not tried.
             if not isinstance(error, OSError):

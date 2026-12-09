@@ -86,6 +86,16 @@ def test_twenty_ranges_of_a_unit_that_sends_no_done_line_cost_one_wait(
     assert 0.8 * session.DONE_S <= spent - baseline <= session.DONE_S
 
 
+def test_a_done_line_that_arrives_with_the_last_frame_is_read_and_the_wait_stays_on(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
+    """The bytes after the response frame are the start of the closing line, not noise to throw away."""
+    rt4k.faults.done.joined = True
+    assert _spent(clock, lambda: link.download(OSD)) < session.DONE_S
+    assert getattr(link, '_closes')
+    assert link.notes == []
+
+
 def test_other_lines_before_the_done_line_are_skipped(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
