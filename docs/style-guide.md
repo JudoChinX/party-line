@@ -132,7 +132,7 @@ A command is one row of `commands.COMMANDS`; nothing else can put a word on the 
    [technical-audit.md](technical-audit.md#everything-it-can-send), and add the subcommand to `SUBCOMMANDS` in
    `tests/test_cli.py` and to `_driven` in `tests/test_guarantees.py`.
 2. **One fake reply**: in `tests/fake_rt4k.py`, from a capture added to `tests/fixtures/` where the unit has been
-   recorded, otherwise a reply the fake builds, with the gap noted in [protocol.md](protocol.md#not-confirmed-on-19921).
+   recorded, otherwise a reply the fake builds, with the gap noted in [protocol.md](protocol.md#not-confirmed).
 3. **Its place in the README**, wherever the README lists the commands.
 4. **One example in [api.md](api.md)**, a `$ rt4k --json ...` line and its JSON, and its entry in `SETUPS` in
    `tests/test_docs.py`. The test replays it against the fake.

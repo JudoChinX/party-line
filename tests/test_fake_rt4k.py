@@ -384,13 +384,13 @@ def test_peek_serves_the_live_block_in_rows_of_thirty_two(rt4k: FakeRT4K, client
 
 
 def test_poke_writes_the_block_and_apply_sends_state(rt4k: FakeRT4K, client: int) -> None:
-    """`poke ok <n> @ <offset>` (decimal) is the 1.99.8 form; `apply full` answers engine state lines."""
+    """`poke ok <n> @ <offset>` (decimal) and `apply full ok` are what an RT4K Pro on firmware 1.99.26 answered."""
     os.write(client, b'poke 0x100 0a0b\r')
     expected = b'[COM] poke ok 2 @ 256\n'
     assert _read(client, len(expected)) == expected
     assert bytes(rt4k.block[0x100:0x102]) == b'\x0a\x0b'
     os.write(client, b'apply full\r')
-    expected = b'[COM] crt off\n[COM] rt4k engine state 0\n'
+    expected = b'[COM] apply full ok\n'
     assert _read(client, len(expected)) == expected
     assert rt4k.lines.count('apply full') == 1
 

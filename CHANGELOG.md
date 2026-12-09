@@ -20,10 +20,10 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 - `set`: list, read and write the unit's settings by name, 45 of them. A choice can be set; a number only where its
   menu range is known, which is two today. A write is read back, and it is refused unless the unit's firmware and
   settings layout are ones that have been measured (firmware 1.99.21 and 1.99.26). A change is expected to be live only, as observed on
-  firmware 1.99.8; that is not confirmed on 1.99.21. The write is experimental: not yet run on firmware 1.99.21.
+  firmware 1.99.8; on 1.99.26 loading the profile again put a changed Tube Shape back to Flat. The write was seen on firmware 1.99.26: `poke`,
+  `apply full`, the read-back and the unit's own menu.
 - `shot`: have the unit take a screenshot of its input or output (firmware 1.99.9 or later), fetch it, a band of its
-  rows or a scaled-down copy, and with `--rm` remove it from the card afterwards (`--rm` is experimental: not yet run
-  on firmware 1.99.21).
+  rows or a scaled-down copy, and with `--rm` remove it from the card afterwards. Seen end to end on firmware 1.99.26.
 - `wake` reaches a unit that is asleep. A sleeping unit answers nothing to `ver`, which every command first asks, so
   when `ver` is answered at no speed `wake` alone sends a bare line ending and `pwr on` at 2,000,000 baud and waits 2 s
   for the reply (`Power On Requested`; `data.woken` is true). The unit then loads its own start-up profile, so load the
@@ -73,11 +73,11 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 
 ### Tested on
 
-One RT4K Pro on firmware 1.99.21 with a DE10-Nano MiSTer running Python 3.9.6. The `set` write and `shot --rm`
-are marked experimental in `--help` and the README: they have not been run on that firmware. `wake` on a sleeping unit
-was seen on firmware 1.99.26. Reads are expected to work from firmware
-1.75.0 but have not been run there. What `snap 1|2`, `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been
-confirmed on hardware. The RT4K CE is untested.
+One RT4K Pro with a DE10-Nano MiSTer running Python 3.9.6. Everything tested now was run on firmware 1.99.26: `wake` on a
+sleeping unit (`Power On Requested`; the unit then loads its start-up profile), `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`,
+the `set` write against the unit's own menu, `snap 1` and `snap 2`, `shot --rm` end to end, `remote menu`, `down` and `pwr`, and
+the watcher's process line (`ps w` on BusyBox 1.33.1) and memory (11,148 kB). The 1.99.21 recordings were made on 2026-12-04, before the
+unit was updated. Reads are expected to work from firmware 1.75.0 but have not been run there. The RT4K CE is untested.
 
 ## [0.2.0] - 2026-09-29
 

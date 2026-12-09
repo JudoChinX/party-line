@@ -33,8 +33,8 @@ class _Unacknowledged(session.SessionError):
 def _apply(link: session.Session) -> Optional[session.RefusedError]:
     """Tell the unit to apply its block.
 
-    The unit's reply to this is engine state, not an acknowledgement, so it is not checked and silence is not a
-    failure: the read-back is the check. Its first line is waited for as long as a capture command's, so that a
+    Firmware 1.99.26 answers `apply full ok`, but older firmware printed other lines, so the reply is not checked
+    and silence is not a failure: the read-back is the check. Its first line is waited for as long as a capture command's, so that a
     late line cannot land in the next `peek`.
 
     Returns:
@@ -119,8 +119,8 @@ def _poke(link: session.Session, row: catalog.Setting, data: bytes) -> tuple[boo
         reply = link.send(commands.BY_NAME['poke'], offset=row.offset, data=data.hex())
     except (session.SessionError, port.PortError, OSError) as error:
         return not _declined(error), error
-    # Firmware 1.99.8 answered `poke ok <count> @ <offset>`; what 1.99.21 answers is not confirmed, so a bare
-    # `poke ok` or any other ending is accepted and only that form is checked against what was sent.
+    # Firmware 1.99.8 and 1.99.26 answered `poke ok <count> @ <offset>`; a bare `poke ok` or any other ending is
+    # still accepted and only that form is checked against what was sent.
     said = next((found for found in map(_ACKNOWLEDGED.match, reply.lines) if found), None)
     wrong = said is not None and (int(said.group(1)), int(said.group(2))) != (len(data), row.offset)
     return False, _Unacknowledged(

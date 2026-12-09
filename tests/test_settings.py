@@ -472,7 +472,7 @@ def test_a_port_that_fails_in_the_read_back_is_io_and_says_applied(
 
 
 def test_an_apply_that_says_nothing_is_not_a_failure(rt4k: FakeRT4K) -> None:
-    """Its reply is engine state, not an acknowledgement: the read-back decides."""
+    """Older firmware printed other lines than `apply full ok`, so no reply is required: the read-back decides."""
     rt4k.replies['apply full'] = []
     result = settings.write([(BEZEL, 'PVM')], 1.0)
     assert (result.ok, result.error) == (True, None)

@@ -9,8 +9,8 @@ suite's fake RT4K, and the test fails if the JSON it prints has other keys, othe
 
 The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
 recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
-`peek`. It answers `load`, `remote`, `wake`, the writes of `set` and the capture of `shot` in the form the package
-expects, which has **not** been recorded on 1.99.21 (see [protocol.md](protocol.md#not-confirmed-on-19921)). The file
+`peek`. It answers `load`, `remote`, `wake`, the writes of `set` and the capture of `shot` in the form the unit gave on
+firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)). The file
 in the `get` example is invented; a real profile is 23,004 bytes.
 
 ## Contents
@@ -88,7 +88,7 @@ it.
 | `status` | `ver`, `profile`, `input` and `output`, each an object as above. `raw` holds the four replies in that order. |
 | `struct` | The fields (`size`, `poke_limit`, `pad0`, `ver`): text; and `known_layout`, a boolean: whether the firmware and this exact line are a layout the package has measured. |
 | `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. |
-| `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
+| `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21 or 1.99.26). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
 | `remote` | `key`: the button the unit says it pressed. |
