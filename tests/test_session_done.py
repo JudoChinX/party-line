@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import Callable
 from typing import Iterator
 
 import pytest
 
+from party_line import commands
 from party_line import port
 from party_line import session
 from tests.fake_rt4k import FakeRT4K
@@ -152,3 +154,113 @@ def test_a_window_whose_digest_failed_is_still_closed_before_it_is_asked_for_aga
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]
     assert rt4k.lines.count(_wire(MENU)) == 2
     assert link.notes == []
+
+
+def _scripted(clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> Callable[..., None]:
+    """Replace what the port delivers with chunks that arrive at set times: (seconds after the last, bytes)."""
+
+    def script(*chunks: tuple[float, bytes]) -> None:
+        queue = list(chunks)
+
+        def read(_self: session.Session, timeout: float) -> bytes:
+            data = b''
+            if queue and queue[0][0] <= timeout:
+                delay, data = queue.pop(0)
+                clock.now[0] += delay
+            else:
+                clock.now[0] += max(0.0, timeout)
+            return data
+
+        monkeypatch.setattr(session.Session, '_read', read)
+
+    return script
+
+
+_SWITCHING = b"[COM] baud switching to 1000000 -- send 'baud ok' within 5000 ms\n"
+_CONFIRMED = b'[COM] baud confirmed 1000000\n'
+
+
+def test_a_done_line_ahead_of_a_slow_speed_reply_is_not_the_reply(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line the unit printed late does not use up the wait for the answer to `baud`."""
+    _scripted(clock, monkeypatch)((0.0, b'[COM] osd done\n'), (0.5, _SWITCHING), (0.0, _CONFIRMED))
+    getattr(link, '_negotiate')(session.TRANSFER_BAUD)
+    assert link.baud == session.TRANSFER_BAUD
+
+
+def test_a_done_line_ahead_of_a_slow_ready_line_is_not_the_reply(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ready line that follows a stray done line is the reply."""
+    ready = b'[COM] get ready off=0 len=5 total=5 nonce=0x5B16\n'
+    _scripted(clock, monkeypatch)((0.0, b'[COM] get done\n'), (1.0, ready))
+    line, fields = getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
+    assert line == 'get ready off=0 len=5 total=5 nonce=0x5B16'
+    assert fields['nonce'] == '0x5B16'
+
+
+def test_a_lone_done_line_is_no_reply_not_a_refusal(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A transfer command answered with nothing but a stray done line has had no answer."""
+    _scripted(clock, monkeypatch)((0.0, b'[COM] get done\n'))
+    with pytest.raises(session.NoReplyError):
+        getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
+
+
+_not_strays = {
+    'a_capital': b'[COM] Get done\n',
+    'two_words_before': b'[COM] get it done\n',
+    'words_after': b'[COM] get done now\n',
+    'a_number': b'[COM] get2 done\n',
+    'a_refusal': b'[COM] Bad Command: get done\n',
+}
+
+
+@pytest.mark.parametrize('line', _not_strays.values(), ids=_not_strays.keys())
+def test_only_the_exact_shape_of_a_done_line_is_skipped(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, line: bytes
+) -> None:
+    """Anything else that is not a ready line is still a refusal of the transfer command."""
+    _scripted(clock, monkeypatch)((0.0, line))
+    with pytest.raises(session.RefusedError):
+        getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
+
+
+def test_a_refusal_after_a_done_line_is_still_a_refusal(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stray line is dropped and the refusal behind it is reported."""
+    _scripted(clock, monkeypatch)((0.0, b'[COM] get done\n[COM] Bad Command: get\n'))
+    with pytest.raises(session.RefusedError) as caught:
+        getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
+    assert caught.value.lines == ['Bad Command: get']
+
+
+def test_a_refused_speed_is_refused_after_a_done_line(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A unit that answers `baud` with a refusal behind a done line is not taken to have switched."""
+    _scripted(clock, monkeypatch)((0.0, b'[COM] osd done\n[COM] Bad Command: baud 1000000\n'))
+    with pytest.raises(session.SessionError, match='would not switch'):
+        getattr(link, '_negotiate')(session.TRANSFER_BAUD)
+    assert link.baud == session.RUN_BAUD
+
+
+def test_a_text_command_keeps_every_line_even_one_shaped_like_a_done_line(
+    rt4k: FakeRT4K, link: session.Session
+) -> None:
+    """Only the readers that follow a transfer skip the line; a reply of a text command is kept whole."""
+    rt4k.replies['snap'] = ['[COM] snap state 0 row 0 lost 0', '[COM] get done']
+    assert link.send(commands.BY_NAME['snap-status']).lines == ['snap state 0 row 0 lost 0', 'get done']
+
+
+def test_stray_lines_count_towards_the_reply_line_cap(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A unit that answers a transfer command with endless done lines is cut off like any babbler."""
+    flood = b'[COM] get done\n' * (session.MAX_REPLY_LINES + 1)
+    _scripted(clock, monkeypatch)((0.0, flood))
+    with pytest.raises(session.SessionError, match='lines'):
+        getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
