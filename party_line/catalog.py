@@ -1,8 +1,9 @@
 """The unit's named settings and how each is stored in its live settings block.
 
-Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21: its offset is where
-the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and scale are what
-the unit's menu shows for the stored number. Values are little-endian.
+Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21, and on firmware 1.99.26
+checked again: Tube Shape and Bezel Style against the unit's own menu, and every row against a loaded profile. Its
+offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and scale
+are what the unit's menu shows for the stored number. Values are little-endian.
 """
 
 from __future__ import annotations

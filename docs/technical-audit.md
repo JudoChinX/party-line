@@ -366,9 +366,10 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot` is `unsupported`, and so is `set`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `set` is `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro. `snap 1|2` (the status form is recorded), `rm`, `poke` and `apply full` unconfirmed (below). |
-| Later than 1.99.21 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
+| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21. Tube Shape and Bezel Style were checked against the unit's own menu, and all 45 rows decode identically from the live block and from a loaded profile. |
+| Later than 1.99.26 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
 
-The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The listed layout is the only row of
+The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed on 1.99.21 (see
 [protocol.md](protocol.md#not-confirmed-on-19921)): what `snap 1|2`, `rm`, `poke` and `apply full` answer, that each
 setting's offset names that setting in the unit's menu on 1.99.21 (checked only offline, against a loaded profile), and
