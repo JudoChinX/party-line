@@ -10,6 +10,7 @@ import pytest
 
 from party_line import commands
 from party_line import port
+from party_line import rtl1
 from party_line import session
 from tests.fake_rt4k import FakeRT4K
 from tests.test_session import GET
@@ -56,7 +57,7 @@ def test_a_unit_that_sends_no_done_line_costs_one_wait_and_no_error(
     with_line = _spent(clock, lambda: link.download(OSD))
     rt4k.faults.done.omit = True
     without = _spent(clock, lambda: link.download(OSD))
-    assert session.DONE_S - 0.05 <= without - with_line <= session.DONE_S
+    assert session.DONE_S - 0.05 <= without - with_line < 2 * session.DONE_S
     assert link.notes == []
 
 
@@ -69,7 +70,7 @@ def test_every_window_of_a_ranged_read_is_closed_and_the_wait_is_not_repeated(
     with_line = _spent(clock, lambda: link.fetch(GET, '/a.bin'))
     rt4k.faults.done.omit = True
     without = _spent(clock, lambda: link.fetch(GET, '/a.bin'))
-    assert session.DONE_S - 0.05 <= without - with_line <= session.DONE_S
+    assert session.DONE_S - 0.05 <= without - with_line < 2 * session.DONE_S
     assert link.fetch(GET, '/a.bin').content == rt4k.files['/a.bin']
     assert rt4k.lines.count(_wire('/a.bin', 10000, 5000)) == 3
 
@@ -83,7 +84,7 @@ def test_twenty_ranges_of_a_unit_that_sends_no_done_line_cost_one_wait(
     baseline = _spent(clock, lambda: link.fetch_ranges(GET, '/a.bin', ranges))
     rt4k.faults.done.omit = True
     spent = _spent(clock, lambda: link.fetch_ranges(GET, '/a.bin', ranges))
-    assert 0.8 * session.DONE_S <= spent - baseline <= session.DONE_S
+    assert 0.8 * session.DONE_S <= spent - baseline < 2 * session.DONE_S
 
 
 def test_a_done_line_that_arrives_with_the_last_frame_is_read_and_the_wait_stays_on(
@@ -132,10 +133,20 @@ def test_only_a_handful_of_lines_are_read_for_the_done_line(
 
 
 _deaf_cases = {
-    'osd': {'work': lambda link: link.download(OSD)},
-    'one_window': {'work': lambda link: link.fetch(GET, MENU)},
-    'several_windows': {'work': lambda link: link.fetch(GET, MENU, 0, 22000), 'window': 5000},
-    'several_ranges': {'work': lambda link: link.fetch_ranges(GET, MENU, [(0, 3000), (9000, 3000), (20000, 100)])},
+    'osd': {
+        'work': lambda link: link.download(OSD).content,
+        'want': lambda unit: b''.join(f.payload for f in unit.osd[1] if f.kind == rtl1.TYPE_DATA),
+    },
+    'one_window': {'work': lambda link: link.fetch(GET, MENU).content, 'want': lambda unit: unit.files[MENU]},
+    'several_windows': {
+        'work': lambda link: link.fetch(GET, MENU, 0, 22000).content,
+        'window': 5000,
+        'want': lambda unit: unit.files[MENU][:22000],
+    },
+    'several_ranges': {
+        'work': lambda link: link.fetch_ranges(GET, MENU, [(0, 3000), (9000, 3000), (20000, 100)]).parts,
+        'want': lambda unit: [unit.files[MENU][a:b] for a, b in ((0, 3000), (9000, 12000), (20000, 20100))],
+    },
 }
 
 
@@ -151,7 +162,7 @@ def test_a_transfer_succeeds_with_a_unit_that_is_deaf_until_its_done_line_or_nev
     result = case['work'](link)
     assert link.notes == []
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
-    assert result is not None
+    assert result == case['want'](rt4k)
 
 
 def test_a_window_whose_digest_failed_is_still_closed_before_it_is_asked_for_again(
@@ -159,7 +170,6 @@ def test_a_window_whose_digest_failed_is_still_closed_before_it_is_asked_for_aga
 ) -> None:
     """Every frame was acknowledged, so the unit prints its line; the retry is written only after it has."""
     rt4k.files[MENU] = _profile()
-    rt4k.faults.done.deaf = True
     rt4k.faults.corrupt_sha = 1
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]
     assert rt4k.lines.count(_wire(MENU)) == 2

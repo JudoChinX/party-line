@@ -13,6 +13,7 @@ from party_line import cli
 from party_line import commands
 from party_line import port
 from party_line import rtl1
+from party_line import session
 from party_line import watch
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
@@ -220,6 +221,7 @@ def test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on(rt4k: FakeRT4
     words = {line.split()[0] for line in rt4k.lines if line.strip()}
     assert words <= commands.wire_words()
     assert rt4k.lines == ['ver', 'pwr on']
+    assert rt4k.written == b'\r\nver\r' * len(session.LADDER) + b'\r\n' + b'pwr on\r'
     assert not rt4k.frames
     assert port.lock_holder() is None
 

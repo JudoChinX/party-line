@@ -111,16 +111,17 @@ class Done:
     Attributes:
         omit: When true the unit never prints the line, as a unit or firmware that does not is imagined to; none has
             been seen to.
+        deaf: Whether the unit is deaf from the last acknowledgement until the line is printed, as the device is: a
+            line the client writes before that is dropped, never answered, and the closing line is printed after it.
+            True unless a test turns it off for a firmware that is not deaf, when the line is printed at once.
+            `FakeRT4K.release` prints it for a client that is waiting.
         joined: When true the line is written in the same write as the transfer's last frame, so that the client may
             read both at once.
-        deaf: When true the unit is deaf from the last acknowledgement until the line is printed: a line the client
-            writes before that is dropped, never answered, and the closing line is printed after it. Otherwise the
-            line is printed at once. `FakeRT4K.release` prints it for a client that is waiting.
     """
 
     omit: bool = False
+    deaf: bool = True
     joined: bool = False
-    deaf: bool = False
 
 
 @dataclass
