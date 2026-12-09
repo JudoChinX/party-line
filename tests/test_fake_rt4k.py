@@ -269,6 +269,7 @@ def _nothing_else_was_sent(client: int) -> None:
 
 def test_osd_is_sent_one_frame_at_a_time_each_waiting_for_its_ack(rt4k: FakeRT4K, client: int) -> None:
     """The recorded ready line comes first, then one frame per ACK, the response frame last."""
+    rt4k.faults.done.deaf = False
     os.write(client, b'osd -a\r')
     ready = rt4k.osd[0].encode('latin-1') + b'\n'
     assert _read(client, len(ready)) == ready
@@ -312,6 +313,7 @@ _done_cases = {
 @pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
 def test_a_completed_transfer_ends_with_its_done_line(rt4k: FakeRT4K, client: int, case: dict) -> None:
     """After the response frame is acknowledged the unit says `<verb> done`, as recorded."""
+    rt4k.faults.done.deaf = False
     rt4k.files['/a.bin'] = b'0123456789'
     _run_transfer(client, case['line'])
     assert _read(client, len(case['closing'])) == case['closing']
@@ -333,7 +335,6 @@ def test_a_deaf_unit_drops_a_line_written_before_its_done_line_and_then_prints_i
 ) -> None:
     """With done.deaf on, nothing follows the last acknowledgement; the next line is never answered."""
     rt4k.files['/a.bin'] = b'0123456789'
-    rt4k.faults.done.deaf = True
     _run_transfer(client, case['line'])
     os.write(client, b'ver\r')
     assert _read(client, len(case['closing'])) == case['closing']
@@ -345,7 +346,6 @@ def test_a_deaf_unit_drops_a_line_written_before_its_done_line_and_then_prints_i
 def test_a_deaf_unit_prints_its_done_line_for_a_client_that_waits(rt4k: FakeRT4K, client: int, case: dict) -> None:
     """`release` is what the client's waiting does: the line is printed and the unit listens again."""
     rt4k.files['/a.bin'] = b'0123456789'
-    rt4k.faults.done.deaf = True
     _run_transfer(client, case['line'])
     _wait(lambda: getattr(rt4k, '_link').deaf)
     rt4k.release()
