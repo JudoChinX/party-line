@@ -2,9 +2,11 @@
 
 ## The most useful contribution
 
-**Reports from other setups.** The package has been run on one RT4K Pro on firmware 1.99.21, with one DE10-Nano MiSTer.
-Whether it works on another firmware, on an RT4K CE, or on a MiSTer with the stock menu is not known. If you try it,
-tell us what happened, working or not, in an issue. Please include:
+
+**Reports from other setups.** The package has been run on one RT4K Pro, everything now tested on firmware 1.99.26
+(1.99.21 was recorded before the unit was updated), with one DE10-Nano MiSTer. Whether it works on another firmware,
+on an RT4K CE, or on a MiSTer with the stock menu is not known. If you try it, tell us what happened, working or not,
+in an issue. Please include:
 
 - `rt4k --json ver` and `rt4k --json struct` (the unit and its settings layout);
 - the MiSTer's Python version (`python3 -V`) and whether Zaparoo runs;
