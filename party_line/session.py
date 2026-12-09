@@ -334,16 +334,19 @@ def connect() -> tuple[Session, Optional[str]]:
     return link, warning
 
 
-def wake() -> tuple[Reply, Optional[str]]:
+def wake(notes: list[str]) -> Reply:
     """Send `pwr on`, to a unit that answers `ver` or to one that is asleep and answers nothing.
 
     The one command that is sent before the unit has been found: if `ver` is answered at no speed, `pwr on` is sent
     once at RUN_BAUD and WAKE_REPLY_S is waited for a reply. Nothing else is ever sent on that path. The port is
     closed however this ends.
 
+    Args:
+        notes: Where to put what is worth telling the caller whether or not this succeeds: the port's warning, and a
+            port that would not close cleanly.
+
     Returns:
-        The reply (`Power On Requested` for a unit that was asleep, `Bad Command: pwr on` for one that was
-        awake), and the port's warning, if it has one.
+        The reply: `Power On Requested` for a unit that was asleep, `Bad Command: pwr on` for one that was awake.
 
     Raises:
         port.NotFoundError: If the unit's port is not there.
@@ -357,16 +360,15 @@ def wake() -> tuple[Reply, Optional[str]]:
     path, warning = port.find_tty()
     if path is None:
         raise port.NotFoundError('the RT4K is not plugged in: no FT232R serial port found')
+    notes.extend([warning] if warning else [])
     link = Session(port.open_tty(path))
-    said = [warning] if warning else []
     try:
-        reply = link.wake()
+        return link.wake()
     finally:
         try:
             link.close()
         except OSError as error:
-            said.append(f'the port did not close cleanly: {error}')
-    return reply, '; '.join(said) or None
+            notes.append(f'the port did not close cleanly: {error}')
 
 
 class Session:
