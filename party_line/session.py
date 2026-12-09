@@ -44,6 +44,7 @@ WINDOW_MAX_S = 30.0
 _ABORT_DRAIN_S = 1.5
 _BAD_COMMAND = 'Bad Command'
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
+_DONE = re.compile(r'[a-z]+ done')
 _DRAIN_S = 0.1
 _ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _LISTING_FIRST_S = 3.0
@@ -446,6 +447,7 @@ class Session:
         first: float = REPLY_FIRST_S,
         idle: float = REPLY_IDLE_S,
         pace: bool = True,
+        strays: bool = False,
     ) -> list[str]:
         """Send one line, if there is one, and collect the reply lines.
 
@@ -456,6 +458,9 @@ class Session:
             idle: How long to wait after each line for another.
             pace: Whether to give the unit a breath before the next command; not after a ready line, which
                 the unit follows at once with data it is waiting to have acknowledged.
+            strays: Whether to drop a line of the exact form `<word> done`, which the unit prints to close a transfer.
+                The session reads it before it writes the next command, so this is only a backstop for one that
+                still arrives late; it is neither kept nor allowed to end or extend the wait.
 
         Returns:
             The lines, prefix stripped.
@@ -473,16 +478,19 @@ class Session:
         deadline = start + first
         limit = start + MAX_REPLY_S
         done = False
+        seen = 0
         while not done and _now() < min(deadline, limit):
             self._buffer = self._buffer[self._pos :] + self._read(min(deadline, limit) - _now())
             self._pos = 0
             text = self._next_line()
             while text is not None and not done:
-                lines.append(text)
-                deadline = _now() + idle
-                done = until is not None and until(text)
-                text = None if done else self._next_line()
-            if len(lines) > MAX_REPLY_LINES:
+                seen += 1
+                if not (strays and _DONE.fullmatch(text)):
+                    lines.append(text)
+                    deadline = _now() + idle
+                    done = until is not None and until(text)
+                text = None if done or seen > MAX_REPLY_LINES else self._next_line()
+            if seen > MAX_REPLY_LINES:
                 raise SessionError(f'reply ran past {MAX_REPLY_LINES} lines')
         if not done and _now() >= limit:
             raise SessionError(f'reply did not end within {MAX_REPLY_S:g} s')
@@ -541,14 +549,18 @@ class Session:
             SessionError: If the unit refuses the speed or does not confirm it.
         """
         if rate != self.baud:
-            lines = self._exchange(f'baud {rate}', until=lambda text: text.startswith(('baud', 'Bad Command')))
+            lines = self._exchange(
+                f'baud {rate}', until=lambda text: text.startswith(('baud', 'Bad Command')), strays=True
+            )
             if not _says(lines, _SWITCHING, rate):
                 raise SessionError(f'the unit would not switch to {rate} baud: {lines!r}')
             previous = self.baud
             port.set_baud(self._fd, rate)
             self.baud = rate
             _sleep(_SWITCH_SETTLE_S)
-            lines = self._exchange('baud ok', until=lambda text: text.startswith(('baud', 'no baud', 'Bad Command')))
+            lines = self._exchange(
+                'baud ok', until=lambda text: text.startswith(('baud', 'no baud', 'Bad Command')), strays=True
+            )
             if not _says(lines, _CONFIRMED, rate):
                 # Unconfirmed, the unit goes back to its old speed on its own once its window has passed.
                 _sleep(BAUD_REVERT_S)
@@ -647,7 +659,7 @@ class Session:
             NoReplyError: If it says nothing.
             SessionError: If it says something that is neither.
         """
-        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S, pace=False)
+        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S, pace=False, strays=True)
         last = lines[-1] if lines else ''
         if not lines:
             raise NoReplyError(f'no reply to {wire.split()[0]}')
