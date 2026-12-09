@@ -84,6 +84,41 @@ class Snap:
 
 
 @dataclass
+class Frames:
+    """What is wrong with the frames of a transfer, set per test.
+
+    Attributes:
+        seq_gap: When true the second frame of a transfer carries a sequence number one too high.
+        bad_crc: When true the second frame of a transfer has a damaged checksum.
+        trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
+    """
+
+    seq_gap: bool = False
+    bad_crc: bool = False
+    trickle: bool = False
+
+
+@dataclass
+class Done:
+    """How the unit closes a completed transfer, set per test.
+
+    After the response frame is acknowledged the unit prints `<verb> done`. On the device that line comes after
+    the unit has stopped listening: a command written before it is printed is not answered at all, and the line is
+    printed only once the client has waited.
+
+    Attributes:
+        omit: When true the unit never prints the line, as a unit or firmware that does not is imagined to; none has
+            been seen to.
+        deaf: When true the unit is deaf from the last acknowledgement until the line is printed: a line the client
+            writes before that is dropped, never answered, and the closing line is printed after it. Otherwise the
+            line is printed at once. `FakeRT4K.release` prints it for a client that is waiting.
+    """
+
+    omit: bool = False
+    deaf: bool = False
+
+
+@dataclass
 class Faults:
     """What a test can make go wrong; each is off until the test turns it on.
 
@@ -91,6 +126,7 @@ class Faults:
         confirm: When false the unit does not confirm `baud ok` and falls back to its earlier speed, as it does
             when the confirmation does not come in time.
         silent: When true the unit answers nothing.
+        done: How the unit closes a completed transfer; see `Done`.
         babble: When true the unit answers any line with an endless stream of lines.
         claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer).
         window_offset: When set, a ranged `get`'s ready line says the window starts here.
@@ -100,9 +136,7 @@ class Faults:
         corrupt_sha: How many of the next transfers end with a digest that does not match their data.
         bad_nonce: When set, a ready line carries this text as its nonce, or none at all when it is empty, while
             the frames keep the real one.
-        seq_gap: When true the second frame of a transfer carries a sequence number one too high.
-        bad_crc: When true the second frame of a transfer has a damaged checksum.
-        trickle: When true a transfer sends no frame, only a stray byte every moment, for ever.
+        frames: What is wrong with the frames of a transfer; see `Frames`.
         short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
         snap: How the unit's captures go; see `Snap`.
@@ -119,12 +153,11 @@ class Faults:
     stall_after: Optional[int] = None
     corrupt_sha: int = 0
     bad_nonce: Optional[str] = None
-    seq_gap: bool = False
-    bad_crc: bool = False
-    trickle: bool = False
     short_echo: bool = False
     eio: bool = False
     snap: Snap = field(default_factory=Snap)
+    done: Done = field(default_factory=Done)
+    frames: Frames = field(default_factory=Frames)
     poke_sticks: bool = True
 
 
@@ -134,6 +167,8 @@ class _Link:
 
     previous: Optional[int] = None
     send: Optional[_Send] = None
+    owed: bytes = b''
+    deaf: bool = False
     busy: bool = False
     polls: int = 0
     snaps: int = 0
@@ -141,10 +176,14 @@ class _Link:
 
 @dataclass
 class _Send:
-    """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement."""
+    """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement.
+
+    The verb is the command's first word, which the unit repeats in the line that closes the transfer.
+    """
 
     nonce: int
     frames: list[rtl1.Frame]
+    verb: str
     sent: int = 0
 
 
@@ -252,13 +291,13 @@ class FakeRT4K:
             lines = [f"{PREFIX}baud switching to {self.rate} -- send 'baud ok' within 5000 ms"]
         return lines
 
-    def _begin(self, ready: str, nonce: int, frames: list[rtl1.Frame]) -> None:
+    def _begin(self, verb: str, ready: str, nonce: int, frames: list[rtl1.Frame]) -> None:
         """Send a ready line and the first frame of an acknowledged transfer; each later one waits for an ACK."""
         if self.faults.corrupt_sha > 0:
             self.faults.corrupt_sha -= 1
             last = frames[-1]
             frames = [*frames[:-1], rtl1.Frame(last.nonce, last.kind, last.seq, bytes(len(last.payload)), True)]
-        if self.faults.seq_gap and len(frames) > 1:
+        if self.faults.frames.seq_gap and len(frames) > 1:
             gapped = frames[1]
             frames = [
                 frames[0],
@@ -267,7 +306,7 @@ class FakeRT4K:
             ]
         if self.faults.bad_nonce is not None:
             ready = re.sub(r' nonce=\S+', f' nonce={self.faults.bad_nonce}' if self.faults.bad_nonce else '', ready)
-        self._link.send = _Send(nonce, frames)
+        self._link.send = _Send(nonce, frames, verb)
         self._send(f'{ready}\n'.encode('latin-1'))
         if self.faults.eio:
             self._unplug()
@@ -334,7 +373,10 @@ class FakeRT4K:
             self._buffer = self._buffer[end + 1 :]
             if line:
                 self.lines.append(line)
-                self._answer(line)
+                if self._link.deaf:
+                    self.release()  # the line is dropped: the unit was busy closing the transfer
+                else:
+                    self._answer(line)
         return progress
 
     def _heard(self, frame: rtl1.Frame) -> None:
@@ -356,17 +398,27 @@ class FakeRT4K:
         stalled = state is not None and state.sent == self.faults.stall_after
         if stalled:
             self.faults.stall_after = None
-        if state is not None and (stalled or self.faults.trickle):
+        if state is not None and (stalled or self.faults.frames.trickle):
             pass  # nothing more is sent; the client has to give up
         elif state is not None and state.sent < len(state.frames):
             frame = state.frames[state.sent]
             state.sent += 1
             data = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
-            if self.faults.bad_crc and state.sent == 2:
+            if self.faults.frames.bad_crc and state.sent == 2:
                 data = data[:-1] + bytes([data[-1] ^ 0xFF])
             self._send(data)
         else:
             self._link.send = None
+            self._finish(state)
+
+    def _finish(self, state: Optional[_Send]) -> None:
+        """Close a completed transfer with the unit's `<verb> done` line, as recorded after its last frame."""
+        if state is not None and not self.faults.done.omit:
+            line = f'{PREFIX}{state.verb} done\n'.encode('latin-1')
+            if self.faults.done.deaf:
+                self._link.owed, self._link.deaf = line, True
+            else:
+                self._send(line)
 
     def _reply(self, line: str) -> bytes:
         """What the unit sends for a line."""
@@ -391,7 +443,7 @@ class FakeRT4K:
     def _serve(self) -> None:
         """The responder thread: read, record, answer, until stopped or unplugged."""
         while not self._stop.is_set() and self._master >= 0:
-            if self.faults.trickle and self._link.send is not None:
+            if self.faults.frames.trickle and self._link.send is not None:
                 self._send(b'\x00')
             if select.select([self._master], [], [], POLL_S)[0]:
                 self._link.busy = True
@@ -413,7 +465,7 @@ class FakeRT4K:
             said = offset if self.faults.window_offset is None else self.faults.window_offset
             total = len(content) if self.faults.claim_total is None else self.faults.claim_total
             ready = f'{PREFIX}get ready off={said} len={len(data)} total={total} nonce=0x{NONCE:04X}'
-            self._begin(ready, NONCE, _window_frames(data))
+            self._begin('get', ready, NONCE, _window_frames(data))
         else:
             self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
 
@@ -459,7 +511,7 @@ class FakeRT4K:
         started = line not in self.replies and (line == 'osd -a' or found is not None)
         if started and found is None:
             ready, frames = self.osd
-            self._begin(ready, frames[0].nonce, frames)
+            self._begin('osd', ready, frames[0].nonce, frames)
         elif started and found is not None:
             self._serve_get(int(found.group(1)), int(found.group(2)), found.group(3))
         return started
@@ -468,6 +520,11 @@ class FakeRT4K:
         """Close the master end of the pty, so the client's reads fail with EIO."""
         os.close(self._master)
         self._master = -1
+
+    def release(self) -> None:
+        """Print the closing line a deaf unit owes, if it owes one: what the unit does once the client has waited."""
+        owed, self._link.owed, self._link.deaf = self._link.owed, b'', False
+        self._send(owed)
 
     def attach(self, dev: str, sys_tty: str) -> None:
         """Appear as the unit: a renamed node in dev and the sysfs entries find_tty reads.

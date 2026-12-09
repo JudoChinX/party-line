@@ -790,7 +790,7 @@ def test_frames_with_another_nonce_are_refused_and_aborted(
 
 def test_a_sequence_gap_is_aborted_at_the_gap(rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace) -> None:
     """The second frame says 2 where 1 is due: the first is acknowledged, the second is not, and the abort names 1."""
-    rt4k.faults.seq_gap = True
+    rt4k.faults.frames.seq_gap = True
     with pytest.raises(session.SessionError, match='sequence 2, wanted 1'):
         link.download(OSD)
     assert _acks(rt4k) == [(0xBFAD, 0)] * session.WINDOW_ATTEMPTS
@@ -800,7 +800,7 @@ def test_a_sequence_gap_is_aborted_at_the_gap(rt4k: FakeRT4K, link: session.Sess
 
 def test_a_damaged_checksum_is_aborted_and_not_acknowledged(rt4k: FakeRT4K, link: session.Session) -> None:
     """A frame whose CRC is wrong is not acknowledged."""
-    rt4k.faults.bad_crc = True
+    rt4k.faults.frames.bad_crc = True
     with pytest.raises(session.SessionError, match='failed its checksum'):
         link.download(OSD)
     assert _acks(rt4k) == [(0xBFAD, 0)] * session.WINDOW_ATTEMPTS
@@ -812,7 +812,7 @@ def test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline(
     """A byte every moment keeps the stall timer fresh; the window deadline ends it."""
     monkeypatch.setattr(session, 'WINDOW_MAX_S', 0.05)
     monkeypatch.setattr(session, 'STALL_S', 5.0)
-    rt4k.faults.trickle = True
+    rt4k.faults.frames.trickle = True
     with pytest.raises(session.SessionError, match='took longer than'):
         link.download(OSD)
     clock.settle()

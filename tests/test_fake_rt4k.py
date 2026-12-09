@@ -283,6 +283,84 @@ def test_osd_is_sent_one_frame_at_a_time_each_waiting_for_its_ack(rt4k: FakeRT4K
         _nothing_else_was_sent(client)
         os.write(client, rtl1.encode_frame(frames[0].nonce, rtl1.TYPE_ACK, frames[0].seq))
     assert seen == [(rtl1.TYPE_DATA, 0), (rtl1.TYPE_DATA, 1), (rtl1.TYPE_RESPONSE, 2)]
+    assert _read(client, len(b'[COM] osd done\n')) == b'[COM] osd done\n'
+    _nothing_else_was_sent(client)
+
+
+def _run_transfer(client: int, line: bytes) -> None:
+    """Ask for an acknowledged transfer and acknowledge every frame of it, the response frame last."""
+    os.write(client, line)
+    ready = b''
+    while not ready.endswith(b'\n'):
+        ready += _read(client, 1)
+    decoder = rtl1.Decoder()
+    kind = 0
+    while kind != rtl1.TYPE_RESPONSE:
+        frames: list[rtl1.Frame] = []
+        while not frames:
+            frames = decoder.feed(_read(client, 1))
+        kind = frames[0].kind
+        os.write(client, rtl1.encode_frame(frames[0].nonce, rtl1.TYPE_ACK, frames[0].seq))
+
+
+_done_cases = {
+    'osd': {'line': b'osd -a\r', 'closing': b'[COM] osd done\n'},
+    'get': {'line': b'get -a -o 0 -l 10 -- /a.bin\r', 'closing': b'[COM] get done\n'},
+}
+
+
+@pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
+def test_a_completed_transfer_ends_with_its_done_line(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """After the response frame is acknowledged the unit says `<verb> done`, as recorded."""
+    rt4k.files['/a.bin'] = b'0123456789'
+    _run_transfer(client, case['line'])
+    assert _read(client, len(case['closing'])) == case['closing']
+    _nothing_else_was_sent(client)
+
+
+@pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
+def test_a_unit_that_does_not_send_the_done_line_sends_nothing(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """With no_done on, the first thing after the last acknowledgement is the reply to the next line."""
+    rt4k.files['/a.bin'] = b'0123456789'
+    rt4k.faults.done.omit = True
+    _run_transfer(client, case['line'])
+    _nothing_else_was_sent(client)
+
+
+@pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
+def test_a_deaf_unit_drops_a_line_written_before_its_done_line_and_then_prints_it(
+    rt4k: FakeRT4K, client: int, case: dict
+) -> None:
+    """With done.deaf on, nothing follows the last acknowledgement; the next line is never answered."""
+    rt4k.files['/a.bin'] = b'0123456789'
+    rt4k.faults.done.deaf = True
+    _run_transfer(client, case['line'])
+    os.write(client, b'ver\r')
+    assert _read(client, len(case['closing'])) == case['closing']
+    _nothing_else_was_sent(client)
+    assert rt4k.lines.count('ver') == 2
+
+
+@pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
+def test_a_deaf_unit_prints_its_done_line_for_a_client_that_waits(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """`release` is what the client's waiting does: the line is printed and the unit listens again."""
+    rt4k.files['/a.bin'] = b'0123456789'
+    rt4k.faults.done.deaf = True
+    _run_transfer(client, case['line'])
+    _wait(lambda: getattr(rt4k, '_link').deaf)
+    rt4k.release()
+    assert _read(client, len(case['closing'])) == case['closing']
+    _nothing_else_was_sent(client)
+
+
+def test_an_aborted_transfer_has_no_done_line(rt4k: FakeRT4K, client: int) -> None:
+    """Only a completed transfer is closed: an abort is echoed as a refused command and nothing more."""
+    os.write(client, b'osd -a\r')
+    _read(client, len(rt4k.osd[0]) + 1 + rtl1.HEADER_LENGTH + 2048 + rtl1.CRC_LENGTH)
+    os.write(client, rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ABORT, 1))
+    echo = rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ABORT, 1)
+    expected = b'[COM] Bad Command: ' + echo + b'\n'
+    assert _read(client, len(expected)) == expected
     _nothing_else_was_sent(client)
 
 

@@ -84,6 +84,7 @@ def _clock(
             assert time.monotonic() < ceiling, 'the fake unit is busy and says nothing: its thread has probably died'
             data = read(link, 0.001)
         if not data and unit.idle(written[0]):
+            unit.release()
             data = read(link, 0.01)
         now[0] += 0.005 if data else max(0.0, timeout)
         return data
