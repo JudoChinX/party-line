@@ -82,8 +82,8 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries; a folder of more than 1,023 entries is a `protocol` failure, the reply-line cap). |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
-| `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings (the write, `set NAME VALUE`, is experimental: not yet run on firmware 1.99.21). |
-| `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it (`--rm` is experimental: not yet run on firmware 1.99.21). |
+| `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings. |
+| `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it. |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
 | `remote` | `rt4k remote KEY` | Press one remote button (`pwr` = sleep). |
 | `wake` | `rt4k wake` | Wake the unit from sleep, even though a sleeping unit answers nothing to the probe every other command starts with. The unit then loads its own start-up profile, not the one it had loaded before it slept: load the profile you want afterwards. |
@@ -108,7 +108,8 @@ marked read-only. Every value is checked before anything is sent, and every writ
 not keep is `verify_failed`.
 
 **A `set` change is expected to be live only**: as observed on firmware 1.99.8, `load`, or a core
-switch that loads a profile, discarded it. That is not confirmed on 1.99.21. Nothing here is meant to save
+switch that loads a profile, discarded it. On firmware 1.99.26 a changed Tube Shape showed in the unit's own menu,
+and loading the profile again put it back to Flat; a core switch was not tried. Nothing here is meant to save
 settings to the unit.
 
 Settings work only where the package knows the layout of the unit's settings block, and that is firmware 1.99.21 and 1.99.26 today.
@@ -127,8 +128,11 @@ symlink is refused with `invalid_argument` before the port is opened.
 
 `--rows A:B` fetches only rows A up to B, and `--step N` a copy scaled down by N, built from only the rows it needs; both
 need `-o`. `rt4k get '/screenshots/snap 0.png' -o part.png --rows 0:100` does the same to a capture already on the card.
-Without `--rm` the capture stays on the card; with it, `shot` deletes that capture once your picture is saved
-(what `rm` answers on 1.99.21 is not confirmed; see [Tested on](#tested-on)).
+Without `--rm` the capture stays on the card; with it, `shot` deletes that capture once your picture is saved.
+On firmware 1.99.26 `rt4k shot input -o FILE --rm` worked end to end: the whole 1920x1080 file (6,227,343 bytes) was
+fetched in about 3 minutes including the capture, and `rm` of its path, which holds a space, was accepted and the card's
+listing afterwards no longer held it. A copy scaled down with `--step 4` of the 4K HDR capture (24,896,239 bytes on the
+card) took 3 min 17 s and gave a 960x540 picture of 55,511 bytes that shows the output correctly.
 
 ## The optional watcher
 
@@ -154,8 +158,8 @@ next core change. The map is read when the watcher starts; restart it after an e
 - No command the package sends carries file content or a rename. By themselves, only `snap` (the unit saves a capture)
   and `rm` (sent only for the capture the same run took, after it was fetched and saved) are meant to change the unit's
   card. `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu
-  can, including saving a profile. What `rm` (with a path containing a space) and `apply full` do on firmware 1.99.21
-  has not been confirmed on hardware.
+  can, including saving a profile. `rm` of a path containing a space was accepted on firmware 1.99.26, and `apply full`
+  answered `apply full ok` there.
 - A process ended by SIGTERM or SIGHUP (a closed SSH session, say) cannot clean up: it sends no abort and leaves the lock
   and the unit's speed as they were. The next run takes over a dead holder's lock and finds the unit's speed itself.
 - There is deliberately **no firmware-flashing tool**.
@@ -167,11 +171,10 @@ next core change. The map is read when the watcher starts; restart it after an e
 
 | | |
 |---|---|
-| RT4K | **One RT4K Pro, firmware 1.99.21.** |
+| RT4K | **One RT4K Pro.** Everything tested now was run on **firmware 1.99.26** (build `b1203d`). 1.99.21 remains as what was recorded on 2026-12-04, before the unit was updated. |
 | Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, two today (1.99.21 and 1.99.26). |
-| Not yet confirmed | What `snap 1\|2` (the `snap` status line is recorded), `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been confirmed on hardware; nor that each setting's offset names that setting in the unit's menu (checked only offline, against a loaded profile); nor the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed-on-19921). |
-| Experimental | `rt4k set NAME VALUE` (the write; `set list` and `set get` are not experimental) and `rt4k shot ... --rm` have not yet been run on firmware 1.99.21, and `--help` says so. |
-| Waking | Seen on one RT4K Pro on firmware 1.99.26: after `rt4k remote pwr` the unit is asleep and answers nothing to `ver` at any speed; `rt4k wake` then sends a bare line ending and `pwr on` at 2,000,000 baud, and the unit answers `Power On Requested`; about 8 s later `ver` answers again. Awake, `pwr on` is answered `Bad Command: pwr on`. After waking, the unit has loaded its own start-up profile. |
+| Confirmed on 1.99.26 | `wake` on a sleeping unit: after `rt4k remote pwr` the unit answers nothing to `ver` at any speed; a bare line ending and `pwr on` at 2,000,000 baud get `Power On Requested`, and about 8 s later `ver` answers again. Awake, `pwr on` is answered `Bad Command: pwr on`. **After waking the unit has loaded its own start-up profile**, not the one it had before it slept. `set NAME VALUE`: `poke 0x25b4 01` answered `poke ok 1 @ 9652`, `apply full` answered `apply full ok`, `peek` read the byte back, and the unit's own menu then read "Tube Shape: Cylindrical"; loading the profile put it back to "Flat". The unit's menu, stepped one notch at a time, put Tube Shape at offset 0x25b4 and Bezel Style at 0x25b5, as the catalog has them, and all 45 catalog rows decode identically from the live block and from a loaded profile. `shot ... --rm` (`snap 1\|2`, `rm` of a path with a space), `remote menu`, `down` and `pwr`, `load`, `ls`, `stat`, `get`, `osd`, `struct` and `status`. The watcher: `ps w` on the MiSTer (BusyBox 1.33.1) shows `python3 /media/fat/party-line/rt4k.py watch`, and it holds 11,148 kB. |
+| Not yet confirmed | Reads on other firmware; the remote keys other than `menu`, `down` and `pwr`; that a core switch that loads a profile discards a `set` change; the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed). |
 | RT4K CE | **Untested.** |
 | MiSTer | DE10-Nano, Python 3.9.6. |
 | Host link | USB power/data splitter to a MiSTer USB port. |
@@ -187,7 +190,7 @@ sh utils/pre-push.sh    # the tools CI runs, on Python 3.13
 ```
 
 The tests run the package against a fake RT4K on a pseudo-terminal, with replies recorded from an RT4K Pro on firmware
-1.99.21. `tests/test_docs.py` checks that the table of commands above is the command line's own set, and replays every
+1.99.21 and, for what was seen later, 1.99.26. `tests/test_docs.py` checks that the table of commands above is the command line's own set, and replays every
 example in [docs/api.md](docs/api.md). Set-up is in [CONTRIBUTING.md](CONTRIBUTING.md#set-up).
 
 ## More documents

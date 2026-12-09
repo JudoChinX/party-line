@@ -4,7 +4,8 @@ RetroTINK has not published a specification for the RT4K's extended serial inter
 what the `party_line` package sends and expects, and says for each part how much is known. Replies marked
 "recorded" were captured from **one RT4K Pro on firmware 1.99.21** and are kept in `tests/fixtures/`. Where a
 reply was not recorded there, this page says so; the list is at the end,
-[Not confirmed on 1.99.21](#not-confirmed-on-19921).
+[Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
+[Seen on 1.99.26](#seen-on-19926); it was not kept as recordings.
 
 ## Contents
 
@@ -17,7 +18,8 @@ reply was not recorded there, this page says so; the list is at the end,
 - [Ranged reads of a file](#ranged-reads-of-a-file)
 - [The settings block](#the-settings-block)
 - [Screenshots](#screenshots)
-- [Not confirmed on 1.99.21](#not-confirmed-on-19921)
+- [Seen on 1.99.26](#seen-on-19926)
+- [Not confirmed](#not-confirmed)
 
 ## Transport
 
@@ -87,8 +89,8 @@ stripped:
 | `ls <dir>` | one `ent t=<F or D> sz=<bytes> mt=<unix time> nm=<name>` for each entry, then `ls end <n>`; at 1,000,000 baud | recorded |
 | `stat <path>` | `stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4`, or `stat err=2 NOSUCH` | recorded |
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
-| `remote <key>` | `Serial Remote: <key>` | not recorded |
-| `prof load <path>` | `prof load ok` | not recorded |
+| `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
+| `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 
 Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
@@ -193,9 +195,9 @@ windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes
 
 | Sent | Reply | State |
 |---|---|---|
-| `peek 0x<offset in hex> <length in bytes>` | rows `peek <5 hex digits> <up to 32 bytes in hex>`, the digits being the row's offset | recorded |
-| `poke 0x<offset in hex> <bytes in hex>` | begins `poke ok` | not recorded |
-| `apply full` | lines of engine state | not recorded |
+| `peek 0x<offset in hex> <length in bytes>` | rows `peek <5 hex digits> <up to 32 bytes in hex>`, the digits being the row's offset (`peek 025B4 01`) | recorded; seen on 1.99.26 |
+| `poke 0x<offset in hex> <bytes in hex>` | `poke ok <count> @ <offset>`, both decimal (`poke ok 1 @ 9652`) | seen on 1.99.26 |
+| `apply full` | `apply full ok` | seen on 1.99.26; older firmware printed other lines |
 
 The package pokes at most 64 bytes at a time, in lower-case hex, and reads a reply only if its rows are
 contiguous from the offset asked for and number at most 64.
@@ -206,8 +208,9 @@ other the setting commands answer `unsupported` and send nothing but the connect
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.
 
-Firmware 1.99.8 acknowledged a poke as `poke ok <count> @ <offset>`. The package checks that form against what it
-sent if it sees it, and accepts any other reply that begins `poke ok`.
+Firmware 1.99.8 and 1.99.26 acknowledged a poke as `poke ok <count> @ <offset>`. The package checks that form against
+what it sent if it sees it, and accepts any other reply that begins `poke ok`. It checks no reply to `apply full`:
+older firmware printed other lines than 1.99.26's `apply full ok`, so the read-back is the check.
 
 ## Screenshots
 
@@ -216,8 +219,8 @@ From firmware 1.99.9 the unit can save a picture of its input or output to its c
 | Sent | Reply | State |
 |---|---|---|
 | `snap` | `snap state <s> row <r> lost <l>`; state 0 is idle | recorded |
-| `snap 1` (input) or `snap 2` (output) | `snap: <name> <width>x<height>` | not recorded |
-| `rm <path>` | begins `rm ok` | not recorded |
+| `snap 1` (input) or `snap 2` (output) | `snap: <name> <width>x<height>` | seen on 1.99.26 |
+| `rm <path>` | begins `rm ok` | seen on 1.99.26, with a path that holds a space |
 
 The package takes the unit's name for the file, which may hold spaces (`snap 0.png`), and the capture is at
 `/screenshots/<name>`. It refuses a name that is not 1 to 64 letters, digits, spaces, dots, dashes and underscores, not starting with a dot
@@ -233,23 +236,40 @@ its size: a 1920x1080 capture is 6,227,343 bytes and a 3840x2160 HDR capture 24,
 the unit reports against the one its header implies, and checks every row's block header before using it. It
 rebuilds a band of rows, or a copy scaled down by averaging runs of pixels, as an ordinary compressed PNG.
 
-## Not confirmed on 1.99.21
+## Seen on 1.99.26
 
-The package sends the following, but what the unit answers on firmware 1.99.21 has not been recorded or run on
-hardware. Each is covered by tests only against the package's own fake.
+The unit was updated from 1.99.21 to 1.99.26 (build `b1203d`, the same `struct` line) on 2026-12-09, and what follows
+was seen on it that day, on one RT4K Pro. The package's fake answers these as the unit did.
 
-- `snap 1` and `snap 2` (the `snap` status line is recorded): the reply `snap: <name> <width>x<height>`.
-- `rm`: its reply and its effect, with a path containing a space (as capture names do).
-- `poke`: its reply (the `poke ok <count> @ <offset>` form came from firmware 1.99.8) and that a poke is kept until
-  `apply full`.
-- `apply full`: its reply and effect on the unit.
-- `remote` and `prof load`: their replies on this firmware.
+- `ls`, `stat` (also of a path with a space under `/screenshots`), `get`, `osd`, `struct` and `status` worked as
+  on 1.99.21. A missing file is `stat err=2 NOSUCH` and `get err: cannot open <path>`.
+- `remote menu`, `remote down` and `remote pwr` (`Serial Remote: pwr`, after which the unit sleeps); `load DV1/MENU.rt4`
+  answered `prof load ok`.
+- `pwr on`: `Power On Requested` when the unit was asleep, `Bad Command: pwr on` when it was awake
+  ([Waking](#waking-a-sleeping-unit)).
+- `poke 0x25b4 01` answered `poke ok 1 @ 9652`; `apply full` answered `apply full ok`; `peek 0x25b4 1` answered `peek 025B4 01`.
+  After that poke and apply the unit's own menu page read "Tube Shape: Cylindrical"; loading the profile again put it
+  back to "Flat".
+- The unit's own menu, stepped one notch at a time with the live block read back after each step, put Tube Shape at live
+  offset 0x25b4 (1 = Cylindrical, 2 = Spherical) and Bezel Style at 0x25b5 (1 = Classic, 3 = No Bezel): the catalog's
+  offsets and codes. All 45 catalog rows decode identically from the live block and from the loaded profile.
+- `snap 2` took a capture (`/screenshots/snap 1.png`, 24,896,239 bytes) in about 97 s. `rt4k shot input -o FILE --rm`
+  worked end to end: `snap 1` took `/screenshots/snap 2.png` (1920x1080), the whole file, 6,227,343 bytes, was fetched in
+  about 3 minutes including the capture, and `rm` of that path, which holds a space, was accepted (`rm ok`); the
+  card's listing afterwards no longer held it, and the two captures that were there before were untouched.
+- `rt4k get "/screenshots/snap 1.png" -o FILE --step 4` on the 4K HDR capture took 3 min 17 s and wrote a 960x540 picture
+  of 55,511 bytes that shows the output correctly.
+- The watcher ran: `ps w` on the MiSTer (BusyBox 1.33.1) shows the whole line `python3 /media/fat/party-line/rt4k.py watch`,
+  and its resident memory was 11,148 kB.
+
+## Not confirmed
+
+The package sends the following, but it has not been run on hardware, or only on firmware older than 1.99.26:
+
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
-- That each setting's offset names that setting in the unit's menu on 1.99.21: it was checked only offline, against a
-  loaded profile.
-- That a `set` change is live only, and that `prof load` or a core switch discards it: as observed on firmware 1.99.8,
-  and not confirmed on 1.99.21.
+- The remote keys other than `menu`, `down` and `pwr`.
+- That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
   are tested only against a fake card and through stub tools.
 - The RT4K CE: not tested at all.

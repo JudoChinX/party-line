@@ -321,8 +321,8 @@ class FakeRT4K:
     def _block(self, line: str) -> list[str]:
         """What the unit says to a line about its live block, as it said it; nothing for any other line.
 
-        `peek` sends rows of 32 bytes, `poke` says `poke ok <count> @ <offset>` (the form of firmware 1.99.8) and
-        `apply full` sends lines of engine state.
+        `peek` sends rows of 32 bytes, `poke` says `poke ok <count> @ <offset>` and `apply full` says `apply full ok`,
+        as recorded from an RT4K Pro on firmware 1.99.26 (`peek 025B4 01`, `poke ok 1 @ 9652`).
         """
         peek, poke = _PEEK.fullmatch(line), _POKE.fullmatch(line)
         lines: list[str] = []
@@ -330,7 +330,7 @@ class FakeRT4K:
             offset = int(peek.group(1), 16)
             data = bytes(self.block[offset : offset + int(peek.group(2))])
             lines = [
-                f'{PREFIX}peek {offset + at:05x} {data[at : at + 32].hex().upper()}' for at in range(0, len(data), 32)
+                f'{PREFIX}peek {offset + at:05X} {data[at : at + 32].hex().upper()}' for at in range(0, len(data), 32)
             ]
         elif poke:
             offset, data = int(poke.group(1), 16), bytes.fromhex(poke.group(2))
@@ -338,7 +338,7 @@ class FakeRT4K:
                 self.block[offset : offset + len(data)] = data
             lines = [f'{PREFIX}poke ok {len(data)} @ {offset}']
         elif line == 'apply full':
-            lines = [f'{PREFIX}crt off', f'{PREFIX}rt4k engine state 0']
+            lines = [f'{PREFIX}apply full ok']
         return lines
 
     def _consume(self) -> None:

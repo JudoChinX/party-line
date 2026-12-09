@@ -16,7 +16,6 @@ from typing import Callable
 from typing import Optional
 
 DATA_FIELD = 'data'
-EXPERIMENTAL = 'experimental: not yet run on firmware 1.99.21'
 KIND_ACKED = 'acked'
 KIND_LISTING = 'listing'
 KIND_RANGED = 'ranged'

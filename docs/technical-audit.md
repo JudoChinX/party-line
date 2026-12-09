@@ -42,10 +42,11 @@ trust what comes back, and does not fight other tools for the port.
 - No command it sends carries file content or a rename. By themselves, only `snap` (the unit saves a capture) and `rm`
   (sent only for the capture the same run took, after it was fetched and saved) are meant to change the unit's card.
   `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu can,
-  including saving a profile. What `rm` (with a path containing a space) and `apply full` do on firmware 1.99.21 has not
-  been confirmed on hardware.
+  including saving a profile. `rm` of a path that holds a space was accepted by firmware 1.99.26 and the file was gone
+  afterwards; `apply full` answered `apply full ok` there.
 - It sends nothing meant to store settings. A `set` changes the unit's live settings block, which is expected to be
-  discarded by a profile load (as observed on firmware 1.99.8); that is not confirmed on 1.99.21.
+  discarded by a profile load: observed on firmware 1.99.8, and on 1.99.26 loading the profile again put a changed Tube Shape back
+  to Flat.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
 - It collects nothing and sends nothing anywhere.
@@ -365,16 +366,16 @@ example with the device's serial number) before it is used.
 | Older than 1.75.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. | Against the fake only. |
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot` is `unsupported`, and so is `set`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `set` is `unsupported`. | **Not run** on this firmware. |
-| 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro. `snap 1|2` (the status form is recorded), `rm`, `poke` and `apply full` unconfirmed (below). |
-| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21. Tube Shape and Bezel Style were checked against the unit's own menu, and all 45 rows decode identically from the live block and from a loaded profile. |
+| 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
+| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Tube Shape and Bezel Style were checked against the unit's own menu, and all 45 rows decode identically from the live block and from a loaded profile. |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
-`firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed on 1.99.21 (see
-[protocol.md](protocol.md#not-confirmed-on-19921)): what `snap 1|2`, `rm`, `poke` and `apply full` answer, that each
-setting's offset names that setting in the unit's menu on 1.99.21 (checked only offline, against a loaded profile), and
-the installer's live steps (reloading udev, starting and stopping the watcher) on a real MiSTer, which are tested only
-against a fake card and through stubs. The `snap` status line is recorded on 1.99.21.
+`firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed (see
+[protocol.md](protocol.md#not-confirmed)): reads on firmware before 1.99.21, the remote keys other than `menu`, `down`
+and `pwr`, and the installer's live steps (reloading udev, starting and stopping the watcher) on a real MiSTer, which
+are tested only against a fake card and through stubs. Which settings' offsets were checked against the unit's menu,
+and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions
 
@@ -398,7 +399,8 @@ against a fake card and through stubs. The `snap` status line is recorded on 1.9
 ## Testing strategy
 
 - **A fake RT4K on a pty** (`tests/fake_rt4k.py`). It answers lines from replies **recorded from an RT4K Pro on
-  firmware 1.99.21** (`tests/fixtures/`), serves frames for acknowledged transfers, keeps a settings block and a card,
+  firmware 1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26 (a
+  sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`), serves frames for acknowledged transfers, keeps a settings block and a card,
   and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. The
   package runs against it through a real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
