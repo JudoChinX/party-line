@@ -23,7 +23,9 @@ from party_line import port
 from party_line import rtl1
 
 BAUD_REVERT_S = 5.3
+DONE_S = 1.0
 LADDER = (2000000, 1000000, 500000)
+MAX_DONE_LINES = 8
 MAX_FILE = 64 * 1024 * 1024
 MAX_RANGES = 16384
 MAX_REPLY_LINES = 1024
@@ -86,6 +88,10 @@ class RefusedError(SessionError):
         """Keep what the unit said with the message."""
         super().__init__(message)
         self.lines = lines
+
+
+class _Mismatch(SessionError):
+    """A window was received and acknowledged in full, but its data does not match the SHA-256 the unit sent."""
 
 
 class _Retry(SessionError):
@@ -342,6 +348,7 @@ class Session:
         self.model = ''
         self.notes: list[str] = []
         self._buffer = b''
+        self._closes = True
         self._fd = fd
         self._echoed = False
         self._pos = 0
@@ -398,6 +405,30 @@ class Session:
             self._abort(nonce, 0)
             raise RefusedError(reason, [])
         return nonce
+
+    def _closing(self, verb: str) -> None:
+        """Read the line with which the unit closes an acknowledged transfer, `<verb> done`.
+
+        The unit prints it after the transfer's last frame, and answers no command written before it has: the next
+        line is written only once this has read it. A unit that does not send it is not an error: the wait is
+        DONE_S at most, and at most MAX_DONE_LINES lines are looked at, whatever the unit says. Once a window has
+        ended without it, none is waited for again on this connection.
+        """
+        if not self._closes:
+            return
+        closing = f'{verb} done'
+        end = _now() + DONE_S
+        seen = 0
+        found = False
+        while not found and seen < MAX_DONE_LINES and _now() < end:
+            text = self._next_line()
+            if text is None:
+                self._buffer = self._buffer[self._pos :] + self._read(end - _now())
+                self._pos = 0
+            else:
+                seen += 1
+                found = text == closing
+        self._closes = found
 
     def _drain(self, timeout: float) -> None:
         """Read and throw away everything the unit sends for timeout seconds, a partial line included."""
@@ -471,6 +502,8 @@ class Session:
 
         Raises:
             _Retry: If the window failed; the unit has been told to stop.
+            _Mismatch: If every frame was acknowledged and the digest does not agree; the unit has not been told to stop,
+                and still has its closing line to print.
             OSError: If the port fails.
         """
         receiver = _Receiver(nonce)
@@ -498,7 +531,7 @@ class Session:
             raise
         data = b''.join(receiver.chunks)
         if hashlib.sha256(data).digest() != receiver.digest:
-            raise _Retry('the data does not match the SHA-256 the unit sent')
+            raise _Mismatch('the data does not match the SHA-256 the unit sent')
         return data
 
     def _negotiate(self, rate: int) -> None:
@@ -624,6 +657,21 @@ class Session:
             raise RefusedError(f'the unit refused {wire.split()[0]}: {last}', lines)
         return last, commands.parse_fields([last])
 
+    def _received(self, wire: str, nonce: int) -> bytes:
+        """One window's bytes, and then the line that closes it, which is read whether or not the digest agreed.
+
+        Raises:
+            _Retry: If the window failed, or its data does not match the digest; the closing line has been read.
+            OSError: If the port fails.
+        """
+        try:
+            data = self._frames(nonce)
+        except _Mismatch as error:
+            self._closing(wire.split()[0])
+            raise _Retry(str(error)) from None
+        self._closing(wire.split()[0])
+        return data
+
     def _restore(self) -> None:
         """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more."""
         try:
@@ -661,7 +709,7 @@ class Session:
         for _ in range(WINDOW_ATTEMPTS):
             try:
                 line, ready = self._ready(wire)
-                data = self._frames(self._admit(ready, screen))
+                data = self._received(wire, self._admit(ready, screen))
                 if check is not None:
                     check(ready, data)
                 return line, ready, data
