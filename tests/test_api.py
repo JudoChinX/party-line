@@ -141,6 +141,24 @@ def test_wake_keeps_a_port_that_will_not_close_cleanly_as_a_warning(
     assert result.ok and result.warning == 'the port did not close cleanly: Input/output error'
 
 
+def test_wake_that_fails_keeps_the_close_failure_as_a_warning_too(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A silent unit is `no_reply`, and a port that then will not close says so beside it."""
+    rt4k.faults.silent = True
+    real = session.Session.close
+
+    def close(self: session.Session) -> None:
+        real(self)
+        raise OSError('Input/output error')
+
+    monkeypatch.setattr(session.Session, 'close', close)
+    result = api.run('wake')
+    assert _code(result) == api.NO_REPLY
+    assert result.warning == 'the port did not close cleanly: Input/output error'
+    _no_lock()
+
+
 def test_to_json_is_one_line_of_the_documented_fields_in_order(rt4k: FakeRT4K) -> None:
     """The JSON holds schema, command, ok, data, raw and error, and not the Python-only warning or content."""
     rt4k.files[MENU] = b'abc'

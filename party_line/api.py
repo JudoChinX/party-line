@@ -222,14 +222,15 @@ def _wake(name: str, wait_s: float) -> Result:
     refused = _claim(name, wait_s)
     if refused is not None:
         return refused
+    said: list[str] = []
     try:
-        reply, warning = session.wake()
-        result = Result(name, True, commands.BY_NAME[name].parse(reply.lines), reply.lines, warning=warning)
+        reply = session.wake(said)
+        result = Result(name, True, commands.BY_NAME[name].parse(reply.lines), reply.lines)
     except _FAILURES as error:
         result = failure(name, error)
-        result.warning = '; '.join(_port_warning()) or None
     finally:
         port.drop_lock()
+    result.warning = '; '.join(said) or None
     return result
 
 
