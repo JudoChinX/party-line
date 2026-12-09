@@ -86,7 +86,7 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it (`--rm` is experimental: not yet run on firmware 1.99.21). |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
 | `remote` | `rt4k remote KEY` | Press one remote button (`pwr` = sleep). |
-| `wake` | `rt4k wake` | Wake the unit from sleep (experimental: not yet run on firmware 1.99.21). |
+| `wake` | `rt4k wake` | Wake the unit from sleep, even though a sleeping unit answers nothing to the probe every other command starts with. The unit then loads its own start-up profile, not the one it had loaded before it slept: load the profile you want afterwards. |
 | `watch` | `rt4k watch [--once]` | The optional watcher; see [below](#the-optional-watcher). |
 
 A command that fails prints `rt4k: <code>: <message>` on stderr and exits non-zero; the codes and statuses are in
@@ -170,7 +170,8 @@ next core change. The map is read when the watcher starts; restart it after an e
 | RT4K | **One RT4K Pro, firmware 1.99.21.** |
 | Other firmware | Reads are expected to work from 1.75.0, the first with serial over USB at 2,000,000 baud, but have **not been run** there. `set` works only on a listed firmware layout, one today. |
 | Not yet confirmed | What `snap 1\|2` (the `snap` status line is recorded), `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been confirmed on hardware; nor that each setting's offset names that setting in the unit's menu (checked only offline, against a loaded profile); nor the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. See [docs/protocol.md](docs/protocol.md#not-confirmed-on-19921). |
-| Experimental | `rt4k set NAME VALUE` (the write; `set list` and `set get` are not experimental), `rt4k shot ... --rm` and `rt4k wake` have not yet been run on firmware 1.99.21, and `--help` says so. `wake` has a specific doubt: every command first asks the unit for `ver`, and a sleeping unit is believed not to answer, so `wake` may report `no_reply` without ever sending `pwr on`; this has not been tried. |
+| Experimental | `rt4k set NAME VALUE` (the write; `set list` and `set get` are not experimental) and `rt4k shot ... --rm` have not yet been run on firmware 1.99.21, and `--help` says so. |
+| Waking | Seen on one RT4K Pro on firmware 1.99.26: after `rt4k remote pwr` the unit is asleep and answers nothing to `ver` at any speed; `rt4k wake` then sends a bare line ending and `pwr on` at 2,000,000 baud, and the unit answers `Power On Requested`; about 8 s later `ver` answers again. Awake, `pwr on` is answered `Bad Command: pwr on`. After waking, the unit has loaded its own start-up profile. |
 | RT4K CE | **Untested.** |
 | MiSTer | DE10-Nano, Python 3.9.6. |
 | Host link | USB power/data splitter to a MiSTer USB port. |

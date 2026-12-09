@@ -217,6 +217,22 @@ def _said(error: Exception) -> list[str]:
     return [str(error)] if isinstance(error, session.MissingError) else []
 
 
+def _wake(name: str, wait_s: float) -> Result:
+    """Take the port lock and send `pwr on`, with the unit found first or, if it is asleep, not; release the lock."""
+    refused = _claim(name, wait_s)
+    if refused is not None:
+        return refused
+    try:
+        reply, warning = session.wake()
+        result = Result(name, True, commands.BY_NAME[name].parse(reply.lines), reply.lines, warning=warning)
+    except _FAILURES as error:
+        result = failure(name, error)
+        result.warning = '; '.join(_port_warning()) or None
+    finally:
+        port.drop_lock()
+    return result
+
+
 def failure(name: str, error: Exception) -> Result:
     """The Result for a failure: its code, its message, and what the unit said, if it said anything.
 
@@ -285,7 +301,11 @@ def run(
         _check(command, value, offset, length)
     except commands.ValidationError as error:
         return failure(name, error)
-    return with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
+    return (
+        _wake(name, wait_s)
+        if name == 'wake'
+        else with_session(name, wait_s, lambda link: _answer(link, command, value, offset, length))
+    )
 
 
 def save(path: str, content: bytes) -> None:

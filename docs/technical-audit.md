@@ -65,7 +65,7 @@ defend against a local attacker. What it does defend against is **mistakes and m
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
 second USB device that presents the FT232R's USB id (it would be sent the probe, a bare line ending and `ver` at up to three speeds, and nothing else unless it answers like
-an RT4K; see [the udev rule](#the-udev-rule)); two tools that both ignore the lock.
+an RT4K, except that one that stays silent to `ver` would be sent a single `pwr on` by `rt4k wake` only; see [the udev rule](#the-udev-rule)); two tools that both ignore the lock.
 
 ## Architecture
 
@@ -116,7 +116,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `stat` | `stat <path>` | Reads a file's size and time. |
 | `get` | `get -a -o <offset> -l <length> -- <path>` | Reads a window of a file on the card. |
 | `remote` | `remote <key>` | Presses one button of the remote. The keys are a fixed list. |
-| `pwr` | `pwr on` | Wakes the unit. |
+| `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
 | `baud` | `baud <n>`; `baud ok` | Changes the line speed: `baud 1000000` and `baud 2000000` only. (500,000 is a speed the connect probe listens at, never one it asks for.) |
 | `struct` | `struct` | Reads the layout of the settings block. |
 | `peek` | `peek 0x<offset> <length>` | Reads the settings block. Only `settings.py` sends it. |
@@ -126,7 +126,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `rm` | `rm <path>` | Deletes a screenshot. Only `shot.py` sends it, for `/screenshots/<name>.png` and only the capture that run took. |
 
 Besides these, the session writes the two bytes `\r\n` once for each speed it tries at connect, to clear a
-half-received line, and the terminator `\r` after each line.
+half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing), and the terminator `\r` after each line.
 
 Every argument is checked before it is formatted into a line: a card path is printable ASCII, up to 200 characters,
 with no `..` segment and, except under `/screenshots/`, no space; a field is an integer in `0..0x4000000` or 2 to 128
@@ -212,6 +212,8 @@ whatever the unit's menu can, including saving a profile.)
 - `test_the_scan_sees_a_capture_word_however_it_is_quoted` shows that the scan finds a word however it is quoted.
 - `test_a_conversation_is_told_from_its_probe` shows that the traffic check does not mistake a bare connection for a
   command.
+- `test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on`, `test_wake_reaches_a_sleeping_unit_that_answers_nothing_to_ver`
+  and `test_only_wake_sends_to_a_unit_that_did_not_answer_ver` show that `wake` alone sends past a silent probe, with one `pwr on`.
 
 **3. The live state is written in three ways only**: loading a profile (`prof load`), pressing a button (`remote`,
 and `pwr on` for `wake`), and the catalogued settings (`poke`, then `apply full`). `peek`, `poke` and `apply` are named
@@ -353,7 +355,7 @@ alone; see [zaparoo.md](zaparoo.md). **Its limit:** it matches FTDI's generic FT
 RT4K. A second FT232R on the MiSTer (another serial adapter) would match too, and the two would fight over the name
 `/dev/rt4k-serial`; the one that appears later replaces the other's node. The package then finds the unit by the id and the node's device
 numbers, so it may open the wrong FT232R; it sends that device `\r\n` and `ver`, and sends nothing more unless the
-device answers `ver` as an RT4K does. If a second FT232R is needed, the rule has to be narrowed by hand (for
+device answers `ver` as an RT4K does (`rt4k wake` alone sends a device that stays silent to `ver` one `pwr on`). If a second FT232R is needed, the rule has to be narrowed by hand (for
 example with the device's serial number) before it is used.
 
 ## Firmware

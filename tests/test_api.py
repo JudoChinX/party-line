@@ -16,6 +16,7 @@ from party_line import commands
 from party_line import port
 from party_line import rtl1
 from party_line import session
+from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 MENU = '/profile/DV1/MENU.rt4'
@@ -48,7 +49,7 @@ _data_cases: dict[str, dict[str, Any]] = {
     },
     'remote': {'args': ['remote', 'menu'], 'types': {'key': str}},
     'load': {'args': ['load', 'DV1/MENU.rt4'], 'types': {'profile': str}},
-    'wake': {'args': ['wake'], 'types': {}},
+    'wake': {'args': ['wake'], 'types': {'woken': bool}},
     'osd': {'args': ['osd'], 'types': {'rows': list}},
     'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str}},
 }
@@ -74,6 +75,70 @@ def test_every_command_gives_data_of_its_documented_types(
     assert shown == result.data
     assert port.lock_holder() is None
     assert not os.path.exists(port.LOCK)
+
+
+def test_wake_reaches_a_sleeping_unit_and_says_so(rt4k: FakeRT4K) -> None:
+    """A unit that answers nothing to `ver` is sent one `pwr on`, and `woken` is true."""
+    rt4k.sleep()
+    result = api.run('wake')
+    assert (result.ok, result.data, result.raw, result.error) == (True, {'woken': True}, [fake_rt4k.POWER_ON], None)
+    assert rt4k.lines == ['ver', 'pwr on']
+    _no_lock()
+
+
+def test_wake_on_an_awake_unit_is_a_success_that_woke_nothing(rt4k: FakeRT4K) -> None:
+    """`Bad Command: pwr on` is the awake unit's reply: success, and `woken` is false."""
+    result = api.run('wake')
+    assert (result.ok, result.data, result.raw) == (True, {'woken': False}, ['Bad Command: pwr on'])
+    assert rt4k.lines == ['ver', 'pwr on']
+    _no_lock()
+
+
+def test_wake_with_no_unit_answering_is_no_reply_and_the_ports_warning_survives(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Silence to `ver` and to `pwr on` is `no_reply`; the lock is released and the descriptor closed."""
+    path, _ = port.find_tty()
+    rt4k.faults.silent = True
+    monkeypatch.setattr(port, 'find_tty', lambda: (path, 'the udev rule is not active'))
+    before = _fds()
+    result = api.run('wake')
+    assert _code(result) == api.NO_REPLY
+    assert result.warning == 'the udev rule is not active'
+    assert _fds() == before
+    _no_lock()
+
+
+def test_wake_without_a_port_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No unit plugged in: the port module's error, and no lock left."""
+    monkeypatch.setattr(port, 'find_tty', lambda: (None, None))
+    result = api.run('wake')
+    assert (_code(result), result.warning) == (api.NOT_FOUND, None)
+    _no_lock()
+
+
+def test_wake_while_another_tool_holds_the_port_is_busy() -> None:
+    """The lock is taken like any command's, and not waited for past `wait_s`."""
+    _hold_lock(0)
+    result = api.run('wake', wait_s=0.0)
+    assert _code(result) == api.BUSY
+    assert os.path.isdir(port.LOCK)
+
+
+def test_wake_keeps_a_port_that_will_not_close_cleanly_as_a_warning(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit has been told to wake; a close that fails afterwards does not undo that."""
+    assert rt4k.running
+    real = session.Session.close
+
+    def close(self: session.Session) -> None:
+        real(self)
+        raise OSError('Input/output error')
+
+    monkeypatch.setattr(session.Session, 'close', close)
+    result = api.run('wake')
+    assert result.ok and result.warning == 'the port did not close cleanly: Input/output error'
 
 
 def test_to_json_is_one_line_of_the_documented_fields_in_order(rt4k: FakeRT4K) -> None:

@@ -93,7 +93,7 @@ it.
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
-| `wake` | Nothing. The unit answers `Bad Command: pwr on` when it is already awake (as recorded on firmware 1.75 to 1.86, not on 1.99.21), which counts as success. |
+| `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
 | `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
 | `set get`, `set` | `settings`: an object from each setting's name to its value as text, or null if the unit's bytes could not be shown. For `set` it is what was read back after the write. |
 | `shot` | `path`: where the capture is on the card; `width`, `height`: numbers; `saved`: the file written with `-o`, or null; `removed`: a boolean, true once `--rm` deleted the capture. |
@@ -201,7 +201,7 @@ $ rt4k --json remote menu
 
 ```
 $ rt4k --json wake
-{"schema": 1, "command": "wake", "ok": true, "data": {}, "raw": ["Bad Command: pwr on"], "error": null}
+{"schema": 1, "command": "wake", "ok": true, "data": {"woken": false}, "raw": ["Bad Command: pwr on"], "error": null}
 ```
 
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core

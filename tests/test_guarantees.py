@@ -213,6 +213,17 @@ def test_only_audited_words_and_frames_reach_the_unit(
     assert port.lock_holder() is None
 
 
+def test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on(rt4k: FakeRT4K) -> None:
+    """Guarantee 2, for the one command that is sent without the unit having answered: `wake` on a unit asleep."""
+    rt4k.sleep()
+    assert cli.main(['wake']) == 0
+    words = {line.split()[0] for line in rt4k.lines if line.strip()}
+    assert words <= commands.wire_words()
+    assert rt4k.lines == ['ver', 'pwr on']
+    assert not rt4k.frames
+    assert port.lock_holder() is None
+
+
 MEMORY_WORDS = frozenset(['peek', 'poke', 'apply'])
 MEMORY_MODULES = frozenset(['commands.py', 'settings.py'])
 CAPTURE_WORDS = frozenset(['rm', 'snap', 'snap-status', 'snap-take'])

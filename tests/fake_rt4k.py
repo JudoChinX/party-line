@@ -24,6 +24,8 @@ FIXTURES = Path(__file__).parent / 'fixtures'
 POLL_S = 0.002
 NONCE = 0x5B16
 PREFIX = '[COM] '
+# What a sleeping unit says to `pwr on`, recorded from an RT4K Pro on firmware 1.99.26.
+POWER_ON = 'Power On Requested'
 
 # Each capture holds only what the unit sent, so each is named by the wire line that drew it out: the `sent`
 # value recorded for a text step, or the line the capture script sent. Then how many leading lines to skip.
@@ -169,6 +171,7 @@ class _Link:
     send: Optional[_Send] = None
     owed: bytes = b''
     deaf: bool = False
+    asleep: Optional[str] = None
     busy: bool = False
     polls: int = 0
     snaps: int = 0
@@ -268,6 +271,8 @@ class FakeRT4K:
         if self.faults.babble:
             while not self._stop.is_set():
                 self._send((f'{PREFIX}babble\n' * 64).encode('latin-1'))
+        elif self._link.asleep is not None:
+            self._sleeping(line)
         elif not self.faults.silent and not self._transfer(line):
             if self.faults.eio:
                 self._unplug()
@@ -469,6 +474,12 @@ class FakeRT4K:
         else:
             self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
 
+    def _sleeping(self, line: str) -> None:
+        """An asleep unit hears one line: `pwr on` wakes it; nothing else is answered."""
+        if line == 'pwr on':
+            said, self._link.asleep = self._link.asleep, None
+            self._send(f'{PREFIX}{said}\n'.encode('latin-1'))
+
     def _snap(self, line: str) -> list[str]:
         """The unit's capture dialogue.
 
@@ -520,6 +531,10 @@ class FakeRT4K:
         """Close the master end of the pty, so the client's reads fail with EIO."""
         os.close(self._master)
         self._master = -1
+
+    def sleep(self, says: str = POWER_ON) -> None:
+        """Put the unit to sleep: it answers nothing, whatever the speed, but `pwr on`, which it answers with `says`."""
+        self._link.asleep = says
 
     def release(self) -> None:
         """Print the closing line a deaf unit owes, if it owes one: what the unit does once the client has waited."""

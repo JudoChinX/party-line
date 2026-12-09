@@ -10,6 +10,7 @@ reply was not recorded there, this page says so; the list is at the end,
 
 - [Transport](#transport)
 - [Speed](#speed)
+- [Waking a sleeping unit](#waking-a-sleeping-unit)
 - [Text commands](#text-commands)
 - [RTL1 frames](#rtl1-frames)
 - [Acknowledged transfers](#acknowledged-transfers)
@@ -36,7 +37,7 @@ reply was not recorded there, this page says so; the list is at the end,
 At connect the package does not assume what speed the unit is at, because a run that died during a transfer leaves
 it below 2,000,000 baud. It tries 2,000,000, 1,000,000 and 500,000 in that order: at each it sets its line, waits
 0.12 s, sends `\r\n`, throws away what arrives for 0.1 s, and sends `ver`. The first speed at which `ver` answers
-with `FW Version:` is the unit's speed. If none does, the unit is off, asleep or disconnected. The package then
+with `FW Version:` is the unit's speed. If none does, the unit is off, asleep or disconnected (`wake` alone goes on from there; see [Waking](#waking-a-sleeping-unit)). The package then
 brings the unit to 2,000,000 baud.
 
 A change of speed is a handshake the firmware defines:
@@ -57,6 +58,20 @@ The reason is an overrun: an earlier measurement, with `TIOCGICOUNT` on firmware
 FT232R overrunning its 256-byte receive FIFO at 2,000,000 baud on every 2,048-byte frame and not at 1,000,000. It
 has not been repeated on 1.99.21. Short text commands stay at 2,000,000.
 
+## Waking a sleeping unit
+
+Measured on one RT4K Pro on firmware 1.99.26 (build `b1203d`). After `remote pwr` the unit answers `Serial Remote: pwr`
+and sleeps; asleep, it answers nothing to `ver`, at any speed. Sent a bare line ending and then `pwr on` at 2,000,000
+baud, it answers one line, `Power On Requested`, and about 8 s later `ver` answers again. Awake, `pwr on` is
+answered `Bad Command: pwr on`. **Waking makes the unit load its own start-up profile, not the profile that was loaded
+before it slept**, so load the profile you want afterwards.
+
+Every command connects first, and connecting needs `ver` to be answered, so a sleeping unit would be `no_reply` to
+all of them. `wake` alone does not stop there: with the port found and opened and the probe answered by no speed,
+it sets 2,000,000 baud, sends a bare line ending and `pwr on` (and nothing else), and waits 2 s for a reply line.
+`Power On Requested` or `Bad Command: pwr on` is success; no reply is the probe's own `no_reply`; any other line is `refused`. When the probe is answered, `wake` is an
+ordinary command: the firmware gate applies, and `pwr on` is sent once.
+
 ## Text commands
 
 These are all the first words the package ever sends: `ver`, `prof`, `input`, `output`, `osd`, `ls`, `stat`, `get`,
@@ -74,7 +89,7 @@ stripped:
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
 | `remote <key>` | `Serial Remote: <key>` | not recorded |
 | `prof load <path>` | `prof load ok` | not recorded |
-| `pwr on` | `Bad Command: pwr on` when the unit is already awake | not recorded |
+| `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 
 Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
 `/screenshots/`, where the unit's own names (`snap 0.png`) do. `prof load` takes a path relative to `/profile`,
@@ -228,10 +243,7 @@ hardware. Each is covered by tests only against the package's own fake.
 - `poke`: its reply (the `poke ok <count> @ <offset>` form came from firmware 1.99.8) and that a poke is kept until
   `apply full`.
 - `apply full`: its reply and effect on the unit.
-- `remote`, `prof load` and `pwr on`: their replies on this firmware.
-- `wake` (`pwr on`) is experimental for a further reason: every command first asks the unit for `ver`, and a sleeping
-  unit is believed not to answer it, so `wake` may report `no_reply` without ever sending `pwr on`. This has not been
-  tried.
+- `remote` and `prof load`: their replies on this firmware.
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - That each setting's offset names that setting in the unit's menu on 1.99.21: it was checked only offline, against a

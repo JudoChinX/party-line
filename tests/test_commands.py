@@ -395,7 +395,8 @@ _parse_cases = {
     'rm': {'name': 'rm', 'lines': ['rm ok'], 'expected': {}},
     'remote': {'name': 'remote', 'lines': ['Serial Remote: menu'], 'expected': {'key': 'menu'}},
     'load': {'name': 'load', 'lines': ['prof load ok'], 'expected': {}},
-    'wake': {'name': 'wake', 'lines': ['Bad Command: pwr on'], 'expected': {}},
+    'wake_awake': {'name': 'wake', 'lines': ['Bad Command: pwr on'], 'expected': {'woken': False}},
+    'wake_asleep': {'name': 'wake', 'lines': ['Power On Requested'], 'expected': {'woken': True}},
 }
 
 
