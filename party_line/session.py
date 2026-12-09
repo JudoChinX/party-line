@@ -37,6 +37,7 @@ REPLY_PREFIXES = ('[COM] ', '[MCU] ')
 RUN_BAUD = 2000000
 STALL_S = 2.0
 TRANSFER_BAUD = 1000000
+WAKE_REPLY_S = 2.0
 WINDOW = 262144
 WINDOW_ATTEMPTS = 4
 WINDOW_MAX_S = 30.0
@@ -64,6 +65,7 @@ _SETTLE_S = 0.12
 _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
 _T = TypeVar('_T')
+_WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
 
 
 class SessionError(RuntimeError):
@@ -330,6 +332,41 @@ def connect() -> tuple[Session, Optional[str]]:
         link.close()
         raise
     return link, warning
+
+
+def wake() -> tuple[Reply, Optional[str]]:
+    """Send `pwr on`, to a unit that answers `ver` or to one that is asleep and answers nothing.
+
+    The one command that is sent before the unit has been found: if `ver` is answered at no speed, `pwr on` is sent
+    once at RUN_BAUD and WAKE_REPLY_S is waited for a reply. Nothing else is ever sent on that path. The port is
+    closed however this ends.
+
+    Returns:
+        The reply (`Power On Requested` for a unit that was asleep, `Bad Command: pwr on` for one that was
+        awake), and the port's warning, if it has one.
+
+    Raises:
+        port.NotFoundError: If the unit's port is not there.
+        port.PortError: If the line refuses a speed.
+        NoReplyError: If the unit answers neither `ver` nor `pwr on`.
+        UnsupportedError: If the unit answers `ver` and its firmware is too old.
+        RefusedError: If a sleeping unit answers `pwr on` with something else.
+        SessionError: If the conversation fails.
+        OSError: If the port cannot be opened or breaks.
+    """
+    path, warning = port.find_tty()
+    if path is None:
+        raise port.NotFoundError('the RT4K is not plugged in: no FT232R serial port found')
+    link = Session(port.open_tty(path))
+    said = [warning] if warning else []
+    try:
+        reply = link.wake()
+    finally:
+        try:
+            link.close()
+        except OSError as error:
+            said.append(f'the port did not close cleanly: {error}')
+    return reply, '; '.join(said) or None
 
 
 class Session:
@@ -696,6 +733,24 @@ class Session:
         lines = self._exchange('ver', until=lambda text: text.startswith(('Build tag', 'Bad Command')))
         return commands.parse_ver(lines)
 
+    def _wake_blind(self) -> Reply:
+        """Send `pwr on` at RUN_BAUD to a unit that has answered nothing, and wait for its reply.
+
+        Raises:
+            NoReplyError: If it says nothing within WAKE_REPLY_S.
+            RefusedError: If it says something other than the two replies it gives to `pwr on`.
+        """
+        port.set_baud(self._fd, RUN_BAUD)
+        self.baud = RUN_BAUD
+        _sleep(_SETTLE_S)
+        self._write(b'\r\n')
+        _sleep(_RESYNC_S)
+        self._drain(_DRAIN_S)
+        reply = self.send(commands.BY_NAME['wake'], first=WAKE_REPLY_S)
+        if not any(line in _WAKE_REPLIES for line in reply.lines):
+            raise RefusedError(f'the unit answered pwr on with something else: {reply.lines[-1]}', reply.lines)
+        return reply
+
     def _window(
         self,
         wire: str,
@@ -923,6 +978,30 @@ class Session:
         if not firmware.supports_reads(self.firmware):
             raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.75.0 or not a version')
         self._negotiate(RUN_BAUD)
+
+    def wake(self) -> Reply:
+        """Send `pwr on`, finding the unit first if it answers `ver`; if it answers at no speed, send it blind.
+
+        Public only because the function `wake`, outside the class, runs it; nothing else should.
+
+        Returns:
+            The unit's reply.
+
+        Raises:
+            NoReplyError: If the unit answers neither `ver` nor `pwr on`; the message is that of `ver`.
+            UnsupportedError: If the unit answers `ver` and its firmware is too old.
+            RefusedError: If a sleeping unit answers `pwr on` with something else.
+            SessionError: If the conversation fails.
+            port.PortError: If the line refuses a speed.
+        """
+        try:
+            self.start()
+        except NoReplyError as silent:
+            try:
+                return self._wake_blind()
+            except NoReplyError:
+                raise silent from None
+        return self.send(commands.BY_NAME['wake'])
 
     def _transfer(self, work: Callable[[], _T]) -> _T:
         """Run work at TRANSFER_BAUD, the speed binary transfers need, and come back to RUN_BAUD after it.

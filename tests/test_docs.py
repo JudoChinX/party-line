@@ -436,7 +436,6 @@ EXPERIMENTAL = 'experimental: not yet run on firmware 1.99.21'
 _experimental_cases = {
     'the_write': (['set', '--help'], 'set'),
     'shot_rm': (['shot', '--help'], 'shot'),
-    'wake': (['wake', '--help'], 'wake'),
 }
 
 
@@ -444,7 +443,7 @@ _experimental_cases = {
 def test_what_has_not_run_on_hardware_is_marked_experimental_in_the_readme_and_the_help(
     case: tuple[list[str], str], capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The three marks go together, deliberately: each is in the command's help and in its row of the README table."""
+    """The marks go together, deliberately: each is in the command's help and in its row of the README table."""
     argv, name = case
     assert cli.main(argv) == 0
     assert EXPERIMENTAL in ' '.join(capsys.readouterr().out.split())

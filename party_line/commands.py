@@ -42,6 +42,7 @@ REMOTE_KEYS = frozenset(
 SCREENSHOT_DIR = '/screenshots/'
 SCREENSHOT_SUFFIX = '.png'
 SESSION_WORDS = frozenset(['baud'])
+WOKEN = 'Power On Requested'
 
 Data = dict[str, Any]
 Parser = Callable[..., Data]
@@ -295,6 +296,19 @@ def parse_ver(lines: list[str]) -> Data:
     return data
 
 
+def parse_wake(lines: list[str]) -> Data:
+    """Parse the reply to `pwr on`.
+
+    Args:
+        lines: Reply lines, prefixes stripped.
+
+    Returns:
+        woken: whether the unit said `Power On Requested`, which it does only when it was asleep; an awake unit
+        answers `Bad Command: pwr on`.
+    """
+    return {'woken': WOKEN in lines}
+
+
 def validate_card_path(path: str) -> None:
     """Accept an absolute path on the RT4K's card, without spaces.
 
@@ -503,7 +517,12 @@ COMMANDS = (
         echo='profile',
     ),
     Command(
-        'wake', 'pwr on', KIND_TEXT, f'Wake the unit from sleep ({EXPERIMENTAL}).', parse_nothing, bad_command_ok=True
+        'wake',
+        'pwr on',
+        KIND_TEXT,
+        'Wake the unit from sleep, even when it answers nothing; it then loads its start-up profile.',
+        parse_wake,
+        bad_command_ok=True,
     ),
     Command(
         'peek',

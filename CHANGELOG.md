@@ -24,6 +24,10 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 - `shot`: have the unit take a screenshot of its input or output (firmware 1.99.9 or later), fetch it, a band of its
   rows or a scaled-down copy, and with `--rm` remove it from the card afterwards (`--rm` is experimental: not yet run
   on firmware 1.99.21).
+- `wake` reaches a unit that is asleep. A sleeping unit answers nothing to `ver`, which every command first asks, so
+  when `ver` is answered at no speed `wake` alone sends a bare line ending and `pwr on` at 2,000,000 baud and waits 2 s
+  for the reply (`Power On Requested`; `data.woken` is true). The unit then loads its own start-up profile, so load the
+  profile you want afterwards. Seen on an RT4K Pro on firmware 1.99.26.
 - `get` of a file in acknowledged windows of 262,144 bytes, each checked against the unit's SHA-256 and tried up to
   4 times, up to 64 MiB; a window of fewer than 2,048 bytes that is not the last is a failed attempt, so a unit cannot hold a read open by sending a byte at a time. `-o` replaces only a regular file or a new name, never a device, FIFO or symlink.
 - `watch`: load the profile a map names for the running core, now and each time the core changes. It reads
@@ -69,9 +73,9 @@ the unit a short fixed list of commands, checks every reply, and keeps one proce
 
 ### Tested on
 
-One RT4K Pro on firmware 1.99.21 with a DE10-Nano MiSTer running Python 3.9.6. The `set` write, `shot --rm` and
-`wake` are marked experimental in `--help` and the README: they have not been run on that firmware, and `wake` may
-report `no_reply` without sending `pwr on`, because every command first asks a sleeping unit for `ver`. Reads are expected to work from firmware
+One RT4K Pro on firmware 1.99.21 with a DE10-Nano MiSTer running Python 3.9.6. The `set` write and `shot --rm`
+are marked experimental in `--help` and the README: they have not been run on that firmware. `wake` on a sleeping unit
+was seen on firmware 1.99.26. Reads are expected to work from firmware
 1.75.0 but have not been run there. What `snap 1|2`, `rm`, `poke` and `apply full` answer on 1.99.21 has not yet been
 confirmed on hardware. The RT4K CE is untested.
 
