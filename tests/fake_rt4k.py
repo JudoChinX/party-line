@@ -111,12 +111,15 @@ class Done:
     Attributes:
         omit: When true the unit never prints the line, as a unit or firmware that does not is imagined to; none has
             been seen to.
+        joined: When true the line is written in the same write as the transfer's last frame, so that the client may
+            read both at once.
         deaf: When true the unit is deaf from the last acknowledgement until the line is printed: a line the client
             writes before that is dropped, never answered, and the closing line is printed after it. Otherwise the
             line is printed at once. `FakeRT4K.release` prints it for a client that is waiting.
     """
 
     omit: bool = False
+    joined: bool = False
     deaf: bool = False
 
 
@@ -188,6 +191,7 @@ class _Send:
     frames: list[rtl1.Frame]
     verb: str
     sent: int = 0
+    closed: bool = False
 
 
 def _capture(stem: str, skip: int) -> list[str]:
@@ -411,6 +415,9 @@ class FakeRT4K:
             data = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
             if self.faults.frames.bad_crc and state.sent == 2:
                 data = data[:-1] + bytes([data[-1] ^ 0xFF])
+            if self.faults.done.joined and state.sent == len(state.frames) and not self.faults.done.omit:
+                data += f'{PREFIX}{state.verb} done\n'.encode('latin-1')
+                state.closed = True
             self._send(data)
         else:
             self._link.send = None
@@ -418,7 +425,7 @@ class FakeRT4K:
 
     def _finish(self, state: Optional[_Send]) -> None:
         """Close a completed transfer with the unit's `<verb> done` line, as recorded after its last frame."""
-        if state is not None and not self.faults.done.omit:
+        if state is not None and not self.faults.done.omit and not state.closed:
             line = f'{PREFIX}{state.verb} done\n'.encode('latin-1')
             if self.faults.done.deaf:
                 self._link.owed, self._link.deaf = line, True

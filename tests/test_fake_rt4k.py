@@ -353,6 +353,17 @@ def test_a_deaf_unit_prints_its_done_line_for_a_client_that_waits(rt4k: FakeRT4K
     _nothing_else_was_sent(client)
 
 
+@pytest.mark.parametrize('case', _done_cases.values(), ids=_done_cases.keys())
+def test_a_joined_done_line_comes_in_the_same_write_as_the_last_frame(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """With done.joined on the line follows the response frame at once, and nothing is owed afterwards."""
+    rt4k.files['/a.bin'] = b'0123456789'
+    rt4k.faults.done.joined = True
+    _run_transfer(client, case['line'])
+    assert _read(client, len(case['closing'])) == case['closing']
+    assert not getattr(rt4k, '_link').deaf
+    _nothing_else_was_sent(client)
+
+
 def test_an_aborted_transfer_has_no_done_line(rt4k: FakeRT4K, client: int) -> None:
     """Only a completed transfer is closed: an abort is echoed as a refused command and nothing more."""
     os.write(client, b'osd -a\r')

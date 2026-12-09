@@ -91,10 +91,16 @@ def encode_frame(nonce: int, kind: int, seq: int, payload: bytes = b'') -> bytes
 
 
 class Decoder:
-    """Turns a byte stream into frames, tolerating noise between them."""
+    """Turns a byte stream into frames, tolerating noise between them.
+
+    Attributes:
+        rest: The bytes that followed the last complete frame of the latest `feed`, noise and text lines included;
+            empty if it completed none.
+    """
 
     def __init__(self) -> None:
         """Start with an empty buffer."""
+        self.rest = b''
         self._buffer = b''
 
     def feed(self, data: bytes) -> list[Frame]:
@@ -112,6 +118,7 @@ class Decoder:
         buffer = self._buffer + data
         position = 0
         frames = []
+        finished = None
         while position < len(buffer):
             found = _CANDIDATE.search(buffer, position)
             if found is None:
@@ -138,5 +145,7 @@ class Decoder:
                     )
                 )
                 position = end
+                finished = end
+        self.rest = b'' if finished is None else buffer[finished:]
         self._buffer = buffer[position:]
         return frames
