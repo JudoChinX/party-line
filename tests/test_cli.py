@@ -623,7 +623,7 @@ _set_refused = {
     'an_invalid_second_value': ['set', 'bezel.style', 'pvm', 'bezel.zoom', 'abc'],
     'a_value_out_of_range': ['set', 'bezel.zoom', '99999'],
     'an_unknown_name_to_read': ['set', 'get', 'nonsense'],
-    'a_number_with_no_known_range': ['set', 'vertical_bow', '55'],
+    'a_number_with_no_known_range': ['set', 'left_trim', '55'],
 }
 
 

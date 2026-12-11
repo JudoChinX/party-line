@@ -308,15 +308,17 @@ Tests: `test_render_refuses`, `test_render_refuses_unsafe_fields`, `test_poke_re
 
 `set` resolves every name and encodes every value before the port is opened; a name that fits no setting or several, a
 value out of range, or a setting named twice sends nothing. It then, in one conversation, sends `struct`, and goes on
-only if the firmware **and** the whole `struct` line equal a row of `firmware.LAYOUTS`. A number is writable only
-where its menu range is known (today two settings; the other numbers are read-only). Each setting is poked in turn,
-then `apply full` is sent once, then each is read back with `peek` and compared with what was written. A setting that
-does not read back as written is `verify_failed`. If a poke fails part way, nothing is applied, and the result names
-the settings already in the block and the values they read back as; so does a refusal of `apply` itself. `apply` waits
-2 s for its first reply line, so a late one cannot be read as the answer to the next `peek`. A read-back that fails after
-the apply keeps its code, and the message starts "applied; could not read back" and still names a setting that read back as something else. An offset past the layout's `poke_limit` is never
-sent: the catalog is tested against every layout, and `settings` checks again before the first poke.
-Tests: `test_a_write_pokes_applies_and_reads_back_in_that_order`, `test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings`,
+only if the firmware **and** the whole `struct` line equal a row of `firmware.LAYOUTS`. A number is writable only where
+its menu range is known (today 19 of the 21 numbers, their ranges measured on firmware 1.99.26 only; the two trims are
+read-only). Each setting is poked in turn, then `apply full` is sent once, then each is read back with `peek` and
+compared with what was written. A setting that does not read back as written is `verify_failed`. If a poke fails part
+way, nothing is applied, and the result names the settings already in the block and the values they read back as; so
+does a refusal of `apply` itself. `apply` waits 2 s for its first reply line, so a late one cannot be read as the answer
+to the next `peek`. A read-back that fails after the apply keeps its code, and the message starts "applied; could not
+read back" and still names a setting that read back as something else. An offset past the layout's `poke_limit` is never
+sent: the catalog is tested against every layout, and `settings` checks again before the first poke. Tests:
+`test_a_write_pokes_applies_and_reads_back_in_that_order`,
+`test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings`,
 `test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_poked`,
 `test_a_refused_apply_is_refused_and_names_what_was_left_poked`, `test_apply_waits_two_seconds_for_its_first_line`,
 `test_a_read_back_that_fails_after_apply_says_the_settings_were_applied`,
@@ -367,7 +369,7 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot` is `unsupported`, and so is `set`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `set` is `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and Refl. Inset's base was corrected there to -65 (measured on 1.99.26 only; 1.99.21 gets it because its layout line is the same, an inference), and all 45 rows decode identically from the live block and from a loaded profile. |
+| 1.99.26 | Everything, as 1.99.21. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (the two trims have no range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows decode identically from the live block and from a loaded profile. |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `set` is `unsupported` until a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
@@ -429,15 +431,15 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 
 ## File sizes
 
-Re-measured at the last commit before the first release. `Lines` is `wc -l party_line/*.py`; `Statements` is the `Stmts` column of
-`pytest --cov-report=term` on Python 3.13 (1,933 in all on 3.9). Every statement is covered.
+Re-measured at the last commit that changed a module's size. `Lines` is `wc -l party_line/*.py`; `Statements` is the
+`Stmts` column of `pytest --cov-report=term` on Python 3.13 (1,933 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
 | `__init__.py` | 1 | 0 |
 | `__main__.py` | 10 | 5 |
 | `api.py` | 382 | 177 |
-| `catalog.py` | 546 | 94 |
+| `catalog.py` | 637 | 94 |
 | `cli.py` | 269 | 155 |
 | `commands.py` | 577 | 197 |
 | `firmware.py` | 79 | 30 |
@@ -447,7 +449,7 @@ Re-measured at the last commit before the first release. `Lines` is `wc -l party
 | `settings.py` | 382 | 177 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **4,534** | **1,934** |
+| **Total** | **4,625** | **1,934** |
 
 ## Verification
 

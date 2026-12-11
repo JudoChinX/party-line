@@ -8,6 +8,18 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Added
+
+- Seventeen more numbers can be set, 19 of the 21 in all: Vertical and Horizontal Bow, the two convergences, Breathing,
+  Bezel Brightness, Bezel Reflection, Glass Glow, Variable MPRT Gain and the Bezel Details numbers Thickness, Inner
+  Border, Tube Corner, Mitre Light, Refl. Inset, the two Edge Reflects and Corner Dimming. The ranges are those of the
+  unit's own menu, stepped to both ends of each row on firmware 1.99.26 only; firmware 1.99.21 uses them because its
+  settings layout line is the same, which is an inference. Mitre Light and Refl. Inset take up to 250 and +188, the last
+  notches on their steps; the menu's next press shows 254 and +190. A Bezel Details number cannot be set back to the
+  bezel style's default. Left Trim and Right Trim stay read-only: the menu did not stop either (2,500 presses to the
+  right reached +2500; 2,500 back came to 0), and their offsets may be right only for the input mode they were measured
+  in.
+
 ### Fixed
 
 - Refl. Inset was read 64 pixels too high: the unit's menu shows a stored 1 as -64 px and a stored 255 as +190 px, so it

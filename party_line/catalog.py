@@ -4,10 +4,16 @@ Pure data and functions, no I/O. Every row was first measured on an RT4K Pro, fi
 fourteen rows of the Advanced CRT Effects page (Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow,
 Horizontal Bow, Bezel Reflection, H. and V. Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and
 Encoding) were checked against the unit's own menu, which found and corrected one scale (Bezel Brightness); the other
-rows were checked against a loaded profile only. Refl. Inset's base was also corrected there, by the menu, to -65 (stored
-1 is shown as -64); that base was measured on 1.99.26 only, and firmware 1.99.21 gets it because its settings-block
-layout line is the same as 1.99.26's, which is an inference, not a measurement. A row's offset is where the setting lives in the live block that
-`peek` and `poke` reach, and its labels or its base and scale are what the unit's menu shows for the stored number.
+rows were checked against a loaded profile only. On 2026-12-11, also on 1.99.26, the menu was stepped to both ends of
+seventeen numbers and the live block read at each end, which gave their ranges and corrected one base (Refl. Inset, to
+-65: a stored 1 is shown as -64); Bezel Zoom and Motion Clarity, walked the same day as controls, agreed with their
+ranges. Every number but the two trims is settable. The trims are not: the menu reached +2500 in 2,500 presses to the
+right without stopping and came back to 0 in 2,500 to the left, and the negative side was not reached; at a 1080p input
+stepping them moved another stored word than the catalog's offset, so those two rows may be right only for the input
+mode they were measured in. The ranges and the Refl. Inset base were measured on firmware 1.99.26 only; firmware
+1.99.21 has them only because its settings-block layout line is the same, which is an inference, not a measurement.
+A row's offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and
+scale are what the unit's menu shows for the stored number.
 Values are little-endian.
 """
 
@@ -94,7 +100,12 @@ SETTINGS = (
         9654,
         'i8',
         unit='notch',
-        desc='Advanced -> Advanced CRT Effects -> Glass Glow (notches from 2.3 %)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Glass Glow (notches from 2.3 %; the menu shows 0 % to 50 % through a'
+            ' fixed lookup, not a straight line)'
+        ),
+        minimum=-5.0,
+        maximum=9.0,
     ),
     Setting(
         'advanced.crt_effects.glass.glow_blur',
@@ -108,7 +119,12 @@ SETTINGS = (
         9656,
         'i16',
         base=60.0,
-        desc='Advanced -> Advanced CRT Effects -> Vertical Bow',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Vertical Bow (0..100; at 1080p output the menu shows a cap beside'
+            ' the value, the stored one goes past it)'
+        ),
+        minimum=0.0,
+        maximum=100.0,
     ),
     Setting(
         'advanced.crt_effects.tube.horizontal_bow',
@@ -116,7 +132,9 @@ SETTINGS = (
         'i16',
         base=50.0,
         step=5.0,
-        desc='Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only)',
+        desc='Advanced -> Advanced CRT Effects -> Horizontal Bow (Spherical only; 0..300 in steps of 5)',
+        minimum=0.0,
+        maximum=300.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.reflection',
@@ -124,7 +142,8 @@ SETTINGS = (
         'i16',
         base=70.0,
         unit='%',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Reflection (to 200 % since 1.99.11)',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Reflection (0..200 %, to 200 % since 1.99.11)',
+        minimum=0.0,
         maximum=200.0,
     ),
     Setting(
@@ -134,7 +153,9 @@ SETTINGS = (
         scale=0.001,
         unit='px',
         step=0.01,
-        desc='Advanced -> Advanced CRT Effects -> H. Convergence',
+        desc='Advanced -> Advanced CRT Effects -> H. Convergence (0 to 0.5 px)',
+        minimum=0.0,
+        maximum=0.5,
     ),
     Setting(
         'advanced.crt_effects.tube.v_convergence',
@@ -143,7 +164,9 @@ SETTINGS = (
         scale=0.001,
         unit='line',
         step=0.01,
-        desc='Advanced -> Advanced CRT Effects -> V. Convergence',
+        desc='Advanced -> Advanced CRT Effects -> V. Convergence (0 to 0.5 line)',
+        minimum=0.0,
+        maximum=0.5,
     ),
     Setting(
         'advanced.crt_effects.glass.breathing',
@@ -152,7 +175,12 @@ SETTINGS = (
         base=1.0,
         scale=0.1,
         unit='%',
-        desc='Advanced -> Advanced CRT Effects -> Breathing',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Breathing (0 to 5 %; at 1080p output the menu shows a cap beside'
+            ' the value, the stored one goes past it)'
+        ),
+        minimum=0.0,
+        maximum=5.0,
     ),
     Setting(
         'advanced.crt_effects.composite.encoding',
@@ -224,7 +252,9 @@ SETTINGS = (
         base=40.0,
         unit='%',
         step=5.0,
-        desc='Advanced -> Advanced CRT Effects -> Bezel Brightness',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Brightness (0..100 %, 5 % steps)',
+        minimum=0.0,
+        maximum=100.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.zoom',
@@ -269,8 +299,13 @@ SETTINGS = (
         'u8',
         base=-1.0,
         unit='%',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (5 % steps; -1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect T/B (0 % shown as Off to 100 %, 5 %'
+            " steps; a stored 0, the bezel style's default, cannot be set)"
+        ),
         step=5.0,
+        minimum=0.0,
+        maximum=100.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.edge_reflect_lr',
@@ -278,8 +313,13 @@ SETTINGS = (
         'u8',
         base=-1.0,
         unit='%',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (5 % steps; -1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Edge Reflect L/R (0 % shown as Off to 100 %, 5 %'
+            " steps; a stored 0, the bezel style's default, cannot be set)"
+        ),
         step=5.0,
+        minimum=0.0,
+        maximum=100.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.tube_corner',
@@ -287,8 +327,13 @@ SETTINGS = (
         'u8',
         base=-1.0,
         unit='px',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (2 px steps; -1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Tube Corner (0 to 160 px, 2 px steps; a stored 0,'
+            " the bezel style's default, cannot be set)"
+        ),
         step=2.0,
+        minimum=0.0,
+        maximum=160.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.inner_border',
@@ -296,15 +341,26 @@ SETTINGS = (
         'u8',
         base=-1.0,
         unit='px',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Inner Border (-1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Inner Border (0 to 200 px; a stored 0, the bezel'
+            " style's default, cannot be set)"
+        ),
+        minimum=0.0,
+        maximum=200.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.mitre_light',
         9685,
         'u8',
         base=-1.0,
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (5-unit steps; -1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Mitre Light (0 shown as Off, 5-unit steps up to 250,'
+            " the last notch on the grid; the menu's next press stores 255 and shows 254; a stored 0, the bezel"
+            " style's default, cannot be set)"
+        ),
         step=5.0,
+        minimum=0.0,
+        maximum=250.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.outer_rim',
@@ -326,8 +382,15 @@ SETTINGS = (
         'u8',
         base=-65.0,
         unit='px',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; stored 0 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (-64 px in 4 px steps up to +188,'
+            " the last notch on the grid; the menu's next press stores 255 and shows +190; a stored 0, the bezel"
+            " style's default, shown as Auto and read as"
+            ' -65, cannot be set)'
+        ),
         step=4.0,
+        minimum=-64.0,
+        maximum=188.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.thickness',
@@ -335,15 +398,25 @@ SETTINGS = (
         'u8',
         base=-1.0,
         unit='px',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (2 px steps; -1 = style default)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Bezel Thickness (4 to 200 px, 2 px steps; a stored 0,'
+            " the bezel style's default, cannot be set)"
+        ),
         step=2.0,
+        minimum=4.0,
+        maximum=200.0,
     ),
     Setting(
         'advanced.crt_effects.bezel.details.corner_dimming',
         9666,
         'u8',
         unit='%',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Corner Dimming (0 = Off)',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Bezel Details -> Corner Dimming (0 % shown as Off to 100 %, 5 % steps)'
+        ),
+        step=5.0,
+        minimum=0.0,
+        maximum=100.0,
     ),
     Setting(
         'advanced.bfi.color.blending_mode',
@@ -356,7 +429,9 @@ SETTINGS = (
         'advanced.bfi.variable_mprt.gain',
         7900,
         'i32',
-        desc='Advanced -> Black Frame Insertion -> Variable MPRT -> Gain',
+        desc='Advanced -> Black Frame Insertion -> Variable MPRT -> Gain (-10..10)',
+        minimum=-10.0,
+        maximum=10.0,
     ),
     Setting(
         'advanced.bfi.rolling.beam_steepness',
@@ -382,9 +457,23 @@ SETTINGS = (
         minimum=-12.0,
         maximum=12.0,
     ),
-    Setting('output.input_crop.left_trim', 1300, 'i16', desc='Advanced -> Scaling/Cropping -> Input Crop -> Left Trim'),
     Setting(
-        'output.input_crop.right_trim', 1044, 'i16', desc='Advanced -> Scaling/Cropping -> Input Crop -> Right Trim'
+        'output.input_crop.left_trim',
+        1300,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim (the menu did not stop in 2,500'
+            ' presses, so there is no range; the offset may be right only for the input mode it was measured in)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.right_trim',
+        1044,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim (the menu did not stop in 2,500'
+            ' presses, so there is no range; the offset may be right only for the input mode it was measured in)'
+        ),
     ),
     Setting(
         'advanced.hdmi_receiver.mister_dv1.target_decimate',
