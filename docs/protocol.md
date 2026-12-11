@@ -261,6 +261,8 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   base 50, menu step 5; Bezel Reflection base 70, step 1; the convergences 0.001 per stored unit, the menu moving
   0.01 per step; Breathing 1.0 + raw * 0.1; Bezel Zoom step 1. These rows are still read-only where their range is not
   known.
+- Refl. Inset is `raw - 65` pixels, not `raw - 1`: with the menu stepped to both ends, a stored 1 showed `-64 px` and a
+  stored 255 showed `+190 px`. A stored 0, the bezel style's own default, which the menu shows as Auto, is read as -65.
 - With this package installed on the MiSTer: `rt4k wake` on the sleeping unit returned ok with `woken` true and
   `Power On Requested`, and `ver` answered 12 s later. `rt4k set advanced.crt_effects.tube.shape Cylindrical` printed
   `... = Cylindrical`, `set get` read it back, the unit's own menu showed Cylindrical, and `load` put it back to Flat.

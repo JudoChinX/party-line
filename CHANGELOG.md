@@ -6,6 +6,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). No 
 0.1.0 and 0.2.0 label the history in git, 0.1.0 for the first import and 0.2.0 for the version `pyproject.toml` has
 carried since 2026-09-28.
 
+## [Unreleased]
+
+### Fixed
+
+- Refl. Inset was read 64 pixels too high: the unit's menu shows a stored 1 as -64 px and a stored 255 as +190 px, so it
+  is the stored number less 65, not less 1 (seen on firmware 1.99.26). A stored 0, the bezel style's own default, is
+  now read as -65.
+
 ## [0.3.0] - 2026-12-09
 
 A rewrite as a Python package, `party_line`, run on the MiSTer as `rt4k`. It sends

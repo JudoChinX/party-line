@@ -1,10 +1,12 @@
 """The unit's named settings and how each is stored in its live settings block.
 
-Pure data and functions, no I/O. Every row was measured on an RT4K Pro, firmware 1.99.21. On firmware 1.99.26
+Pure data and functions, no I/O. Every row was first measured on an RT4K Pro, firmware 1.99.21. On firmware 1.99.26
 fourteen rows of the Advanced CRT Effects page (Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow,
 Horizontal Bow, Bezel Reflection, H. and V. Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and
 Encoding) were checked against the unit's own menu, which found and corrected one scale (Bezel Brightness); the other
-rows were checked against a loaded profile only. A row's offset is where the setting lives in the live block that
+rows were checked against a loaded profile only. Refl. Inset's base was also corrected there, by the menu, to -65 (stored
+1 is shown as -64); that base was measured on 1.99.26 only, and firmware 1.99.21 gets it because its settings-block
+layout line is the same as 1.99.26's, which is an inference, not a measurement. A row's offset is where the setting lives in the live block that
 `peek` and `poke` reach, and its labels or its base and scale are what the unit's menu shows for the stored number.
 Values are little-endian.
 """
@@ -322,9 +324,9 @@ SETTINGS = (
         'advanced.crt_effects.bezel.details.refl_inset',
         9688,
         'u8',
-        base=-1.0,
+        base=-65.0,
         unit='px',
-        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; -1 = style default)',
+        desc='Advanced -> Advanced CRT Effects -> Bezel Details -> Refl. Inset (4 px steps; stored 0 = style default)',
         step=4.0,
     ),
     Setting(
