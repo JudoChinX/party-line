@@ -145,12 +145,103 @@ def test_a_number_with_no_known_range_is_read_only(setting: catalog.Setting) -> 
         catalog.encode(setting, '0')
 
 
-def test_only_the_numbers_whose_menu_states_a_range_are_writable() -> None:
-    """The ranges in the catalog are those the menu text states, and no others."""
-    assert {row.name: (row.minimum, row.maximum) for row in _writable_numbers} == {
-        'advanced.crt_effects.bezel.zoom': (-30.0, 12.0),
-        'advanced.bfi.rolling.motion_clarity': (-12.0, 12.0),
+def test_only_the_numbers_whose_menu_was_stepped_to_both_ends_are_writable() -> None:
+    """The ranges in the catalog are those measured at the unit's menu (firmware 1.99.26), and no others."""
+    assert {
+        row.name.removeprefix('advanced.').removeprefix('crt_effects.'): (row.minimum, row.maximum, row.step)
+        for row in _writable_numbers
+    } == {
+        'glass.glow': (-5.0, 9.0, None),
+        'tube.vertical_bow': (0.0, 100.0, None),
+        'tube.horizontal_bow': (0.0, 300.0, 5.0),
+        'bezel.reflection': (0.0, 200.0, None),
+        'tube.h_convergence': (0.0, 0.5, 0.01),
+        'tube.v_convergence': (0.0, 0.5, 0.01),
+        'glass.breathing': (0.0, 5.0, None),
+        'bezel.brightness': (0.0, 100.0, 5.0),
+        'bezel.zoom': (-30.0, 12.0, None),
+        'bezel.details.edge_reflect_tb': (0.0, 100.0, 5.0),
+        'bezel.details.edge_reflect_lr': (0.0, 100.0, 5.0),
+        'bezel.details.tube_corner': (0.0, 160.0, 2.0),
+        'bezel.details.inner_border': (0.0, 200.0, None),
+        'bezel.details.mitre_light': (0.0, 250.0, 5.0),
+        'bezel.details.refl_inset': (-64.0, 188.0, 4.0),
+        'bezel.details.thickness': (4.0, 200.0, 2.0),
+        'bezel.details.corner_dimming': (0.0, 100.0, 5.0),
+        'bfi.variable_mprt.gain': (-10.0, 10.0, None),
+        'bfi.rolling.motion_clarity': (-12.0, 12.0, None),
     }
+
+
+def test_the_two_trims_are_the_numbers_that_stay_read_only() -> None:
+    """The menu did not stop either trim, so 19 of the 21 numbers can be set and these two cannot."""
+    assert len(_numbers) == 21 and len(_writable_numbers) == 19
+    assert [row.name for row in _numbers if not catalog.writable(row)] == [
+        'output.input_crop.left_trim',
+        'output.input_crop.right_trim',
+    ]
+
+
+_menu_ends = {
+    'vertical_bow': (-60, 40, '0', '100'),
+    'horizontal_bow': (-50, 250, '0', '300'),
+    'h_convergence': (0, 500, '0', '0.5'),
+    'v_convergence': (0, 500, '0', '0.5'),
+    'breathing': (-10, 40, '0', '5'),
+    'brightness': (-40, 60, '0', '100'),
+    'reflection': (-70, 130, '0', '200'),
+    'glow': (-5, 9, '-5', '9'),
+    'thickness': (5, 201, '4', '200'),
+    'inner_border': (1, 201, '0', '200'),
+    'tube_corner': (1, 161, '0', '160'),
+    'mitre_light': (1, 251, '0', '250'),
+    'refl_inset': (1, 253, '-64', '188'),
+    'edge_reflect_tb': (1, 101, '0', '100'),
+    'edge_reflect_lr': (1, 101, '0', '100'),
+    'corner_dimming': (0, 100, '0', '100'),
+    'gain': (-10, 10, '-10', '10'),
+}
+
+
+@pytest.mark.parametrize('case', _menu_ends.items(), ids=list(_menu_ends))
+def test_a_number_ends_where_the_menu_was_seen_to_end(case: tuple[str, tuple[int, int, str, str]]) -> None:
+    """The stored number seen at each end of the menu is what the catalog stores for the least and greatest value it takes.
+
+    For Mitre Light and Refl. Inset the greatest value `set` takes is the last notch on the step grid, 250 and 188,
+    which stores 251 and 253; the menu's own last press, to 254 and +190, stores 255.
+    """
+    name, (low, high, shown_low, shown_high) = case
+    setting = catalog.lookup(name)
+    assert [catalog.encode(setting, shown) for shown in (shown_low, shown_high)] == [
+        _stored(setting, raw) for raw in (low, high)
+    ]
+
+
+_off_grid_ends = {'mitre_light': ('254', '254'), 'refl_inset': ('190', '190')}
+
+
+@pytest.mark.parametrize('case', _off_grid_ends.items(), ids=list(_off_grid_ends))
+def test_a_menu_that_ends_off_its_step_grid_is_set_to_the_last_value_on_it(case: tuple[str, tuple[str, str]]) -> None:
+    """Mitre Light's last notch is 254 and Refl. Inset's +190, off their grids of 5 and 4: read, not set."""
+    name, (last, read) = case
+    setting = catalog.lookup(name)
+    with pytest.raises(commands.ValidationError):
+        catalog.encode(setting, last)
+    assert catalog.decode(setting, _stored(setting, 255)) == read
+    assert catalog.limits(setting)[1] == {'mitre_light': 250.0, 'refl_inset': 188.0}[name]
+
+
+@pytest.mark.parametrize(
+    'name',
+    ['edge_reflect_tb', 'edge_reflect_lr', 'tube_corner', 'inner_border', 'mitre_light', 'refl_inset', 'thickness'],
+)
+def test_a_bezel_details_number_cannot_be_set_to_the_styles_default(name: str) -> None:
+    """A stored 0 is the bezel style's own default: it reads, but the menu cannot step to it and neither can `set`."""
+    setting = catalog.lookup(name)
+    shown = catalog.decode(setting, b'\x00')
+    assert float(shown) < (setting.minimum or 0.0)
+    with pytest.raises(commands.ValidationError):
+        catalog.encode(setting, shown)
 
 
 _decodes: dict[str, tuple[catalog.Setting, bytes, str]] = {

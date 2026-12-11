@@ -70,22 +70,36 @@ def test_the_listing_of_a_choice_has_its_labels_and_no_range() -> None:
 
 
 def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
-    """A number whose range the catalog does not know lists its unit and description, no values, range or step, and is read-only."""
+    """A number the menu was stepped through lists its unit, range and step, and is writable."""
     entry = settings.listing().data['settings']['advanced.crt_effects.glass.breathing']
     assert entry == {
         'values': None,
-        'minimum': None,
-        'maximum': None,
-        'step': None,
+        'minimum': 0.0,
+        'maximum': 5.0,
+        'step': 0.1,
         'unit': '%',
         'desc': entry['desc'],
-        'writable': False,
+        'writable': True,
     }
     line = next(line for line in settings.listing().raw if line.startswith('advanced.crt_effects.glass.breathing'))
+    assert '[0 to 5, step 0.1 %]' in line and not line.endswith('(read-only)')
+
+
+def test_the_listing_of_a_number_whose_range_is_not_known_has_no_range_and_is_read_only() -> None:
+    """The trims have no range to list, and say so."""
+    entry = settings.listing().data['settings']['output.input_crop.left_trim']
+    assert (entry['values'], entry['minimum'], entry['maximum'], entry['step'], entry['writable']) == (
+        None,
+        None,
+        None,
+        None,
+        False,
+    )
+    line = next(line for line in settings.listing().raw if line.startswith('output.input_crop.left_trim'))
     assert '[range not known]' in line and line.endswith('(read-only)')
 
 
-def test_the_listing_gives_the_step_the_menu_moves_in_for_a_number_whose_range_is_not_known() -> None:
+def test_the_listing_gives_the_step_the_menu_moves_in() -> None:
     """Seen on firmware 1.99.26: Bezel Brightness and Horizontal Bow move 5 at a time, the convergences 0.01."""
     shown = settings.listing().data['settings']
     steps = {
@@ -95,7 +109,7 @@ def test_the_listing_gives_the_step_the_menu_moves_in_for_a_number_whose_range_i
         name: shown[f'advanced.crt_effects.tube.{name}']['step'] for name in ('h_convergence', 'v_convergence')
     })
     assert steps == {'bezel.brightness': 5.0, 'tube.horizontal_bow': 5.0, 'h_convergence': 0.01, 'v_convergence': 0.01}
-    assert not shown['advanced.crt_effects.bezel.brightness']['writable']
+    assert shown['advanced.crt_effects.bezel.brightness']['writable']
 
 
 def test_a_read_gives_the_settings_values_by_name(rt4k: FakeRT4K) -> None:
@@ -132,6 +146,31 @@ def test_a_read_and_a_write_work_on_every_firmware_with_a_measured_layout(rt4k: 
     assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'PVM'}}
     result = settings.write([(BEZEL, 'classic')], 1.0)
     assert (result.ok, result.data) == (True, {'settings': {BEZEL: 'Classic'}})
+
+
+_new_numbers = {
+    'glow': ('glass.glow', ['-5', '9']),
+    'vertical_bow': ('tube.vertical_bow', ['0', '100']),
+    'convergence': ('tube.h_convergence', ['0', '0.5']),
+    'breathing': ('glass.breathing', ['0', '5']),
+    'brightness': ('bezel.brightness', ['0', '100']),
+    'refl_inset': ('bezel.details.refl_inset', ['-64', '188']),
+    'thickness': ('bezel.details.thickness', ['4', '200']),
+    'gain': ('bfi.variable_mprt.gain', ['-10', '10']),
+}
+
+
+@pytest.mark.parametrize('case', _new_numbers.values(), ids=list(_new_numbers))
+def test_a_number_is_written_at_both_ends_of_its_menu_and_read_back(
+    rt4k: FakeRT4K, case: tuple[str, list[str]]
+) -> None:
+    """The least and greatest value go to the block and read back as typed."""
+    name, values = case
+    for value in values:
+        result = settings.write([(name, value)], 1.0)
+        assert result.ok, result.error
+        assert settings.read([name], 1.0).data == {'settings': {catalog.lookup(name).name: value}}
+    assert 'apply full' in rt4k.lines
 
 
 _unknown_layouts = {
@@ -265,7 +304,7 @@ def test_a_garbled_read_back_is_verify_failed_never_an_exception(rt4k: FakeRT4K)
 _nothing_sent = {
     'an_invalid_second_value': [(BEZEL, 'PVM'), (BOW, 'abc')],
     'an_out_of_range_second_value': [(BEZEL, 'PVM'), (BOW, '13')],
-    'a_read_only_number': [(BEZEL, 'PVM'), ('vertical_bow', '55')],
+    'a_read_only_number': [(BEZEL, 'PVM'), ('left_trim', '55')],
     'an_unknown_second_name': [(BEZEL, 'PVM'), ('nonsense', '1')],
     'an_ambiguous_name': [(BEZEL, 'PVM'), ('advanced', '1')],
     'a_label_for_a_number': [(BOW, 'PVM')],
@@ -551,19 +590,27 @@ def test_a_poke_acknowledged_with_other_bytes_than_were_sent_is_verify_failed(
         assert 'apply full' in rt4k.lines
 
 
-def test_the_listing_of_a_read_only_number_shows_only_what_the_description_states() -> None:
+def test_the_listing_of_a_read_only_number_shows_only_what_the_description_states(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """A step, a maximum and the unit appear; nothing is made up from the storage format."""
+    capped = catalog.Setting('x.capped', 0, 'i16', base=70.0, unit='%', maximum=200.0)
+    stepped = catalog.Setting('x.stepped', 2, 'u8', base=-1.0, unit='px', step=2.0)
+    monkeypatch.setattr(catalog, 'SETTINGS', (capped, stepped))
     rows = settings.listing()
-    reflection = rows.data['settings']['advanced.crt_effects.bezel.reflection']
-    assert (reflection['minimum'], reflection['maximum'], reflection['step'], reflection['writable']) == (
+    shown = rows.data['settings']
+    assert (shown['x.capped']['minimum'], shown['x.capped']['maximum'], shown['x.capped']['step']) == (
         None,
         200.0,
         None,
-        False,
     )
-    stepped = rows.data['settings']['advanced.crt_effects.bezel.details.tube_corner']
-    assert (stepped['minimum'], stepped['maximum'], stepped['step']) == (None, None, 2.0)
+    assert (shown['x.stepped']['minimum'], shown['x.stepped']['maximum'], shown['x.stepped']['step']) == (
+        None,
+        None,
+        2.0,
+    )
+    assert not shown['x.capped']['writable'] and not shown['x.stepped']['writable']
     lines = {line.split()[0]: line for line in rows.raw}
-    assert '[range not known, maximum 200 %]' in lines['advanced.crt_effects.bezel.reflection']
-    assert '[range not known, step 2 px]' in lines['advanced.crt_effects.bezel.details.tube_corner']
+    assert '[range not known, maximum 200 %]' in lines['x.capped']
+    assert '[range not known, step 2 px]' in lines['x.stepped']
     assert '-1 to' not in ''.join(rows.raw) and '254' not in ''.join(rows.raw)

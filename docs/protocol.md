@@ -259,8 +259,39 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   40 % to 45 % while the stored byte at live offset 0x25cd went 0 to 5 (and 35 % for 0xFB), so it is `40 + raw`, in steps
   of 5, not `40 + raw * 5`. Seen: Bezel Style 4 Consumer, 5 PVM and 6 Slim; Vertical Bow base 60, step 1; Horizontal Bow
   base 50, menu step 5; Bezel Reflection base 70, step 1; the convergences 0.001 per stored unit, the menu moving
-  0.01 per step; Breathing 1.0 + raw * 0.1; Bezel Zoom step 1. These rows are still read-only where their range is not
-  known.
+  0.01 per step; Breathing 1.0 + raw * 0.1; Bezel Zoom step 1.
+- On 2026-12-11 the menu was stepped to both ends of each of seventeen numbers, with the live block read at each end.
+  What the menu takes, and what is stored at the two ends (menu units, stored number):
+
+  | Setting | Menu least | Menu greatest | Menu step | Stored at the ends |
+  |---|---|---|---|---|
+  | Vertical Bow | 0 | 100 | 1 | -60 to 40 |
+  | Horizontal Bow | 0 | 300 | 5 | -50 to 250 |
+  | H. Convergence | 0.00 px | 0.50 px | 0.01 | 0 to 500 |
+  | V. Convergence | 0.00 line | 0.50 line | 0.01 | 0 to 500 |
+  | Breathing | 0.0 % | 5.0 % | 0.1 | -10 to 40 |
+  | Bezel Brightness | 0 % | 100 % | 5 | -40 to 60 |
+  | Bezel Reflection | 0 % | 200 % | 1 | -70 to 130 |
+  | Glass Glow | -5 notch | 9 notch | 1 | -5 to 9 |
+  | Bezel Thickness | 4 px | 200 px | 2 | 5 to 201 |
+  | Inner Border | 0 px | 200 px | 1 | 1 to 201 |
+  | Tube Corner | 0 px | 160 px | 2 | 1 to 161 |
+  | Mitre Light | 0 (Off) | 254 | 5 | 1 to 255 |
+  | Refl. Inset | -64 px | +190 px | 4 | 1 to 255 |
+  | Edge Reflect T/B | 0 % (Off) | 100 % | 5 | 1 to 101 |
+  | Edge Reflect L/R | 0 % (Off) | 100 % | 5 | 1 to 101 |
+  | Corner Dimming | 0 % (Off) | 100 % | 5 | 0 to 100 |
+  | Variable MPRT Gain | -10 | 10 | 1 | -10 to 10 |
+
+  Bezel Zoom (-30 to +12) and Motion Clarity (-12 to 12) agreed with the catalog. Glass Glow's menu shows 0 % to 50 %
+  through a fixed lookup, not in a straight line, so its notch is what the package takes. Mitre Light steps from 0 in
+  fives and Refl. Inset from -64 in fours; the menu walked Mitre Light from Off to 254 in exactly 51 notches and Refl.
+  Inset from -64 to +190 in exactly 64, so 250 and +188 are real notches (the 50th and the 63rd), and the next press
+  stores 255 and shows 254 or +190. Each intermediate value was not read; the count is the evidence. The package takes
+  up to 250 and +188, the last notches on the step grid, and not the menu's final press. The Bezel Details numbers store
+  0 for "this bezel style's default"; the menu cannot step back to it, and `set` does not take it. At a 1080p output the
+  menu shows a cap beside two values (`100 (cap 20)` for Vertical Bow, `5.0% (cap 2.4%)` for Breathing); the stored
+  value goes past the cap.
 - Refl. Inset is `raw - 65` pixels, not `raw - 1`: with the menu stepped to both ends, a stored 1 showed `-64 px` and a
   stored 255 showed `+190 px`. A stored 0, the bezel style's own default, which the menu shows as Auto, is read as -65.
 - With this package installed on the MiSTer: `rt4k wake` on the sleeping unit returned ok with `woken` true and
@@ -287,4 +318,11 @@ The package sends the following, but it has not been run on hardware, or only on
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
   are tested only against a fake card and through stub tools.
+- Left Trim and Right Trim (Input Crop): 2,500 presses to the right reached +2500 with no stop, and 2,500 presses to
+  the left came back to +0 with no stop; the negative side was not reached. So there is no range to take and they are
+  read-only. At a 1080p input, stepping them moved another stored word than the catalog's
+  offset (14 bytes lower), so these two rows may be right only for the input mode they were measured in.
+- The ranges above and Refl. Inset's base were measured on firmware 1.99.26 only. Firmware 1.99.21 gets them because its
+  settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement; nothing was measured on
+  1.99.21 for them.
 - The RT4K CE: not tested at all.
