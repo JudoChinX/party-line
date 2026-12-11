@@ -7,6 +7,7 @@ import os
 import time
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from typing import Callable
 from typing import Iterator
 from typing import TypeVar
@@ -17,7 +18,6 @@ from party_line import commands
 from party_line import port
 from party_line import rtl1
 from party_line import session
-from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 from tests.test_fake_rt4k import _wait
 
@@ -58,7 +58,7 @@ def test_a_refusal_ends_the_reply_at_once(rt4k: FakeRT4K, link: session.Session)
 
 
 def test_an_echoed_abort_frame_is_not_a_refusal(rt4k: FakeRT4K, link: session.Session) -> None:
-    """The unit echoes a frame it did not want as a bad command; that is about the last transfer, not this command."""
+    """An abort frame that came when no transfer ran is refused as a command; that is not about this command."""
     echo = rtl1.encode_frame(0x0102, rtl1.TYPE_ABORT, 3).decode('latin-1')
     rt4k.replies['snap'] = [f'[COM] Bad Command: {echo}', '[COM] snap state 0 row 0 lost 0']
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
@@ -676,16 +676,26 @@ def test_a_stalled_window_is_aborted_once_and_asked_for_again(
     assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
 
 
-def test_the_units_echo_of_the_abort_does_not_refuse_the_retry(
+def test_the_units_aborted_line_does_not_refuse_the_retry(
     rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
 ) -> None:
-    """The unit answers the abort frame with `Bad Command: <frame>`; with no time to drain it, the retry reads it."""
+    """The unit answers an abort during a transfer with `get aborted`; with no time to drain it, the retry reads past it."""
     monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
+    exchange = getattr(session.Session, '_exchange')
+    heard: list[str] = []
+
+    def spy(*args: Any, **kwargs: Any) -> list[str]:
+        lines = exchange(*args, **kwargs)
+        heard.extend(lines)
+        return lines
+
+    monkeypatch.setattr(session.Session, '_exchange', spy)
     rt4k.files[MENU] = _profile()
     rt4k.faults.stall_after = 3
     assert link.fetch(GET, MENU).content == rt4k.files[MENU]
     clock.settle()
     assert len(_aborts(rt4k)) == 1
+    assert 'get aborted' in heard
 
 
 def test_a_wrong_digest_is_asked_for_again_without_an_abort(
@@ -1072,6 +1082,26 @@ def test_an_abort_echo_never_costs_the_next_real_line_anything(
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
 
 
+_late_nonces = {'a_nonce_without_a_line_feed': 0x1234, 'a_nonce_with_a_line_feed': 0x5B0A}
+
+
+@pytest.mark.parametrize('nonce', _late_nonces.values(), ids=_late_nonces.keys())
+def test_an_abort_sent_after_the_transfer_ended_costs_the_next_command_and_is_no_refusal(
+    rt4k: FakeRT4K, link: session.Session, nonce: int
+) -> None:
+    """The unit takes the late frame for a command line and ends it with the next command: that one is lost, as no reply.
+
+    With a line feed in the nonce the fake's answer is split in two lines, and the second is dropped as the tail.
+    """
+    rt4k.replies['snap'] = ['[COM] snap state 0 row 0 lost 0']
+    getattr(link, '_abort')(nonce, 3)
+    assert rt4k.written.endswith(rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, 3))
+    with pytest.raises(session.NoReplyError):
+        link.send(SNAP)
+    assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
+    assert rt4k.lines == ['snap', 'snap']
+
+
 def test_an_echo_left_open_does_not_hide_the_next_exchange(rt4k: FakeRT4K, link: session.Session) -> None:
     """An echo with no reply after it ends with its exchange; the next one starts with nothing to drop."""
     echo = rtl1.encode_frame(0x0A0A, rtl1.TYPE_ABORT, 10).decode('latin-1')
@@ -1080,32 +1110,6 @@ def test_an_echo_left_open_does_not_hide_the_next_exchange(rt4k: FakeRT4K, link:
         link.send(SNAP)
     rt4k.replies['snap'] = ['snap state 0 row 0 lost 0']
     assert link.send(SNAP).lines == ['snap state 0 row 0 lost 0']
-
-
-_echo_shapes = {'full': False, 'cut_at_the_first_nul': True}
-
-
-@pytest.mark.parametrize('short', _echo_shapes.values(), ids=_echo_shapes.keys())
-def test_a_retry_after_an_abort_succeeds_with_either_echo(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch, short: bool
-) -> None:
-    """End to end: with no time to drain, the retry's ready line follows the echo whatever shape it has."""
-    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
-    rt4k.files[MENU] = _profile()
-    rt4k.faults.stall_after = 5
-    rt4k.faults.short_echo = short
-    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
-
-
-def test_a_retry_after_an_abort_whose_echo_has_a_line_feed_succeeds(
-    rt4k: FakeRT4K, link: session.Session, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A nonce with a line feed in it splits the echo; the retry still reads its ready line."""
-    monkeypatch.setattr(session, '_ABORT_DRAIN_S', 0.0)
-    monkeypatch.setattr(fake_rt4k, 'NONCE', 0x5B0A)
-    rt4k.files[MENU] = _profile()
-    rt4k.faults.stall_after = 5
-    assert link.fetch(GET, MENU).content == rt4k.files[MENU]
 
 
 def _fail_the_abort_write(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:

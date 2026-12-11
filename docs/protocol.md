@@ -158,11 +158,30 @@ line, a refusal included, is read as before.
 are shown. The package turns the cells into text rows and ignores the colours.
 
 **Aborting.** To stop a transfer the package sends one abort frame (type 6) with the transfer's nonce and the next
-expected sequence number, then discards what the unit still sends for 1.5 s. The unit echoes the abort back as a
-refused command, `Bad Command: ` followed by the frame's bytes (not recorded on 1.99.21; the package's fake does it). The package knows that echo by the magic bytes
-after `Bad Command: ` and drops it, and the lines of the frame that follow, so that it is never taken for a refusal
-of the next command. A window is aborted when no byte arrives for 2 s, when it takes longer than 30 s, when a frame
-fails any check above, or when the user presses Ctrl-C.
+expected sequence number, then discards what the unit still sends for 1.5 s. A window is aborted when no byte arrives
+for 2 s, when it takes longer than 30 s, when a frame fails any check above, or when the user presses Ctrl-C.
+
+What the unit does with the frame was measured on 1.99.26 on 2026-12-11, with an acknowledged ranged `get` of a
+913,424-byte file at 1,000,000 baud, aborted after 0, 3, 3 and 40 acknowledged data frames:
+
+- **During a transfer the unit does not echo the frame.** It finishes the data frame it was sending (up to 2,076 bytes)
+  and prints one line, `[COM] get aborted`. The next command, `ver`, was answered normally in all four cases. The 1.5 s
+  the package listens covers that line. Only `get` was measured: the package's fake prints `[COM] osd aborted` for an
+  `osd` transfer, on the assumption that the unit names the verb as it does in `<verb> done`.
+- **An abort frame sent when no transfer is running gets no reply.** The unit takes it for the start of a command line:
+  the next command written is swallowed into that line, and the reply is `Bad Command: ` followed by the frame's bytes
+  up to its first NUL byte (for nonce 0x1234, `\xa5Z4\x12`). That command is lost; the one after it is answered
+  normally. So the echo that the earlier text of this page described is what a *late* abort looks like, and it is
+  always cut at the first NUL.
+
+The package knows that line by the magic bytes after `Bad Command: ` and drops it, and the lines of the frame that
+follow if a line feed in the nonce cut it short, so it is never taken for a refusal of the next command; the command it
+swallowed then gets no reply. The package is meant to abort a window only while the unit is still sending it (a stall
+is found after 2 s, and the unit's own session timeout is taken to be 5 s, which is the package's assumption), so a run
+should not meet that, but it is not established: a damaged or out-of-sequence *response* frame also ends the window
+with an abort, and if the unit does not wait for that frame's acknowledgement the abort is late, the retry's `get` is
+the command it swallows, and the read fails with no reply instead of being asked for again (see
+[Not confirmed](#not-confirmed)). Ctrl-C in the instant after the last frame is acknowledged is the other late case.
 
 ## Ranged reads of a file
 
@@ -294,6 +313,9 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   value goes past the cap.
 - Refl. Inset is `raw - 65` pixels, not `raw - 1`: with the menu stepped to both ends, a stored 1 showed `-64 px` and a
   stored 255 showed `+190 px`. A stored 0, the bezel style's own default, which the menu shows as Auto, is read as -65.
+- An abort frame during an acknowledged ranged `get` is answered `get aborted` and not echoed, and one sent when no
+  transfer is running is answered by the `Bad Command: ` line that the next command draws (see Aborting under
+  [Acknowledged transfers](#acknowledged-transfers)).
 - With this package installed on the MiSTer: `rt4k wake` on the sleeping unit returned ok with `woken` true and
   `Power On Requested`, and `ver` answered 12 s later. `rt4k set advanced.crt_effects.tube.shape Cylindrical` printed
   `... = Cylindrical`, `set get` read it back, the unit's own menu showed Cylindrical, and `load` put it back to Flat.
@@ -322,6 +344,11 @@ The package sends the following, but it has not been run on hardware, or only on
   the left came back to +0 with no stop; the negative side was not reached. So there is no range to take and they are
   read-only. At a 1080p input, stepping them moved another stored word than the catalog's
   offset (14 bytes lower), so these two rows may be right only for the input mode they were measured in.
+- Whether the unit waits for the acknowledgement of a damaged or out-of-sequence response frame: if it does not, the
+  abort the package then sends is late, swallows the next `get` of the retry, and the read fails with no reply instead
+  of being asked for again.
+- The line an aborted `osd` transfer prints (the fake says `osd aborted`, as an assumption), and whether a line feed in
+  the nonce of a late abort ends the unit's command line early.
 - The ranges above and Refl. Inset's base were measured on firmware 1.99.26 only. Firmware 1.99.21 gets them because its
   settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement; nothing was measured on
   1.99.21 for them.

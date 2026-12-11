@@ -445,11 +445,11 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `firmware.py` | 79 | 30 |
 | `port.py` | 354 | 175 |
 | `rtl1.py` | 151 | 62 |
-| `session.py` | 1,030 | 512 |
+| `session.py` | 1,036 | 512 |
 | `settings.py` | 382 | 177 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **4,625** | **1,934** |
+| **Total** | **4,631** | **1,934** |
 
 ## Verification
 

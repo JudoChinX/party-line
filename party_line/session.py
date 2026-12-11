@@ -223,7 +223,12 @@ def _expecting(position: int, end: Optional[int], want: int) -> Callable[[dict[s
 
 
 def _is_abort_echo(text: str) -> bool:
-    """Whether the unit is echoing an abort frame back as a refused command; it says nothing about the next one."""
+    """Whether a line is the unit's refusal of a late abort frame: `Bad Command: ` and the frame's bytes.
+
+    The unit says it as its answer to the command written after an abort that came when no transfer was running (it
+    took the frame for the start of a command line); the line is cut at the frame's first NUL, and it says nothing
+    about the command that drew it, which was lost with the frame.
+    """
     return text.startswith(_BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
 
 
@@ -626,8 +631,9 @@ class Session:
                 self._pos = end + 1
                 text = _clean(raw) or None
                 if text is not None and _is_abort_echo(text):
-                    # The echo's length is not known, and line feeds in the frame can cut it short: every
-                    # line after it that is not a reply is its tail.
+                    # The answer to the command that followed a late abort. The unit cuts the frame at its first NUL,
+                    # but a line feed in the nonce can cut it earlier: every line after it that is not a reply is
+                    # its tail.
                     self._echoed = True
                     text = None
                 elif text is not None and self._echoed:
