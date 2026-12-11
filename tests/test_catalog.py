@@ -163,6 +163,9 @@ _decodes: dict[str, tuple[catalog.Setting, bytes, str]] = {
     'zero_shown_plainly': (CONVERGENCE, b'\x00\x00', '0'),
     'bezel_brightness_one_notch': (catalog.lookup('bezel.brightness'), b'\x05', '45'),
     'bezel_brightness_below_forty': (catalog.lookup('bezel.brightness'), b'\xfb', '35'),
+    'refl_inset_at_its_least_stored_number': (catalog.lookup('refl_inset'), b'\x01', '-64'),
+    'refl_inset_at_its_greatest_stored_number': (catalog.lookup('refl_inset'), b'\xff', '190'),
+    'refl_inset_at_the_styles_default': (catalog.lookup('refl_inset'), b'\x00', '-65'),
     'a_wide_number': (BIG, (-5).to_bytes(4, 'little', signed=True), '-5'),
 }
 
