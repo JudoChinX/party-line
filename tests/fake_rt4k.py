@@ -143,7 +143,6 @@ class Faults:
         bad_nonce: When set, a ready line carries this text as its nonce, or none at all when it is empty, while
             the frames keep the real one.
         frames: What is wrong with the frames of a transfer; see `Frames`.
-        short_echo: When true the unit echoes an abort frame only up to its first NUL, as a C string would.
         eio: When true the unit is unplugged in the middle of its next reply: the pty's master end closes.
         snap: How the unit's captures go; see `Snap`.
         poke_sticks: When false a `poke` is acknowledged but leaves the block as it was, like a write that fails;
@@ -159,7 +158,6 @@ class Faults:
     stall_after: Optional[int] = None
     corrupt_sha: int = 0
     bad_nonce: Optional[str] = None
-    short_echo: bool = False
     eio: bool = False
     snap: Snap = field(default_factory=Snap)
     done: Done = field(default_factory=Done)
@@ -175,6 +173,7 @@ class _Link:
     send: Optional[_Send] = None
     owed: bytes = b''
     deaf: bool = False
+    stray: bytes = b''
     asleep: Optional[str] = None
     busy: bool = False
     polls: int = 0
@@ -211,6 +210,11 @@ def _window_frames(data: bytes) -> list[rtl1.Frame]:
     return [*frames, rtl1.Frame(NONCE, rtl1.TYPE_RESPONSE, len(chunks) & 0xFF, digest, True)]
 
 
+def _has_response(state: _Send) -> bool:
+    """Whether the frames of a transfer end with the response frame that closes it."""
+    return bool(state.frames) and state.frames[-1].kind == rtl1.TYPE_RESPONSE
+
+
 def _osd_capture() -> tuple[str, list[rtl1.Frame]]:
     """The ready line and the frames of the recorded acknowledged `osd -a`; its baud handshake lines are left out."""
     raw = (FIXTURES / 'osd-acked-1M.raw').read_bytes()
@@ -221,6 +225,19 @@ def _osd_capture() -> tuple[str, list[rtl1.Frame]]:
 
 class FakeRT4K:
     """The unit as the package sees it: a tty that answers lines from a table and records what it is sent.
+
+    An abort frame (type 6) is answered as an RT4K Pro on firmware 1.99.26 answered it (measured on 2026-12-11, on a
+    ranged `get` of a large file at 1,000,000 baud, aborted after 0, 3, 3 and 40 acknowledged frames):
+
+    - During a transfer the unit does not echo the frame. It finishes the data frame it was sending and prints one
+      line, `[COM] get aborted`; the next command is answered as usual. The fake sends each frame whole when the
+      previous one is acknowledged, so the frame that a client's abort overtakes is already on the line when the abort
+      is read, and the fake prints the line after it. Only `get` was measured: for `osd` the fake assumes the same
+      shape, `[COM] osd aborted`.
+    - With no transfer running the unit prints nothing, takes the frame for the start of a command line, and
+      answers the next line written with `Bad Command: ` and the frame's bytes up to the first NUL, where a C string
+      ends; that line is lost, and the one after it is answered normally. The fake does not end the line at a line
+      feed that the frame may hold, which the device may.
 
     Attributes:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
@@ -385,6 +402,8 @@ class FakeRT4K:
                 self.lines.append(line)
                 if self._link.deaf:
                     self.release()  # the line is dropped: the unit was busy closing the transfer
+                elif self._link.stray:
+                    self._swallow()
                 else:
                     self._answer(line)
         return progress
@@ -395,12 +414,12 @@ class FakeRT4K:
         if state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
             if frame.seq == state.frames[state.sent - 1].seq:
                 self._next_frame()
-        elif state is not None and frame.kind == rtl1.TYPE_ABORT:
+        elif frame.kind == rtl1.TYPE_ABORT and state is not None:
             self._link.send = None
-            echo = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
-            if self.faults.short_echo:
-                echo = echo.split(b'\x00')[0]
-            self._send(f'{PREFIX}Bad Command: '.encode('latin-1') + echo + b'\n')
+            self._send(f'{PREFIX}{state.verb} aborted\n'.encode('latin-1'))
+        elif frame.kind == rtl1.TYPE_ABORT:
+            # No transfer is running: the frame starts a command line, which the next line written ends.
+            self._link.stray = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload).split(b'\x00')[0]
 
     def _next_frame(self) -> None:
         """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
@@ -408,7 +427,9 @@ class FakeRT4K:
         stalled = state is not None and state.sent == self.faults.stall_after
         if stalled:
             self.faults.stall_after = None
-        if state is not None and (stalled or self.faults.frames.trickle):
+        # A transfer whose frames end without a response frame is one the unit has not finished: it waits for the client.
+        unfinished = state is not None and state.sent == len(state.frames) and not _has_response(state)
+        if state is not None and (stalled or unfinished or self.faults.frames.trickle):
             pass  # nothing more is sent; the client has to give up
         elif state is not None and state.sent < len(state.frames):
             frame = state.frames[state.sent]
@@ -523,6 +544,11 @@ class FakeRT4K:
         """
         dialogue = bool(_SNAP.fullmatch(line) or _RM.fullmatch(line)) and line not in self.replies
         return dialogue or line == 'snap' and (self._link.snaps > 0 or self.faults.snap.busy)
+
+    def _swallow(self) -> None:
+        """End the command line that an abort frame began: the unit refuses it, and the line just written is lost."""
+        stray, self._link.stray = self._link.stray, b''
+        self._send(f'{PREFIX}Bad Command: '.encode('latin-1') + stray + b'\n')
 
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""

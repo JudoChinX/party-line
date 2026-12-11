@@ -20,6 +20,14 @@ carried since 2026-09-28.
   right reached +2500; 2,500 back came to 0), and their offsets may be right only for the input mode they were measured
   in.
 
+### Changed
+
+- The protocol page says what the unit does with an abort frame, as measured on firmware 1.99.26: during a transfer it
+  prints `get aborted` and does not echo the frame; with no transfer running it says nothing, and the next command is
+  lost to a `Bad Command: ` line made of the frame's bytes up to the first NUL. The fake the tests use does the same.
+  The package itself is unchanged; it is believed to abort only a transfer that is still open, which one case, a
+  damaged response frame, has not been shown to be.
+
 ### Fixed
 
 - Refl. Inset was read 64 pixels too high: the unit's menu shows a stored 1 as -64 px and a stored 255 as +190 px, so it

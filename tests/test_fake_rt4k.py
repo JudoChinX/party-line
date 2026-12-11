@@ -364,15 +364,94 @@ def test_a_joined_done_line_comes_in_the_same_write_as_the_last_frame(rt4k: Fake
     _nothing_else_was_sent(client)
 
 
-def test_an_aborted_transfer_has_no_done_line(rt4k: FakeRT4K, client: int) -> None:
-    """Only a completed transfer is closed: an abort is echoed as a refused command and nothing more."""
-    os.write(client, b'osd -a\r')
-    _read(client, len(rt4k.osd[0]) + 1 + rtl1.HEADER_LENGTH + 2048 + rtl1.CRC_LENGTH)
-    os.write(client, rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ABORT, 1))
-    echo = rtl1.encode_frame(rt4k.osd[1][0].nonce, rtl1.TYPE_ABORT, 1)
-    expected = b'[COM] Bad Command: ' + echo + b'\n'
-    assert _read(client, len(expected)) == expected
+def _start_transfer(client: int, line: bytes) -> tuple[rtl1.Decoder, rtl1.Frame]:
+    """Ask for an acknowledged transfer and read up to its first frame; the ready line and the frame are consumed."""
+    os.write(client, line)
+    ready = b''
+    while not ready.endswith(b'\n'):
+        ready += _read(client, 1)
+    decoder = rtl1.Decoder()
+    frames: list[rtl1.Frame] = []
+    while not frames:
+        frames = decoder.feed(_read(client, 1))
+    return decoder, frames[0]
+
+
+def _frame_bytes(frame: rtl1.Frame) -> bytes:
+    """A frame as the unit wrote it."""
+    return rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload)
+
+
+_abort_cases = {
+    'osd': {'line': b'osd -a\r', 'said': b'[COM] osd aborted\n'},
+    'get': {'line': b'get -a -o 0 -l 20000 -- /a.bin\r', 'said': b'[COM] get aborted\n'},
+}
+
+
+@pytest.mark.parametrize('case', _abort_cases.values(), ids=_abort_cases.keys())
+def test_an_abort_during_a_transfer_is_not_echoed_and_the_transfer_ends_with_one_line(
+    rt4k: FakeRT4K, client: int, case: dict
+) -> None:
+    """Measured for `get`: the unit does not echo the frame, it prints `<verb> aborted` and answers the next command."""
+    rt4k.files['/a.bin'] = bytes(20000)
+    _, first = _start_transfer(client, case['line'])
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ABORT, 0))
+    assert _read(client, len(case['said'])) == case['said']
     _nothing_else_was_sent(client)
+    assert getattr(rt4k, '_link').send is None
+
+
+def test_the_frame_in_flight_when_the_abort_comes_is_whole_and_comes_first(rt4k: FakeRT4K, client: int) -> None:
+    """The client acknowledges frame 0 and aborts at once: frame 1 was being sent, so it arrives whole, then the line."""
+    rt4k.files['/a.bin'] = bytes(20000)
+    decoder, first = _start_transfer(client, b'get -a -o 0 -l 20000 -- /a.bin\r')
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ACK, first.seq))
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ABORT, 1))
+    second = _read(client, rtl1.HEADER_LENGTH + 2048 + rtl1.CRC_LENGTH)
+    arrived = decoder.feed(second)
+    assert [(frame.kind, frame.seq, frame.crc_ok) for frame in arrived] == [(rtl1.TYPE_DATA, 1, True)]
+    assert _read(client, len(b'[COM] get aborted\n')) == b'[COM] get aborted\n'
+    _nothing_else_was_sent(client)
+
+
+def test_an_aborted_transfer_has_no_done_line(rt4k: FakeRT4K, client: int) -> None:
+    """Only a completed transfer is closed: an abort is answered `aborted`, never `done`, and the unit is not deaf."""
+    rt4k.files['/a.bin'] = bytes(20000)
+    _, first = _start_transfer(client, b'get -a -o 0 -l 20000 -- /a.bin\r')
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ABORT, 0))
+    assert _read(client, len(b'[COM] get aborted\n')) == b'[COM] get aborted\n'
+    assert not getattr(rt4k, '_link').deaf
+    _nothing_else_was_sent(client)
+
+
+_late_cases = {
+    'a_nonce_of_two_bytes': {'nonce': 0x1234, 'text': b'\xa5Z4\x12'},
+    'a_nonce_with_a_zero_low_byte': {'nonce': 0x1200, 'text': b'\xa5Z'},
+}
+
+
+@pytest.mark.parametrize('case', _late_cases.values(), ids=_late_cases.keys())
+def test_an_abort_with_no_transfer_gets_no_reply_and_costs_the_next_line(
+    rt4k: FakeRT4K, client: int, case: dict
+) -> None:
+    """Measured: silence, then the next line is answered `Bad Command: <frame up to its first NUL>` and is lost."""
+    os.write(client, rtl1.encode_frame(case['nonce'], rtl1.TYPE_ABORT, 7))
+    _wait(lambda: len(rt4k.frames) == 1)
+    os.write(client, b'ver\r')
+    expected = b'[COM] Bad Command: ' + case['text'] + b'\n'
+    assert _read(client, len(expected)) == expected
+    _wait(lambda: rt4k.lines == ['ver'])
+    _nothing_else_was_sent(client)
+    assert rt4k.lines == ['ver', 'ver']
+
+
+def test_a_transfer_with_no_response_frame_never_ends_by_itself(rt4k: FakeRT4K, client: int) -> None:
+    """Frames that run out before the response frame are a unit that has stopped: no `done` line, it waits."""
+    rt4k.osd = (rt4k.osd[0], [rtl1.Frame(0xBFAD, rtl1.TYPE_DATA, 0, b'x' * 10, True)])
+    _, first = _start_transfer(client, b'osd -a\r')
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ACK, first.seq))
+    _nothing_else_was_sent(client)
+    assert getattr(rt4k, '_link').send is not None
 
 
 def test_an_ack_for_another_frame_releases_nothing(rt4k: FakeRT4K, client: int) -> None:
