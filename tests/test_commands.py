@@ -264,8 +264,8 @@ def test_downloads_are_acknowledged_or_ranged() -> None:
     assert [
         (command.name, command.kind)
         for command in commands.COMMANDS
-        if command.parse in {commands.parse_osd, commands.parse_file}
-    ] == [('osd', commands.KIND_ACKED), ('get', commands.KIND_RANGED)]
+        if command.parse in {commands.parse_osd, commands.parse_file, commands.parse_sget}
+    ] == [('osd', commands.KIND_ACKED), ('get', commands.KIND_RANGED), ('sget', commands.KIND_ACKED)]
 
 
 def test_every_argument_row_has_a_validator() -> None:
@@ -520,6 +520,16 @@ def test_parse_file() -> None:
         'size': 2,
         'sha256': '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
     }
+
+
+def test_parse_sget_describes_the_block() -> None:
+    """Test sget's data is the block's size, the layout version its ready line gave and the SHA-256 of the bytes."""
+    assert commands.BY_NAME['sget'].parse(b'hi', {'size': '2', 'ver': '109'}) == {
+        'size': 2,
+        'ver': '109',
+        'sha256': '8f434346648f6b96df89dda901c5176b10a6d83961dd3c1ac88b59b2dc327aa4',
+    }
+    assert commands.BY_NAME['sget'].parse(b'', {})['ver'] == ''
 
 
 def test_only_load_poke_snap_take_and_rm_expect_a_fixed_line() -> None:

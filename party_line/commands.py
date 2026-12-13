@@ -239,6 +239,20 @@ def parse_remote(lines: list[str]) -> Data:
     return data
 
 
+def parse_sget(data: bytes, ready: dict[str, str]) -> Data:
+    """Describe the live settings block.
+
+    Args:
+        data: The block's bytes, already checked against the firmware's SHA-256 and against the size its ready line gave.
+        ready: The ready line's fields; its `ver` is the block's layout version.
+
+    Returns:
+        size, ver (as the unit wrote it, empty if the line had none) and sha256 (hex). The bytes themselves stay on
+        the Result, as a file's do.
+    """
+    return {'size': len(data), 'ver': ready.get('ver', ''), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
 def parse_snap_status(lines: list[str]) -> Data:
     """Parse 'snap state 0 row 0 lost 0'.
 
@@ -493,6 +507,9 @@ COMMANDS = (
         parse_file,
         'PATH',
         validate_readable_path,
+    ),
+    Command(
+        'sget', 'sget -a', KIND_ACKED, "Copy the unit's live settings block to stdout (firmware 1.99.26).", parse_sget
     ),
     Command('struct', 'struct', KIND_TEXT, "The layout of the unit's settings block.", parse_fields),
     Command(

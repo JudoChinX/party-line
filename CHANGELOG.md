@@ -10,6 +10,9 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k sget` copies the unit's live settings block, 22,876 bytes, to stdout, checked against the unit's SHA-256 and
+  the size its ready line gives. It is offered only on firmware 1.99.26, where it was measured; any other firmware is
+  `unsupported` and nothing is sent after the probe. The unit closes it with `get done`, which the package now takes.
 - Seventeen more numbers can be set, 19 of the 21 in all: Vertical and Horizontal Bow, the two convergences, Breathing,
   Bezel Brightness, Bezel Reflection, Glass Glow, Variable MPRT Gain and the Bezel Details numbers Thickness, Inner
   Border, Tube Corner, Mitre Light, Refl. Inset, the two Edge Reflects and Corner Dimming. The ranges are those of the

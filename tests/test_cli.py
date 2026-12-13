@@ -33,6 +33,7 @@ SUBCOMMANDS = {
     'ls',
     'stat',
     'get',
+    'sget',
     'struct',
     'remote',
     'load',
@@ -302,6 +303,32 @@ def test_a_file_goes_to_stdout_as_it_is(rt4k: FakeRT4K, capsysbinary: pytest.Cap
     rt4k.files[MENU] = bytes(range(256)) * 3
     assert cli.main(['get', MENU]) == 0
     assert capsysbinary.readouterr().out == bytes(range(256)) * 3
+
+
+def test_sget_writes_the_block_raw_to_stdout(rt4k: FakeRT4K, capsysbinary: pytest.CaptureFixture[bytes]) -> None:
+    """Without -o the block's bytes are written as they are, with nothing else."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block = bytearray(bytes(range(256)) * 2)
+    assert cli.main(['sget']) == 0
+    assert capsysbinary.readouterr().out == bytes(range(256)) * 2
+
+
+_over_the_window = {
+    'one_over': ['[COM] sget ready size=262145 ver=109 nonce=0x1234'],
+    'ten_digits': ['[COM] sget ready size=1234567890 ver=109 nonce=0x1234'],
+}
+
+
+@pytest.mark.parametrize('ready', _over_the_window.values(), ids=_over_the_window.keys())
+def test_sget_of_a_block_over_the_window_is_refused(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], ready: list[str]
+) -> None:
+    """A size the package will not take is `refused`, exit 1, however many digits it has."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['sget -a'] = ready
+    assert cli.main(['sget']) == 1
+    seen = capsys.readouterr()
+    assert seen.out == '' and seen.err.splitlines()[-1].startswith('rt4k: refused: ')
 
 
 def test_a_file_in_json_is_base64(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:

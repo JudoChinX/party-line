@@ -125,11 +125,13 @@ A5 5A | nonce (2, little-endian) | length (2, little-endian) | type (1) | sequen
 
 ## Acknowledged transfers
 
-`osd -a` (the menu) and `get -a ...` (a file) are answered with a text ready line and then frames:
+`osd -a` (the menu), `get -a ...` (a file) and `sget -a` (the live settings block) are answered with a text ready
+line and then frames:
 
 ```
 osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD     (recorded)
 get ready off=0 len=23004 total=23004 nonce=0x5B16                (recorded)
+sget ready size=22876 ver=109 nonce=0x5911                         (seen on 1.99.26)
 ```
 
 The unit sends one frame and waits for its acknowledgement before the next. The package acknowledges each frame it
@@ -139,13 +141,21 @@ acknowledged too. The package accepts a frame only if its CRC is right, its nonc
 is the next one and its type is data or response; and it throws the window away if more than 262,144 bytes arrive or
 the digest does not match the data. A nonce that is missing or does not fit in 16 bits makes the transfer unusable.
 
+`sget -a` sends the whole live settings block as one such transfer, and its ready line gives the block's size, which
+is read before any data is taken. The transfer is aborted if the size is missing, is not a plain number of at most
+nine digits (a longer string of digits counts as too big, as it does for a file), or is more than 262,144; and the data
+that arrive must be exactly that long. An aborted `sget -a` on 1.99.26 was answered `[COM] get aborted`, after the data
+frame in flight, as an aborted `get` is.
+
 **The closing line.** After the transfer's last frame the unit prints one text line that names the command and says it
 is done: `[COM] get done` after `get -a ...`, `[COM] osd done` after `osd -a`. It ends both recordings
-(`get-profile.raw` and `osd-acked-1M.raw`, made on firmware 1.99.21) and was seen again on 1.99.26. The unit answers no
+(`get-profile.raw` and `osd-acked-1M.raw`, made on firmware 1.99.21) and was seen again on 1.99.26. After `sget -a` it
+is `[COM] get done` as well, not `sget done` (22,876 bytes, on 1.99.26); the package takes either. The unit answers no
 command written before it has printed the line: on 1.99.26 the next `get` of a multi-range read, written at once, was
 answered with `get done` alone, and the `baud` after an `osd` or a one-window `get` went unanswered. So the package, after
 every acknowledged window, **reads lines until it has `<verb> done`, where the verb is the first word of the command it
-sent, before it writes anything else.** That is so for a window whose digest did not match as well: every frame was
+sent (`get` or `sget` for `sget`), before it writes anything else.** That is so for a window whose digest did not
+match as well: every frame was
 acknowledged, so the line is coming before the retry can be heard. The wait is 1 s at most and 8 lines at most. A unit
 that does not send the line is not an error; once a window has ended without it, the package stops waiting for it for
 the rest of that connection, so that a read in hundreds of ranges pays the wait once. (The recordings hold only what the
@@ -328,6 +338,10 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   of 55,511 bytes that shows the output correctly.
 - The watcher ran: `ps w` on the MiSTer (BusyBox 1.33.1) shows the whole line `python3 /media/fat/party-line/rt4k.py watch`,
   and its resident memory was 11,148 kB.
+- On 2026-12-13, `sget -a` was answered `sget ready size=22876 ver=109 nonce=0x...`, then 22,876 bytes in frames of
+  2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames was
+  answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
+  another client, not with `rt4k sget`.
 
 ## Not confirmed
 
@@ -336,6 +350,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - The remote keys other than `menu`, `down` and `pwr`.
+- `rt4k sget` itself: its bytes and closing line were seen with another client, and the package's own command has not
+  yet been run on the unit.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
