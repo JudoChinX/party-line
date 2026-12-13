@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import stat
@@ -12,6 +13,7 @@ from typing import Callable
 import pytest
 
 from party_line import api
+from party_line import cli
 from party_line import commands
 from party_line import port
 from party_line import rtl1
@@ -754,3 +756,44 @@ def test_a_temporary_file_that_cannot_be_removed_does_not_hide_the_failure(
         with pytest.raises(OSError, match='no space'):
             api.save(str(folder / 'out.bin'), b'abc')
     assert _part_files(folder) == [f'out.bin.{os.getpid()}.part']
+
+
+def _sget_block(rt4k: FakeRT4K) -> bytes:
+    """A short invented block on a unit of the firmware `sget` was measured on."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block = bytearray(b'0123456789abc')
+    return bytes(rt4k.block)
+
+
+def test_sget_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Firmware 1.99.21 is refused after the probe: nothing but `ver` and the speed lines, and no frame."""
+    assert cli.main(['sget']) == 2
+    seen = capsys.readouterr()
+    assert seen.out == '' and seen.err.startswith('rt4k: unsupported: ') and '1.99.21' in seen.err
+    assert [line for line in rt4k.lines if not line.startswith('baud')] == ['ver']
+    assert rt4k.frames == []
+    _no_lock()
+
+
+def test_sget_gives_the_block_with_its_size_version_and_digest(rt4k: FakeRT4K) -> None:
+    """The data is the size, the layout version and the digest; the bytes are the Result's content."""
+    block = _sget_block(rt4k)
+    result = api.run('sget')
+    assert (result.ok, result.error) == (True, None)
+    assert {key: type(value) for key, value in result.data.items()} == {'size': int, 'ver': str, 'sha256': str}
+    assert result.data['size'] == 13 and result.data['ver'] == '109'
+    assert result.content == block
+    assert result.raw == [f'sget ready size=13 ver=109 nonce=0x{fake_rt4k.NONCE:04X}']
+    shown = json.loads(result.to_json())['data']
+    assert list(shown) == ['size', 'ver', 'sha256', 'content_base64']
+    assert base64.b64decode(shown['content_base64']) == block
+    _no_lock()
+
+
+def test_status_and_osd_are_not_gated(rt4k: FakeRT4K) -> None:
+    """Firmware 1.99.21 still gives `status` and `osd`."""
+    assert rt4k.firmware == '1.99.21'
+    assert api.status().ok
+    assert api.run('osd').ok

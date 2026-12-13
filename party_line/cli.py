@@ -53,7 +53,7 @@ def _emit(result: api.Result, as_json: bool) -> None:
         print(f'{PROG}: {result.error["code"]}: {_safe(result.error["message"])}', file=sys.stderr)
         if result.error['code'] == api.VERIFY:
             print(_safe_lines(result.raw), file=sys.stderr)
-    elif result.command == 'get':
+    elif result.command in ('get', 'sget'):
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
     elif result.command == 'shot':

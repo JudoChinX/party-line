@@ -2,7 +2,7 @@
 
 Pure functions and constants, no I/O: version parsing, the minimum versions
 for the features that need one, the firmware the settings layout was
-measured on, and the firmware that gated reads were measured on.
+measured on, and the firmware that `sget` was measured on.
 `MEASURED_READS` lists those versions exactly; a version that is not in it
 (a later patch release, a fourth part, a garbled text) is not offered them.
 """

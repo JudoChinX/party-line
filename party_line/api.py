@@ -105,9 +105,13 @@ def _answer(
     link: session.Session, command: commands.Command, value: Optional[str], offset: int, length: Optional[int]
 ) -> Result:
     """Send one command and turn what comes back into its Result."""
+    if command.name == 'sget' and not firmware.supports_measured_reads(link.firmware):
+        raise session.UnsupportedError(
+            f'sget was measured only on firmware {", ".join(firmware.MEASURED_READS)}, not {link.firmware!r}'
+        )
     if command.kind in (commands.KIND_ACKED, commands.KIND_RANGED):
         if command.kind == commands.KIND_ACKED:
-            reply = link.download(command)
+            reply = link.download(command, sized=command.name == 'sget')
         else:
             reply = link.fetch(command, str(value), offset, length)
         data = command.parse(reply.content, reply.ready)
@@ -118,7 +122,7 @@ def _answer(
         data[command.echo] = value
     if command.name == 'struct':
         data['known_layout'] = any(firmware.layout_for(link.firmware, line) is not None for line in reply.lines)
-    return Result(command.name, True, data, reply.lines, content=reply.content, inline=command.name == 'get')
+    return Result(command.name, True, data, reply.lines, content=reply.content, inline=command.name in ('get', 'sget'))
 
 
 def _busy(name: str) -> Result:

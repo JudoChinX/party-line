@@ -9,9 +9,10 @@ suite's fake RT4K, and the test fails if the JSON it prints has other keys, othe
 
 The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
 recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
-`peek`. It answers `load`, `remote`, `wake`, the writes of `set` and the capture of `shot` in the form the unit gave on
+`peek`. It answers `load`, `remote`, `wake`, `sget`, the writes of `set` and the capture of `shot` in the form the unit gave on
 firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)). The file
-in the `get` example is invented; a real profile is 23,004 bytes.
+in the `get` example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real one
+is 22,876 bytes.
 
 ## Contents
 
@@ -66,9 +67,9 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a capture that lost rows or never ended. |
-| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
-| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `set`, its settings layout is not one the package has measured. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended. |
+| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
+| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, a firmware it was not measured on; or, for `set`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
 Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
@@ -91,6 +92,7 @@ it.
 | `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21 or 1.99.26). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
+| `sget` | `size`: a number of bytes; `ver`: the layout version the unit's ready line gave, as text; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only (the plain text output writes the bytes raw). |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
@@ -102,7 +104,8 @@ it.
 ## Text output
 
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
-writes the file's bytes to stdout (or to the file `-o` names, printing nothing), and `shot` prints the capture's path,
+writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` writes the block's bytes raw to
+stdout, and `shot` prints the capture's path,
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
 In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a
@@ -169,6 +172,13 @@ The content of the file is `profile bytes`, 13 invented bytes.
 ```
 $ rt4k --json get /profile/DV1/MENU.rt4
 {"schema": 1, "command": "get", "ok": true, "data": {"size": 13, "sha256": "ded5d9e59e9b9e45965483355e990a6706b04304fec085e48cd128516d501aa0", "content_base64": "cHJvZmlsZSBieXRlcw=="}, "raw": [], "error": null}
+```
+
+The block in this one is `settings block`, 14 invented bytes, on a unit of firmware 1.99.26.
+
+```
+$ rt4k --json sget
+{"schema": 1, "command": "sget", "ok": true, "data": {"size": 14, "ver": "109", "sha256": "914f2d24dcd8393629cf27cbb404d929031213cb9e9d98b7956f8aae2b967ad8", "content_base64": "c2V0dGluZ3MgYmxvY2s="}, "raw": ["sget ready size=14 ver=109 nonce=0x5B16"], "error": null}
 ```
 
 `set list` prints about 17 KB on one line, so it is [at the end of this page](#appendix-the-whole-of-set-list). A
@@ -282,7 +292,7 @@ do their work and give both back, however it ends. `settings.listing()` does not
 
 | Call | What it does |
 |---|---|
-| `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `ls`, `stat`, `get`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
+| `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `ls`, `stat`, `get`, `sget`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
 | `api.status(wait_s=90.0)` | `ver`, `profile`, `input` and `output` in one conversation. |
 | `settings.listing()` | `set list`; it does not touch the unit. |
 | `settings.read(names, wait_s=90.0)` | `set get`. |

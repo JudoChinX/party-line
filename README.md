@@ -82,6 +82,7 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries; a folder of more than 1,023 entries is a `protocol` failure, the reply-line cap). |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
+| `sget` | `rt4k sget` | Copy the unit's live settings block to stdout, whole (firmware 1.99.26 only; `unsupported` on any other). |
 | `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings. |
 | `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it. |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
