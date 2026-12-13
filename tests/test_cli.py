@@ -455,6 +455,92 @@ def test_get_with_the_temporary_name_taken_never_opens_the_port(rt4k: FakeRT4K, 
     assert (rt4k.written, taken.read_bytes(), Path(target).read_bytes()) == (b'', b'someone else', b'precious')
 
 
+def test_sget_o_writes_the_block_and_prints_nothing(
+    rt4k: FakeRT4K, folder: Path, capsysbinary: pytest.CaptureFixture[bytes]
+) -> None:
+    """With -o the block goes to the file, replacing what was there, and not to stdout."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block = bytearray(bytes(range(200)) * 5)
+    target = _out(folder)
+    assert cli.main(['sget', '-o', target]) == 0
+    seen = capsysbinary.readouterr()
+    assert (seen.out, seen.err) == (b'', b'')
+    assert Path(target).read_bytes() == bytes(range(200)) * 5
+    assert os.listdir(folder) == ['out.bin']
+
+
+def test_sget_to_a_file_in_json_has_the_size_but_not_the_bytes(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The file is the block; the JSON says what it was."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block = bytearray(b'hello')
+    assert cli.main(['--json', 'sget', '-o', str(folder / 'out.bin')]) == 0
+    data = json.loads(capsys.readouterr().out)['data']
+    assert (data['size'], data['ver'], 'content_base64' in data) == (5, '109', False)
+
+
+def _symlink(folder: Path) -> str:
+    """A name that is a link to a file, which is never replaced."""
+    (folder / 'real.bin').write_bytes(b'precious')
+    (folder / 'link.bin').symlink_to(folder / 'real.bin')
+    return str(folder / 'link.bin')
+
+
+def _fifo(folder: Path) -> str:
+    """A name that is a FIFO."""
+    os.mkfifo(folder / 'pipe.bin')
+    return str(folder / 'pipe.bin')
+
+
+def _directory(folder: Path) -> str:
+    """A name that is a folder."""
+    return str(folder)
+
+
+def _taken(folder: Path) -> str:
+    """A name whose temporary file is already there."""
+    target = _out(folder)
+    Path(f'{target}.{os.getpid()}.part').write_bytes(b'someone else')
+    return target
+
+
+def _missing_folder(folder: Path) -> str:
+    """A name in a folder that is not there."""
+    return str(folder / 'no' / 'out.bin')
+
+
+_unwritable = {
+    'a_symlink': _symlink,
+    'a_fifo': _fifo,
+    'a_folder': _directory,
+    'a_temporary_name_taken': _taken,
+    'a_missing_folder': _missing_folder,
+}
+
+
+@pytest.mark.parametrize('place', _unwritable.values(), ids=list(_unwritable))
+def test_sget_o_that_cannot_be_written_sends_nothing(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], place: Callable[[Path], str]
+) -> None:
+    """The file is checked before the unit is asked for anything, on the firmware that would answer."""
+    rt4k.firmware = '1.99.26'
+    assert cli.main(['sget', '-o', place(folder)]) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.written == b''
+
+
+def test_a_failed_sget_leaves_the_old_file_and_no_part(rt4k: FakeRT4K, folder: Path) -> None:
+    """A digest that is wrong on every attempt: exit 1, the old file as it was, nothing else in the folder."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block = bytearray(b'x' * 5000)
+    rt4k.faults.corrupt_sha = session.WINDOW_ATTEMPTS
+    target = _out(folder)
+    assert cli.main(['sget', '-o', target]) == 1
+    assert Path(target).read_bytes() == b'precious'
+    assert os.listdir(folder) == ['out.bin']
+
+
 _failed_transfers = {
     'a_file_that_is_not_there': {'setup': _nothing, 'path': '/gone', 'code': 1},
     'a_transfer_that_never_checks_out': {
@@ -538,8 +624,8 @@ def test_a_closed_pipe_ends_the_command_quietly_with_1(rt4k: FakeRT4K, monkeypat
     stdout.close()
 
 
-def test_only_get_takes_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
-    """Other commands have nothing to save."""
+def test_only_the_downloads_take_an_output_file(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """`get` and `sget` have something to save; other commands have nothing."""
     assert cli.main(['ver', '-o', 'x']) == 2
     assert 'usage: rt4k' in capsys.readouterr().err
     assert rt4k.written == b''
@@ -832,3 +918,10 @@ def test_shot_rm_keeps_the_capture_when_the_fetch_fails(rt4k: FakeRT4K, folder: 
     assert cli.main(['shot', 'output', '-o', str(folder / 'x.png'), '--rm']) == 1
     assert os.listdir(folder) == [] and '/screenshots/snap 0.png' in rt4k.files
     assert not [line for line in rt4k.lines if line.startswith('rm')]
+
+
+def test_the_output_option_of_each_download_says_what_it_writes(capsys: pytest.CaptureFixture[str]) -> None:
+    """`sget -o` writes the block and `get -o` the file."""
+    for name, what in (('sget', 'block'), ('get', 'file')):
+        assert cli.main([name, '--help']) == 0
+        assert f'write the {what} here' in ' '.join(capsys.readouterr().out.split())

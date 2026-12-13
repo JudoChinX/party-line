@@ -202,7 +202,11 @@ def test_only_audited_words_and_frames_reach_the_unit(
     rt4k.files[MENU] = bytes(range(256)) * 12
     rt4k.faults.stall_after = 1
     runs = [[name, *args] for name, args in _driven.items()]
-    runs += [['get', MENU, '-o', str(tmp_path / 'out.bin')], ['shot', 'input', '-o', str(tmp_path / 'shot.png')]]
+    runs += [
+        ['sget', '-o', str(tmp_path / 'block.bin')],
+        ['get', MENU, '-o', str(tmp_path / 'out.bin')],
+        ['shot', 'input', '-o', str(tmp_path / 'shot.png')],
+    ]
     runs += [['shot', 'output', '-o', str(tmp_path / 'shot2.png'), '--rm'], ['shot', 'output']]
     runs += [['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2']]
     runs += _also_driven
