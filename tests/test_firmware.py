@@ -16,7 +16,7 @@ _parse_cases = {
     'nine_digits': {'text': '1.123456789', 'expected': (1, 123456789)},
     'superscript': {'text': '1.9²', 'expected': None},
     'arabic_indic_digits': {'text': '1.٣', 'expected': None},
-    'empty': {'text': '', 'expected': None},
+    'empty': {'text': '', 'expected': None, 'measured_reads': False},
     'one_part': {'text': '1', 'expected': None},
     'five_parts': {'text': '1.2.3.4.5', 'expected': None},
     'empty_part': {'text': '1..2', 'expected': None},
@@ -50,18 +50,20 @@ def test_a_version_of_many_dots_is_not_split_into_all_its_pieces() -> None:
 
 
 _gate_cases = {
-    'read_below': {'text': '1.74.9', 'reads': False, 'shot': False},
-    'read_boundary': {'text': '1.75.0', 'reads': True, 'shot': False},
-    'shot_below': {'text': '1.99.8', 'reads': True, 'shot': False},
-    'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True},
-    'measured': {'text': '1.99.21', 'reads': True, 'shot': True},
-    'measured_later': {'text': '1.99.26', 'reads': True, 'shot': True},
-    'two_parts_at_boundary': {'text': '1.75', 'reads': True, 'shot': False},
-    'two_parts_below_shot': {'text': '1.99', 'reads': True, 'shot': False},
-    'four_parts_past_shot': {'text': '1.99.9.1', 'reads': True, 'shot': True},
-    'newer_major': {'text': '2.0', 'reads': True, 'shot': True},
-    'garbled': {'text': '1.9²', 'reads': False, 'shot': False},
-    'empty': {'text': '', 'reads': False, 'shot': False},
+    'read_below': {'text': '1.74.9', 'reads': False, 'shot': False, 'measured_reads': False},
+    'read_boundary': {'text': '1.75.0', 'reads': True, 'shot': False, 'measured_reads': False},
+    'shot_below': {'text': '1.99.8', 'reads': True, 'shot': False, 'measured_reads': False},
+    'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True, 'measured_reads': False},
+    'measured': {'text': '1.99.21', 'reads': True, 'shot': True, 'measured_reads': False},
+    'measured_later': {'text': '1.99.26', 'reads': True, 'shot': True, 'measured_reads': True},
+    'just_after_measured': {'text': '1.99.27', 'reads': True, 'shot': True, 'measured_reads': False},
+    'measured_with_a_fourth_part': {'text': '1.99.26.0', 'reads': True, 'shot': True, 'measured_reads': False},
+    'two_parts_at_boundary': {'text': '1.75', 'reads': True, 'shot': False, 'measured_reads': False},
+    'two_parts_below_shot': {'text': '1.99', 'reads': True, 'shot': False, 'measured_reads': False},
+    'four_parts_past_shot': {'text': '1.99.9.1', 'reads': True, 'shot': True, 'measured_reads': False},
+    'newer_major': {'text': '2.0', 'reads': True, 'shot': True, 'measured_reads': False},
+    'garbled': {'text': '1.9²', 'reads': False, 'shot': False, 'measured_reads': False},
+    'empty': {'text': '', 'reads': False, 'shot': False, 'measured_reads': False},
 }
 
 _MEASURED = 'struct size=22876 poke_limit=22504 pad0=9696 ver=109'
@@ -104,6 +106,7 @@ def test_gates(case: dict) -> None:
     """Test each gate opens at its boundary version and stays shut for an unparseable one."""
     assert firmware.supports_reads(case['text']) is case['reads']
     assert firmware.supports_shot(case['text']) is case['shot']
+    assert firmware.supports_measured_reads(case['text']) is case['measured_reads']
 
 
 @pytest.mark.parametrize('case', _layout_cases.values(), ids=_layout_cases.keys())
@@ -130,3 +133,9 @@ def test_layout_numbers_agree_with_struct_line(layout: firmware.Layout) -> None:
     assert layout.size == int(fields['size'])
     assert layout.poke_limit == int(fields['poke_limit'])
     assert firmware.parse_version(layout.firmware) is not None
+
+
+def test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on() -> None:
+    """The gate for reads measured on one firmware names that firmware, and it is a version the package can parse."""
+    assert firmware.MEASURED_READS == ('1.99.26',)
+    assert all(firmware.parse_version(version) is not None for version in firmware.MEASURED_READS)

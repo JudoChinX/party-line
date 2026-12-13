@@ -1,8 +1,10 @@
 """What the unit's firmware version allows.
 
 Pure functions and constants, no I/O: version parsing, the minimum versions
-for the features that need one, and the firmware the settings layout was
-measured on.
+for the features that need one, the firmware the settings layout was
+measured on, and the firmware that gated reads were measured on.
+`MEASURED_READS` lists those versions exactly; a version that is not in it
+(a later patch release, a fourth part, a garbled text) is not offered them.
 """
 
 from __future__ import annotations
@@ -12,6 +14,7 @@ from typing import Optional
 
 MAX_PART_DIGITS = 9
 MAX_PARTS = 4
+MEASURED_READS = ('1.99.26',)
 MIN_PARTS = 2
 MIN_READ = (1, 75, 0)
 MIN_SHOT = (1, 99, 9)
@@ -67,6 +70,11 @@ def parse_version(text: str) -> Optional[tuple[int, ...]]:
         part.isascii() and part.isdecimal() and len(part) <= MAX_PART_DIGITS for part in parts
     )
     return tuple(int(part) for part in parts) if plain else None
+
+
+def supports_measured_reads(firmware: str) -> bool:
+    """Whether the gated reads were measured on this exact firmware; any other text is not offered them."""
+    return firmware in MEASURED_READS
 
 
 def supports_reads(firmware: str) -> bool:
