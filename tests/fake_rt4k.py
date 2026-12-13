@@ -117,11 +117,14 @@ class Done:
             `FakeRT4K.release` prints it for a client that is waiting.
         joined: When true the line is written in the same write as the transfer's last frame, so that the client may
             read both at once.
+        word: When set, the word the closing line names instead of the transfer's own verb, as a firmware that closed
+            `sget` as `sget done` would.
     """
 
     omit: bool = False
     deaf: bool = True
     joined: bool = False
+    word: Optional[str] = None
 
 
 @dataclass
@@ -134,7 +137,8 @@ class Faults:
         silent: When true the unit answers nothing.
         done: How the unit closes a completed transfer; see `Done`.
         babble: When true the unit answers any line with an endless stream of lines.
-        claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer).
+        claim_total: When set, a ranged `get`'s ready line says the file has this size (any integer), and so does
+            an `sget`'s ready line, whatever the block holds.
         window_offset: When set, a ranged `get`'s ready line says the window starts here.
         window_size: When set, a ranged `get` serves this many bytes in a window (fewer at the end of the file),
             whatever length it was asked for.
@@ -184,7 +188,8 @@ class _Link:
 class _Send:
     """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement.
 
-    The verb is the command's first word, which the unit repeats in the line that closes the transfer.
+    The verb is the word the unit puts in the lines that close the transfer, `<verb> done` and `<verb> aborted`: the
+    command's first word, except for `sget`, which the unit closes and aborts as `get`.
     """
 
     nonce: int
@@ -232,8 +237,9 @@ class FakeRT4K:
     - During a transfer the unit does not echo the frame. It finishes the data frame it was sending and prints one
       line, `[COM] get aborted`; the next command is answered as usual. The fake sends each frame whole when the
       previous one is acknowledged, so the frame that a client's abort overtakes is already on the line when the abort
-      is read, and the fake prints the line after it. Only `get` was measured: for `osd` the fake assumes the same
-      shape, `[COM] osd aborted`.
+      is read, and the fake prints the line after it. `get` was measured on 2026-12-11 and `sget -a` the same way on
+      firmware 1.99.26, which answered `[COM] get aborted` too; for `osd` the fake assumes the same shape,
+      `[COM] osd aborted`.
     - With no transfer running the unit prints nothing, takes the frame for the start of a command line, and
       answers the next line written with `Bad Command: ` and the frame's bytes up to the first NUL, where a C string
       ends; that line is lost, and the one after it is answered normally. The fake does not end the line at a line
@@ -243,7 +249,8 @@ class FakeRT4K:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
             newline on the wire. Loaded from the captures; a test may add to it or change it.
         files: File contents by path, for the transfers later tests drive.
-        block: The live settings block, zeros until a test sets it; `peek` serves it and `poke` writes it.
+        block: The live settings block, zeros until a test sets it; `peek` serves it, `poke` writes it and `sget -a`
+            sends it whole.
         osd: The ready line and frames an acknowledged `osd -a` sends, recorded from the unit.
         firmware: The version `ver` reports.
         rate: The speed the unit listens and talks at; bytes sent at any other speed are lost. Changed by the
@@ -438,7 +445,7 @@ class FakeRT4K:
             if self.faults.frames.bad_crc and state.sent == 2:
                 data = data[:-1] + bytes([data[-1] ^ 0xFF])
             if self.faults.done.joined and state.sent == len(state.frames) and not self.faults.done.omit:
-                data += f'{PREFIX}{state.verb} done\n'.encode('latin-1')
+                data += f'{PREFIX}{self.faults.done.word or state.verb} done\n'.encode('latin-1')
                 state.closed = True
             self._send(data)
         else:
@@ -448,7 +455,7 @@ class FakeRT4K:
     def _finish(self, state: Optional[_Send]) -> None:
         """Close a completed transfer with the unit's `<verb> done` line, as recorded after its last frame."""
         if state is not None and not self.faults.done.omit and not state.closed:
-            line = f'{PREFIX}{state.verb} done\n'.encode('latin-1')
+            line = f'{PREFIX}{self.faults.done.word or state.verb} done\n'.encode('latin-1')
             if self.faults.done.deaf:
                 self._link.owed, self._link.deaf = line, True
             else:
@@ -503,6 +510,12 @@ class FakeRT4K:
         else:
             self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
 
+    def _serve_sget(self) -> None:
+        """Answer `sget -a` with the live block whole; the unit closes and aborts it as it does a `get`."""
+        size = len(self.block) if self.faults.claim_total is None else self.faults.claim_total
+        ready = f'{PREFIX}sget ready size={size} ver=109 nonce=0x{NONCE:04X}'
+        self._begin('get', ready, NONCE, _window_frames(bytes(self.block)))
+
     def _sleeping(self, line: str) -> None:
         """An asleep unit hears one line: `pwr on` wakes it; nothing else is answered."""
         if line == 'pwr on':
@@ -553,8 +566,10 @@ class FakeRT4K:
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
         found = _GET.fullmatch(line)
-        started = line not in self.replies and (line == 'osd -a' or found is not None)
-        if started and found is None:
+        started = line not in self.replies and (line in ('osd -a', 'sget -a') or found is not None)
+        if started and line == 'sget -a':
+            self._serve_sget()
+        elif started and found is None:
             ready, frames = self.osd
             self._begin('osd', ready, frames[0].nonce, frames)
         elif started and found is not None:
