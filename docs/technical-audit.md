@@ -91,7 +91,7 @@ to talk.
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the command line, the wire text and the tests are derived from it. Validators and the parsers of replies. Pure. |
-| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9) and the table of measured settings layouts. Pure. |
+| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts and the exact firmware that gated reads were measured on. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads. |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, and `with_session`, which takes the lock, connects and cleans up. |
