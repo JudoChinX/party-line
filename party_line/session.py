@@ -454,6 +454,8 @@ class Session:
     def _closing(self, verb: str) -> None:
         """Read the line with which the unit closes an acknowledged transfer, `<verb> done`.
 
+        For `sget` that line is `get done`, as firmware 1.99.26 prints it, and `sget done` is taken as well.
+
         The unit prints it after the transfer's last frame, and answers no command written before it has: the next
         line is written only once this has read it. A unit that does not send it is not an error: the wait is
         DONE_S at most, and at most MAX_DONE_LINES lines are looked at, whatever the unit says. Once a window has
@@ -461,7 +463,7 @@ class Session:
         """
         if not self._closes:
             return
-        closing = f'{verb} done'
+        closing = (f'{verb} done', 'get done') if verb == 'sget' else (f'{verb} done',)
         end = _now() + DONE_S
         seen = 0
         found = False
@@ -472,7 +474,7 @@ class Session:
                 self._pos = 0
             else:
                 seen += 1
-                found = text == closing
+                found = text in closing
         self._closes = found
 
     def _drain(self, timeout: float) -> None:

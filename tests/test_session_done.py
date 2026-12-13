@@ -284,3 +284,28 @@ def test_stray_lines_count_towards_the_reply_line_cap(
     _scripted(clock, monkeypatch)((0.0, flood))
     with pytest.raises(session.SessionError, match='lines'):
         getattr(link, '_ready')('get -a -o 0 -l 5 -- /a.bin')
+
+
+SGET = commands.Command('sget', 'sget -a', commands.KIND_ACKED, '', commands.parse_file)
+
+
+def test_an_sget_closed_by_get_done_keeps_the_closing_wait_on(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace
+) -> None:
+    """Firmware 1.99.26 closes `sget -a` with `get done`: it is read, so the second download costs no wait."""
+    rt4k.block = bytearray(_bytes(300))
+    first = _spent(clock, lambda: link.download(SGET))
+    assert getattr(link, '_closes')
+    second = _spent(clock, lambda: link.download(SGET))
+    assert getattr(link, '_closes')
+    assert max(first, second) < session.DONE_S
+    assert link.notes == []
+
+
+def test_an_sget_closed_by_sget_done_is_read_too(rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace) -> None:
+    """A unit that closed it with `sget done`, by its own name, is also taken."""
+    rt4k.block = bytearray(_bytes(300))
+    rt4k.faults.done.word = 'sget'
+    assert _spent(clock, lambda: link.download(SGET)) < session.DONE_S
+    assert getattr(link, '_closes')
+    assert _spent(clock, lambda: link.download(SGET)) < session.DONE_S
