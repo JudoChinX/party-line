@@ -290,6 +290,20 @@ def _size(ready: dict[str, str], key: str) -> int:
     return int(value)
 
 
+def _sized(ready: dict[str, str]) -> Optional[str]:
+    """A reason to refuse a block whose ready line gives a size over one window; None if it fits.
+
+    A size of more digits than the package reads is over the window, as it is for a file.
+
+    Raises:
+        SessionError: If the size is missing or is not a plain decimal number.
+    """
+    value = ready.get('size', '')
+    huge = value.isascii() and value.isdecimal() and len(value) > commands.MAX_NUMBER_DIGITS
+    size = int(value) if huge else _size(ready, 'size')
+    return f'the ready line gives a size of {size} bytes, over the {WINDOW} one window takes' if size > WINDOW else None
+
+
 def _sleep(seconds: float) -> None:
     """Wait; replaced in tests."""
     time.sleep(seconds)
@@ -810,7 +824,7 @@ class Session:
             os.close(self._fd)
             self._fd = -1
 
-    def download(self, command: commands.Command) -> Reply:
+    def download(self, command: commands.Command, sized: bool = False) -> Reply:
         """Run one acknowledged download, such as the menu, at TRANSFER_BAUD.
 
         The unit sends a frame and waits for its acknowledgement before the next; the response frame's SHA-256
@@ -818,6 +832,9 @@ class Session:
 
         Args:
             command: The row to send; its kind must be KIND_ACKED.
+            sized: Whether the ready line gives the size of the whole block, as `sget`'s does. A size that is
+                missing, malformed or more than WINDOW aborts the transfer before any data is taken, and the data
+                must be exactly that long.
 
         Returns:
             The bytes, and the ready line's fields as the unit wrote them.
@@ -826,12 +843,14 @@ class Session:
             ValueError: If the command is not an acknowledged download.
             NoReplyError: If the unit says nothing.
             RefusedError: If the unit refuses.
-            SessionError: If the transfer fails.
+            SessionError: If the transfer fails, or a sized one is not the length its ready line gave.
         """
         wire = command.render()
         if command.kind != commands.KIND_ACKED:
             raise ValueError(f'{command.name} is not an acknowledged download')
-        line, ready, data = self._transfer(lambda: self._window(wire))
+        line, ready, data = self._transfer(lambda: self._window(wire, screen=_sized if sized else None))
+        if sized and len(data) != _size(ready, 'size'):
+            raise SessionError(f'the ready line gave {ready["size"]} bytes and {len(data)} arrived')
         return Reply([line], data, ready)
 
     def fetch(self, command: commands.Command, path: str, offset: int = 0, length: Optional[int] = None) -> Reply:
