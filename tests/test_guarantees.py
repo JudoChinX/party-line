@@ -195,6 +195,7 @@ def test_only_audited_words_and_frames_reach_the_unit(
     monkeypatch.setattr(watch, 'CORENAME', str(tmp_path / 'CORENAME'))
     monkeypatch.setattr(watch, 'MAP', str(tmp_path / 'map.ini'))
     monkeypatch.setattr(watch, 'LOG', str(tmp_path / 'logs' / 'watch.log'))
+    rt4k.firmware = '1.99.26'
     rt4k.replies['ls /'] = [line for line in rt4k.replies['ls /'] if 'baud' not in line]
     rt4k.files[MENU] = bytes(range(256)) * 12
     rt4k.faults.stall_after = 1
