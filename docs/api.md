@@ -92,7 +92,7 @@ it.
 | `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21 or 1.99.26). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
-| `sget` | `size`: a number of bytes; `ver`: the layout version the unit's ready line gave, as text; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only (the plain text output writes the bytes raw). |
+| `sget` | `size`: a number of bytes; `ver`: the layout version the unit's ready line gave, as text; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw). |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
@@ -104,8 +104,8 @@ it.
 ## Text output
 
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
-writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` writes the block's bytes raw to
-stdout, and `shot` prints the capture's path,
+writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
+way, and `shot` prints the capture's path,
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
 In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a

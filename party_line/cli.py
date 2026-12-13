@@ -179,7 +179,7 @@ def _run(args: argparse.Namespace) -> api.Result:
     """Run what the arguments ask for, and save a download to the file they name, if they name one."""
     output = getattr(args, 'output', None)
     result = _refused(args, output) or _dispatch(args)
-    return _saved(result, output) if output is not None and result.ok and result.command == 'get' else result
+    return _saved(result, output) if output is not None and result.ok and result.command in ('get', 'sget') else result
 
 
 def _set(plan: tuple[str, list[str]]) -> api.Result:
@@ -225,8 +225,9 @@ def build_parser() -> argparse.ArgumentParser:
             sub = subparsers.add_parser(command.name, help=command.help, description=command.help)
             if command.arg is not None:
                 sub.add_argument('value', metavar=command.arg)
-            if command.kind == commands.KIND_RANGED:
-                sub.add_argument('-o', '--output', metavar='FILE', help='write the file here, not to stdout')
+            if command.kind == commands.KIND_RANGED or command.name == 'sget':
+                what = 'block' if command.name == 'sget' else 'file'
+                sub.add_argument('-o', '--output', metavar='FILE', help=f'write the {what} here, not to stdout')
             if command.name == 'get':
                 sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
