@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import select
 import threading
@@ -492,3 +493,70 @@ def test_a_poke_that_does_not_stick_is_acknowledged_and_ignored(rt4k: FakeRT4K, 
     expected = b'[COM] poke ok 1 @ 16\n'
     assert _read(client, len(expected)) == expected
     assert not any(rt4k.block)
+
+
+def _read_line(client: int) -> bytes:
+    """Read up to and including the next line feed."""
+    line = b''
+    while not line.endswith(b'\n'):
+        line += _read(client, 1)
+    return line
+
+
+def _next_frame(client: int, decoder: rtl1.Decoder) -> rtl1.Frame:
+    """Read bytes until one whole frame has arrived."""
+    frames: list[rtl1.Frame] = []
+    while not frames:
+        frames = decoder.feed(_read(client, 1))
+    return frames[0]
+
+
+def test_sget_is_served_from_the_block_with_its_size_in_the_ready_line(rt4k: FakeRT4K, client: int) -> None:
+    """The ready line gives the block's size, the frames carry the block one acknowledgement at a time, then `get done`."""
+    rt4k.faults.done.deaf = False
+    rt4k.block = bytearray(b'0123456789abc')
+    os.write(client, b'sget -a\r')
+    assert _read_line(client) == b'[COM] sget ready size=13 ver=109 nonce=0x5B16\n'
+    decoder = rtl1.Decoder()
+    data = _next_frame(client, decoder)
+    assert (data.kind, data.seq, data.payload) == (rtl1.TYPE_DATA, 0, b'0123456789abc')
+    _nothing_else_was_sent(client)
+    os.write(client, rtl1.encode_frame(data.nonce, rtl1.TYPE_ACK, data.seq))
+    response = _next_frame(client, decoder)
+    assert (response.kind, response.payload) == (rtl1.TYPE_RESPONSE, hashlib.sha256(b'0123456789abc').digest())
+    os.write(client, rtl1.encode_frame(response.nonce, rtl1.TYPE_ACK, response.seq))
+    assert _read(client, len(b'[COM] get done\n')) == b'[COM] get done\n'
+    _nothing_else_was_sent(client)
+
+
+def test_an_aborted_sget_prints_the_recorded_line(rt4k: FakeRT4K, client: int) -> None:
+    """On firmware 1.99.26 an aborted `sget -a` is answered `get aborted`, after the frame in flight."""
+    rt4k.block = bytearray(5000)
+    os.write(client, b'sget -a\r')
+    _read_line(client)
+    decoder = rtl1.Decoder()
+    first = _next_frame(client, decoder)
+    os.write(client, rtl1.encode_frame(first.nonce, rtl1.TYPE_ABORT, 0))
+    assert _read(client, len(b'[COM] get aborted\n')) == b'[COM] get aborted\n'
+    _nothing_else_was_sent(client)
+    assert getattr(rt4k, '_link').send is None
+
+
+def test_claim_total_is_the_size_an_sget_ready_line_states(rt4k: FakeRT4K, client: int) -> None:
+    """The size in the ready line can be made to disagree with the data."""
+    rt4k.block = bytearray(13)
+    rt4k.faults.claim_total = 99
+    os.write(client, b'sget -a\r')
+    assert _read_line(client) == b'[COM] sget ready size=99 ver=109 nonce=0x5B16\n'
+
+
+def test_the_word_of_the_closing_line_can_be_set(rt4k: FakeRT4K, client: int) -> None:
+    """A test can make an `sget` close as `sget done`, joined to the last frame or after it."""
+    rt4k.faults.done.deaf = False
+    rt4k.faults.done.word = 'sget'
+    rt4k.block = bytearray(13)
+    _run_transfer(client, b'sget -a\r')
+    assert _read(client, len(b'[COM] sget done\n')) == b'[COM] sget done\n'
+    rt4k.faults.done.joined = True
+    _run_transfer(client, b'sget -a\r')
+    assert _read(client, len(b'[COM] sget done\n')) == b'[COM] sget done\n'
