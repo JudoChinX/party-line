@@ -77,9 +77,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends: `ver`, `prof`, `input`, `output`, `osd`, `ls`, `stat`, `get`,
-`remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`. The replies, with their prefixes
-stripped:
+These are all the first words the package ever sends, 19 of them: `ver`, `prof`, `input`, `output`, `osd`, `ls`, `stat`,
+`get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The replies, with their
+prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|

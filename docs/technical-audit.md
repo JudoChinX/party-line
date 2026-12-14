@@ -103,7 +103,7 @@ to talk.
 
 ## Everything it can send
 
-The first word of every line that can reach the unit is one of these 18, which is `commands.wire_words()`: the first
+The first word of every line that can reach the unit is one of these 19, which is `commands.wire_words()`: the first
 word of each row of the table in `commands.py`, plus the word the session sends for itself (`baud`).
 
 | First word | What is sent | What it does to the unit |
@@ -126,6 +126,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `apply` | `apply full` | Applies the settings block. Only `settings.py` sends it. |
 | `snap` | `snap`; `snap 1`; `snap 2` | Reads the capture's state; starts a capture of the input or output. Only `shot.py` sends it. |
 | `rm` | `rm <path>` | Deletes a screenshot. Only `shot.py` sends it, for `/screenshots/<name>.png` and only the capture that run took. |
+| `vmeas` | `vmeas -s <source>`; `vmeas -s <source> <offset> <length>` | Reads the unit's measurement of an input: a one-line header, then its block, in requests of at most 256 bytes. The source is one digit from 0 to 3. |
 
 Besides these, the session writes the two bytes `\r\n` once for each speed it tries at connect, to clear a
 half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing), and the terminator `\r` after each line.

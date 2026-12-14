@@ -305,7 +305,7 @@ do their work and give both back, however it ends. `settings.listing()` does not
 
 **The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit that is silent, babbles,
 is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an unknown command name, or
-an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`), given to `api.run` is a programmer's
+an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`, `vmeas-info`, `vmeas-chunk`), given to `api.run` is a programmer's
 mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through,
 after the port is closed, the lock released and, in a transfer, the unit told to stop.
 
