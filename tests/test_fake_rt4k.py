@@ -13,8 +13,10 @@ from typing import Iterator
 
 import pytest
 
+from party_line import commands
 from party_line import port
 from party_line import rtl1
+from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -574,3 +576,30 @@ def test_the_word_of_the_closing_line_can_be_set(rt4k: FakeRT4K, client: int) ->
     rt4k.faults.done.joined = True
     _run_transfer(client, b'sget -a\r')
     assert _read(client, len(b'[COM] sget done\n')) == b'[COM] sget done\n'
+
+
+def _plane_rows(stem: str) -> list[str]:
+    """The rows of the screen text a recording of `osd -a` holds, as the package reads them."""
+    ready, frames = getattr(fake_rt4k, '_osd_capture')(stem)
+    data = b''.join(frame.payload for frame in frames if frame.kind == rtl1.TYPE_DATA)
+    return commands.parse_osd(data, commands.parse_fields([ready]))['rows']
+
+
+def test_the_menu_open_capture_ends_in_its_footer() -> None:
+    """With a menu page open, the last row that holds text is the footer: the firmware and the input mode."""
+    rows = [row for row in _plane_rows('osd-menu-open') if row]
+    assert rows[-1] == 'v1.99.26, Mode: HDMI. 1080p'
+    assert rows[-2] == 'Profile: MENU'
+
+
+def test_the_snes_menu_capture_names_its_core_in_the_footer() -> None:
+    """With a core loaded, the footer names it in parentheses after the input mode."""
+    rows = [row for row in _plane_rows('osd-menu-open-snes') if row]
+    assert rows[-1] == 'v1.99.26, Mode: MiSTer 240p (SNES)'
+
+
+def test_the_status_capture_shows_the_detected_mode() -> None:
+    """The first page of the status overlay gives the input mode and, in parentheses, its number."""
+    rows = _plane_rows('osd-status')
+    assert 'Detected Mode:  HDMI. 1080p (113)' in rows
+    assert '. v1.99.26 System Status: Page 1 of 3 .' in rows
