@@ -50,6 +50,15 @@ _CAPTURES = {
     'ls-screenshots': ('ls /screenshots', 0),
     # This capture began with a `ver` reply, two lines, before the reply to `stat`.
     'stat-spaced': ('stat /screenshots/snap 0.png', 2),
+    # The unit's measurement of each input with the menu core loaded, recorded at 1,000,000 baud; they hold no probe.
+    'vmeas-menu-s0': ('vmeas -s 0', 0),
+    'vmeas-menu-s0-0-224': ('vmeas -s 0 0 224', 0),
+    'vmeas-menu-s1': ('vmeas -s 1', 0),
+    'vmeas-menu-s1-0-224': ('vmeas -s 1 0 224', 0),
+    'vmeas-menu-s2': ('vmeas -s 2', 0),
+    'vmeas-menu-s2-0-224': ('vmeas -s 2 0 224', 0),
+    'vmeas-menu-s3': ('vmeas -s 3', 0),
+    'vmeas-menu-s3-0-224': ('vmeas -s 3 0 224', 0),
 }
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
