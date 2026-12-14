@@ -37,6 +37,7 @@ WIRE_WORDS = {
     'apply',
     'snap',
     'rm',
+    'vmeas',
 }
 
 

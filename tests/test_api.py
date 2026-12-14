@@ -224,7 +224,9 @@ def test_struct_says_whether_the_line_is_a_known_layout(rt4k: FakeRT4K, case: di
     assert result.raw == [case['line'][len('[COM] ') :]]
 
 
-@pytest.mark.parametrize('name', ['nothing', 'peek', 'poke', 'apply', 'snap-status', 'snap-take', 'rm'])
+@pytest.mark.parametrize(
+    'name', ['nothing', 'peek', 'poke', 'apply', 'snap-status', 'snap-take', 'rm', 'vmeas-info', 'vmeas-chunk']
+)
 def test_a_name_that_is_not_a_command_is_a_programmer_error(name: str) -> None:
     """The one thing `run` raises: a name that argv and the unit can never produce."""
     with pytest.raises(KeyError):

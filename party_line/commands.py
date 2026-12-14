@@ -28,6 +28,8 @@ MAX_NUMBER_DIGITS = 9
 MAX_OSD_ROWS = 256
 MAX_PATH_LENGTH = 200
 MAX_PEEK_ROWS = 64
+MAX_VMEAS_BYTES = 4096
+MAX_VMEAS_CHUNK = 256
 NUMBER_FIELDS = frozenset(['length', 'offset'])
 PROFILE_SUFFIX = '.rt4'
 REMOTE_KEYS = frozenset(
@@ -59,6 +61,8 @@ _SNAP_SLOTS = frozenset(['1', '2'])
 _SNAP_STATUS = re.compile(r'snap state (\S+) row (\S+) lost (\S+)')
 _SNAP_TAKEN = 'snap: '
 _VERSION = re.compile(r'(.+?), FW Version: (\S+)')
+_VMEAS_ROW = re.compile(r'vmeas ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
+_VMEAS_SOURCES = frozenset(['0', '1', '2', '3'])
 
 
 class ValidationError(ValueError):
@@ -97,6 +101,24 @@ def _fields(line: str) -> Data:
     fields: Data = dict(_FIELD.findall(line))
     fields.update(_PATH_FIELD.findall(line))
     return fields
+
+
+def _joined(lines: list[str], pattern: re.Pattern[str]) -> Data:
+    """Join reply rows of the form '<word> <5 hex digits> <hex bytes>' that each continue the last, or give nothing.
+
+    Nothing when there are no rows, more than MAX_PEEK_ROWS, a line that is not a row, or a row whose address does
+    not continue the last.
+    """
+    rows = [pattern.fullmatch(line) for line in lines]
+    chunks = [(int(row.group(1), 16), bytes.fromhex(row.group(2))) for row in rows if row]
+    valid = 0 < len(lines) <= MAX_PEEK_ROWS and len(chunks) == len(lines)
+    start = chunks[0][0] if valid else 0
+    data = b''
+    contiguous = True
+    for address, chunk in chunks:
+        contiguous = contiguous and address == start + len(data)
+        data += chunk
+    return {'offset': start, 'data': data} if valid and contiguous else {}
 
 
 def _number(fields: dict[str, str], key: str) -> int:
@@ -210,16 +232,7 @@ def parse_peek(lines: list[str]) -> Data:
         empty dict when there are no rows, more than MAX_PEEK_ROWS, a line
         that is not a row, or a row whose address does not continue the last.
     """
-    rows = [_PEEK_ROW.fullmatch(line) for line in lines]
-    chunks = [(int(row.group(1), 16), bytes.fromhex(row.group(2))) for row in rows if row]
-    valid = 0 < len(lines) <= MAX_PEEK_ROWS and len(chunks) == len(lines)
-    start = chunks[0][0] if valid else 0
-    data = b''
-    contiguous = True
-    for address, chunk in chunks:
-        contiguous = contiguous and address == start + len(data)
-        data += chunk
-    return {'offset': start, 'data': data} if valid and contiguous else {}
+    return _joined(lines, _PEEK_ROW)
 
 
 def parse_remote(lines: list[str]) -> Data:
@@ -307,6 +320,20 @@ def parse_ver(lines: list[str]) -> Data:
         if build:
             data['build'] = build.group(1)
     return data
+
+
+def parse_vmeas_chunk(lines: list[str]) -> Data:
+    """Join the rows of a vmeas reply, 'vmeas <5 hex digits> <hex bytes>' each.
+
+    Args:
+        lines: Reply lines, prefixes stripped.
+
+    Returns:
+        offset (the first row's address) and data (every row's bytes), or an empty dict for anything else: no rows,
+        more than MAX_PEEK_ROWS, `vmeas: bad range`, `vmeas: usage`, a garbled row or one whose address does not
+        continue the last.
+    """
+    return _joined(lines, _VMEAS_ROW)
 
 
 def parse_wake(lines: list[str]) -> Data:
@@ -413,6 +440,19 @@ def validate_snap_slot(slot: str) -> None:
     """
     if slot not in _SNAP_SLOTS:
         raise ValidationError(f'snap slot must be 1 or 2: {slot!r}')
+
+
+def validate_vmeas_source(source: str) -> None:
+    """Accept only a measurement source the unit has: 0, 1, 2 or 3.
+
+    Args:
+        source: The source as typed.
+
+    Raises:
+        ValidationError: If it is anything else.
+    """
+    if source not in _VMEAS_SOURCES:
+        raise ValidationError(f'vmeas source must be 0, 1, 2 or 3: {source!r}')
 
 
 @dataclass(frozen=True)
@@ -579,6 +619,26 @@ COMMANDS = (
         'PATH',
         validate_screenshot_path,
         expect='rm ok',
+        internal=True,
+    ),
+    Command(
+        'vmeas-info',
+        'vmeas -s {}',
+        KIND_TEXT,
+        "The header of the unit's measurement of an input.",
+        parse_fields,
+        'SOURCE',
+        validate_vmeas_source,
+        internal=True,
+    ),
+    Command(
+        'vmeas-chunk',
+        'vmeas -s {} {offset} {length}',
+        KIND_TEXT,
+        "Read part of the unit's measurement of an input.",
+        parse_vmeas_chunk,
+        'SOURCE',
+        validate_vmeas_source,
         internal=True,
     ),
 )

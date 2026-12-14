@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 import pytest
 
 from party_line import commands
+
+FIXTURES = Path(__file__).parent / 'fixtures'
 
 _render_cases = {
     'ver': {'name': 'ver', 'value': None, 'expected': 'ver'},
@@ -39,6 +42,19 @@ _render_cases = {
     'snap_take_2': {'name': 'snap-take', 'value': '2', 'expected': 'snap 2'},
     'rm': {'name': 'rm', 'value': '/screenshots/snap 0.png', 'expected': 'rm /screenshots/snap 0.png'},
     'wake': {'name': 'wake', 'value': None, 'expected': 'pwr on'},
+    'vmeas_info': {'name': 'vmeas-info', 'value': '2', 'expected': 'vmeas -s 2'},
+    'vmeas_chunk': {
+        'name': 'vmeas-chunk',
+        'value': '0',
+        'fields': {'offset': 0, 'length': 224},
+        'expected': 'vmeas -s 0 0 224',
+    },
+    'vmeas_chunk_decimal': {
+        'name': 'vmeas-chunk',
+        'value': '1',
+        'fields': {'offset': 256, 'length': 256},
+        'expected': 'vmeas -s 1 256 256',
+    },
 }
 
 _refuse_cases = {
@@ -492,6 +508,8 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'snap-status',
         'snap-take',
         'rm',
+        'vmeas-info',
+        'vmeas-chunk',
     }
 
 
@@ -540,3 +558,63 @@ def test_only_load_poke_snap_take_and_rm_expect_a_fixed_line() -> None:
         ('snap-take', 'snap: ', None),
         ('rm', 'rm ok', None),
     ]
+
+
+def _recorded_rows(stem: str) -> list[str]:
+    """The lines of a recorded reply, with the prefix removed as the session removes it."""
+    text = (FIXTURES / f'{stem}.raw').read_bytes().decode('latin-1')
+    return [line[len('[COM] ') :] for line in text.splitlines()]
+
+
+@pytest.mark.parametrize('source', ['4', '-1', '01', ' 1', '1\r', ''])
+def test_vmeas_source_is_one_digit_from_0_to_3(source: str) -> None:
+    """Test only the four sources the unit has are sent, and nothing that carries a second line."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_vmeas_source(source)
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['vmeas-info'].render(source)
+
+
+@pytest.mark.parametrize('source', ['0', '1', '2', '3'])
+def test_vmeas_source_accepts_the_four_sources(source: str) -> None:
+    """Test each source the unit has is accepted."""
+    commands.validate_vmeas_source(source)
+
+
+def test_vmeas_rows_render_the_source_and_the_range() -> None:
+    """Test the rows put the source and a decimal range on the wire, and refuse a range that is not a number."""
+    assert commands.BY_NAME['vmeas-info'].render('2') == 'vmeas -s 2'
+    assert commands.BY_NAME['vmeas-chunk'].render('0', offset=0, length=224) == 'vmeas -s 0 0 224'
+    assert commands.BY_NAME['vmeas-chunk'].render('1', offset=256, length=256) == 'vmeas -s 1 256 256'
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['vmeas-chunk'].render('0', offset='0', length=224)
+
+
+def test_parse_vmeas_chunk_reads_the_recorded_block() -> None:
+    """Test the seven rows of the recorded reply join into the whole 224-byte block from offset 0."""
+    lines = _recorded_rows('vmeas-menu-s0-0-224')
+    assert len(lines) == 7
+    data = commands.BY_NAME['vmeas-chunk'].parse(lines)
+    assert data['offset'] == 0
+    assert len(data['data']) == 224
+    assert data['data'][:4] == bytes.fromhex('80079808')
+
+
+_chunk_garbled_cases = {
+    'nothing': {'lines': []},
+    'bad_range': {'lines': ['vmeas: bad range']},
+    'usage': {'lines': ['vmeas: usage']},
+    'non_hex': {'lines': ['vmeas 00000 zz']},
+    'skipped_address': {'lines': ['vmeas 00000 0102', 'vmeas 00004 0304']},
+    'repeated_address': {'lines': ['vmeas 00000 0102', 'vmeas 00000 0304']},
+    'odd_hex_length': {'lines': ['vmeas 00000 010']},
+    'a_peek_row': {'lines': ['peek 00000 0102']},
+    'a_stray_line': {'lines': ['vmeas 00000 0102', 'vmeas: usage']},
+    'too_many_rows': {'lines': [f'vmeas {number:05x} 00' for number in range(commands.MAX_PEEK_ROWS + 1)]},
+}
+
+
+@pytest.mark.parametrize('case', _chunk_garbled_cases.values(), ids=list(_chunk_garbled_cases))
+def test_parse_vmeas_chunk_refuses_what_is_not_a_block(case: dict[str, list[str]]) -> None:
+    """Test anything but rows that continue each other from one address is nothing, and never raises."""
+    assert not commands.parse_vmeas_chunk(case['lines'])
