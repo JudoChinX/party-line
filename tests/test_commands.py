@@ -9,6 +9,8 @@ import pytest
 
 from party_line import commands
 from party_line import firmware
+from party_line import rtl1
+from tests import fake_rt4k
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 
@@ -667,3 +669,94 @@ def test_parse_timing_of_an_idle_source_has_no_frequencies() -> None:
     assert [value for key, value in timing.items() if key not in ('hfreq_khz', 'vfreq_hz')] == [0] * 8
     assert timing['hfreq_khz'] is None
     assert timing['vfreq_hz'] is None
+
+
+def _recorded_screen(stem: str) -> list[str]:
+    """The rows of a recorded `osd -a`, as the session and `parse_osd` give them."""
+    ready, frames = getattr(fake_rt4k, '_osd_capture')(stem)
+    data = b''.join(frame.payload for frame in frames if frame.kind == rtl1.TYPE_DATA)
+    return commands.parse_osd(data, commands.parse_fields([ready]))['rows']
+
+
+def test_parse_shown_mode_reads_the_footer_of_the_recorded_menu() -> None:
+    """Test the footer of an open menu gives the mode, and the value row above it, `Scaling Mode:`, is not taken."""
+    rows = _recorded_screen('osd-menu-open')
+    assert ' . Scaling Mode:      Proportional' in rows
+    assert commands.parse_shown_mode(rows) == {'shown': 'HDMI. 1080p', 'row': 'v1.99.26, Mode: HDMI. 1080p'}
+
+
+def test_parse_shown_mode_keeps_a_core_in_the_text() -> None:
+    """Test the core the footer names stays part of the text, never split off."""
+    assert commands.parse_shown_mode(_recorded_screen('osd-menu-open-snes'))['shown'] == 'MiSTer 240p (SNES)'
+
+
+def test_parse_shown_mode_reads_the_status_overlay() -> None:
+    """Test the status overlay's `Detected Mode:` row gives the mode with its number in parentheses."""
+    assert commands.parse_shown_mode(_recorded_screen('osd-status')) == {
+        'shown': 'HDMI. 1080p (113)',
+        'row': 'Detected Mode:  HDMI. 1080p (113)',
+    }
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        'v1.99.26, Mode: HDMI Custom (536x715p)',
+        'v1.99.26, Mode: X (',
+        'v1.99.26, Mode: A ((b))',
+        'v1.99.26, Mode: MiSTer 240p (AcornAtom)',
+        'Detected Mode:  HDMI Custom (536x715p)',
+        'Detected Mode:  X (',
+        'Detected Mode:  A ((b))',
+        'Detected Mode:  MiSTer 240p (AcornAtom)',
+    ],
+)
+def test_parse_shown_mode_keeps_any_parentheses_as_text(row: str) -> None:
+    """Test whatever follows `Mode:` is kept whole, so a size, a core or a stray bracket never raises or is cut."""
+    assert commands.parse_shown_mode(['', row]) == {'shown': row.split('Mode: ', 1)[1].lstrip(), 'row': row}
+
+
+@pytest.mark.parametrize(
+    'row',
+    [
+        'Video Mode: 1080p',
+        ' . Scaling Mode:      Proportional',
+        ' . Blending Mode:    Solid',
+        '. v1.99.26 System Status: Page 1 of 3 .',
+        'Mode: x',
+        'v1.99.26, Mode: ',
+        'v1.99.26, Mode:   ',
+        'Detected Mode:',
+        'Detected Mode:   ',
+        'v1.99.26 Mode: x',
+        'v1., Mode: x',
+        'v١.٩٩, Mode: x',
+        'v1.99.26, Mode: x\n',
+    ],
+)
+def test_parse_shown_mode_skips_rows_that_are_not_the_footer(row: str) -> None:
+    """Test a value row, the overlay's title, a row with no text and a near miss each give nothing."""
+    assert not commands.parse_shown_mode([row])
+
+
+def test_parse_shown_mode_of_a_closed_menu_is_empty() -> None:
+    """Test a screen with only a toast on it, and no rows at all, give nothing; `osd-acked-1M` is such a screen."""
+    rows = _recorded_screen('osd-acked-1M')
+    assert any(rows)
+    assert not commands.parse_shown_mode(rows)
+    assert not commands.parse_shown_mode([])
+
+
+def test_parse_shown_mode_takes_the_row_nearest_the_bottom() -> None:
+    """Test the rows are looked at from the bottom, so the footer wins over an overlay row above it."""
+    rows = ['Detected Mode:  HDMI. 1080p (113)', '', 'v1.99.26, Mode: MiSTer 240p (SNES)', '']
+    assert commands.parse_shown_mode(rows)['shown'] == 'MiSTer 240p (SNES)'
+
+
+def test_parse_shown_mode_of_many_long_rows_is_quick() -> None:
+    """Test 256 rows of 40 characters that almost match are looked at in well under a second."""
+    rows = ['v' + '1.' * 19 + 'x', 'Detected Mode:' + ' ' * 26] * 128
+    assert len(rows) == commands.MAX_OSD_ROWS
+    start = time.monotonic()
+    assert not commands.parse_shown_mode(rows)
+    assert time.monotonic() - start < 1.0

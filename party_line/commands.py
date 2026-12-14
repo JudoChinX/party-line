@@ -52,7 +52,9 @@ Parser = Callable[..., Data]
 
 _BUILD = re.compile(r'Build tag: (\S+)')
 _FIELD = re.compile(r'(?<!\w)(\w+)=(\S+)')
+_FOOTER_MODE = re.compile(r'v[0-9]+(?:\.[0-9]+)+, Mode: (\S.*)')
 _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
+_OVERLAY_MODE = re.compile(r'Detected Mode: +(\S.*)')
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
 _PEEK_ROW = re.compile(r'peek ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
 _PRINTABLE_CELLS = range(32, 127)
@@ -266,6 +268,27 @@ def parse_sget(data: bytes, ready: dict[str, str]) -> Data:
         the Result, as a file's do.
     """
     return {'size': len(data), 'ver': ready.get('ver', ''), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def parse_shown_mode(rows: list[str]) -> Data:
+    """Find the input mode the unit shows on screen, in the rows of an osd download.
+
+    The rows are looked at from the bottom, and the first that is wholly the footer of a menu page,
+    `v<version>, Mode: <text>`, or the status overlay's `Detected Mode:  <text>`, is taken. A row that only holds
+    `Mode:` (a value such as ` . Scaling Mode:`) is neither. The text is kept whole, so a core, a size or a number
+    in parentheses stays text and is never read as anything else.
+
+    Args:
+        rows: The text rows `parse_osd` gave.
+
+    Returns:
+        shown (the text after `Mode:`) and row (the row it came from), or an empty dict when no row is one of the two.
+    """
+    for row in reversed(rows):
+        found = _FOOTER_MODE.fullmatch(row) or _OVERLAY_MODE.fullmatch(row)
+        if found:
+            return {'shown': found.group(1), 'row': row}
+    return {}
 
 
 def parse_snap_status(lines: list[str]) -> Data:
