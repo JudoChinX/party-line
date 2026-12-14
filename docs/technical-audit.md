@@ -73,7 +73,8 @@ an RT4K, except that one that does not answer `ver` as an RT4K does would be sen
 Eleven modules do the work. Dependencies run one way, as this shows (a module imports only what is named beside it):
 
 ```
-rtl1  commands  firmware  port        (no package imports)
+rtl1  firmware  port                (no package imports)
+commands <- firmware
 catalog  <- commands
 session  <- commands, firmware, port, rtl1
 api      <- commands, firmware, port, session
@@ -91,7 +92,7 @@ to talk.
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the command line, the wire text and the tests are derived from it. Validators and the parsers of replies. Pure. |
-| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts and the exact firmware that `sget` was measured on. Pure. |
+| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget` was measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads. |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, and `with_session`, which takes the lock, connects and cleans up. |

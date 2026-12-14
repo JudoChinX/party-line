@@ -15,6 +15,8 @@ from typing import Any
 from typing import Callable
 from typing import Optional
 
+from party_line import firmware
+
 DATA_FIELD = 'data'
 KIND_ACKED = 'acked'
 KIND_LISTING = 'listing'
@@ -301,6 +303,36 @@ def parse_snap_take(lines: list[str]) -> Data:
         if line.startswith(_SNAP_TAKEN) and name and cross:
             data = {'file': name, **_decimals(width=width, height=height)}
     return data
+
+
+def parse_timing(data: bytes, layout: firmware.VmeasLayout) -> Data:
+    """Decode the input timing in a `vmeas` block.
+
+    Args:
+        data: The block's bytes.
+        layout: Where the fields are, measured on the block's firmware.
+
+    Returns:
+        htotal, hactive, hfront, hsync, hback, vactive, vtotal and pixel_clock_khz as numbers, then hfreq_khz
+        (pixel clock over htotal) and vfreq_hz (pixel clock over htotal times vtotal), each None when its divisor
+        is 0, as it is on a source with nothing on it. The mode number is not a timing field.
+    """
+
+    def field(offset: int, width: int) -> int:
+        return int.from_bytes(data[offset : offset + width], 'little')
+
+    timing = {
+        name: field(getattr(layout, name), 2)
+        for name in ('htotal', 'hactive', 'hfront', 'hsync', 'hback', 'vactive', 'vtotal')
+    }
+    clock = field(layout.pixel_clock, 4)
+    pixels = timing['htotal'] * timing['vtotal']
+    return {
+        **timing,
+        'pixel_clock_khz': clock,
+        'hfreq_khz': clock / timing['htotal'] if timing['htotal'] else None,
+        'vfreq_hz': clock * 1000 / pixels if pixels else None,
+    }
 
 
 def parse_ver(lines: list[str]) -> Data:

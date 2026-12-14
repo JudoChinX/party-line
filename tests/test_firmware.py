@@ -139,3 +139,30 @@ def test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on() ->
     """The gate for reads measured on one firmware names that firmware, and it is a version the package can parse."""
     assert firmware.MEASURED_READS == ('1.99.26',)
     assert all(firmware.parse_version(version) is not None for version in firmware.MEASURED_READS)
+
+
+_vmeas_layout_cases = {
+    'the_measured_one': {'args': ('1.99.26', 224, '109'), 'matches': True},
+    'another_firmware': {'args': ('1.99.21', 224, '109'), 'matches': False},
+    'a_fourth_part': {'args': ('1.99.26.0', 224, '109'), 'matches': False},
+    'another_size': {'args': ('1.99.26', 540, '109'), 'matches': False},
+    'another_version': {'args': ('1.99.26', 224, '110'), 'matches': False},
+}
+
+
+@pytest.mark.parametrize('case', _vmeas_layout_cases.values(), ids=_vmeas_layout_cases.keys())
+def test_vmeas_layout_matches_only_its_own_numbers(case: dict) -> None:
+    """Test a layout is returned only when the firmware, the block size and the layout version all equal a row."""
+    layout = firmware.vmeas_layout_for(*case['args'])
+    assert (layout is not None) is case['matches']
+    if case['matches']:
+        assert layout == firmware.VMEAS_LAYOUTS[0]
+
+
+@pytest.mark.parametrize('layout', firmware.VMEAS_LAYOUTS, ids=[row.firmware for row in firmware.VMEAS_LAYOUTS])
+def test_vmeas_layout_offsets_fit_its_size(layout: firmware.VmeasLayout) -> None:
+    """Test every field of a layout, at its width, lies inside the block."""
+    widths = {'mode': 1, 'pixel_clock': 4}
+    for name in ('mode', 'htotal', 'hactive', 'hfront', 'hsync', 'hback', 'vactive', 'vtotal', 'pixel_clock'):
+        assert getattr(layout, name) + widths.get(name, 2) <= layout.size
+    assert firmware.parse_version(layout.firmware) is not None
