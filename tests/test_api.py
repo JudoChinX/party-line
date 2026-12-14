@@ -794,6 +794,23 @@ def test_sget_gives_the_block_with_its_size_version_and_digest(rt4k: FakeRT4K) -
     _no_lock()
 
 
+def test_check_measured_lets_only_the_measured_firmware_through(rt4k: FakeRT4K) -> None:
+    """The check refuses a firmware the reads were not measured on, names the command and the firmware, and sends nothing."""
+
+    def act(link: session.Session) -> api.Result:
+        api.check_measured(link, 'vmeas')
+        return api.Result('vmeas', True)
+
+    refused = api.with_session('vmeas', 0.0, act)
+    assert _code(refused) == api.UNSUPPORTED
+    assert refused.error is not None
+    assert 'vmeas' in refused.error['message'] and '1.99.21' in refused.error['message']
+    assert [line for line in rt4k.lines if not line.startswith('baud')] == ['ver']
+    rt4k.firmware = '1.99.26'
+    assert api.with_session('vmeas', 0.0, act).ok
+    _no_lock()
+
+
 def test_status_and_osd_are_not_gated(rt4k: FakeRT4K) -> None:
     """Firmware 1.99.21 still gives `status` and `osd`."""
     assert rt4k.firmware == '1.99.21'

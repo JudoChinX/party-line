@@ -105,10 +105,8 @@ def _answer(
     link: session.Session, command: commands.Command, value: Optional[str], offset: int, length: Optional[int]
 ) -> Result:
     """Send one command and turn what comes back into its Result."""
-    if command.name == 'sget' and not firmware.supports_measured_reads(link.firmware):
-        raise session.UnsupportedError(
-            f'sget was measured only on firmware {", ".join(firmware.MEASURED_READS)}, not {link.firmware!r}'
-        )
+    if command.name == 'sget':
+        check_measured(link, 'sget')
     if command.kind in (commands.KIND_ACKED, commands.KIND_RANGED):
         if command.kind == commands.KIND_ACKED:
             reply = link.download(command, sized=command.name == 'sget')
@@ -252,6 +250,23 @@ def failure(name: str, error: Exception) -> Result:
     raw = _said(error)
     data = commands.parse_fields(raw) if code == REFUSED else {}
     return Result(name, False, data, raw, {'code': code, 'message': str(error)})
+
+
+def check_measured(link: session.Session, name: str) -> None:
+    """Refuse a command that was measured only on certain firmware, when the unit's is not one of them.
+
+    Args:
+        link: The open session, which has asked the unit its firmware.
+        name: The command, for the message.
+
+    Raises:
+        session.UnsupportedError: If the unit's firmware is not one of `firmware.MEASURED_READS`; it is
+            `unsupported` for the caller, and nothing has been sent past the connect probe.
+    """
+    if not firmware.supports_measured_reads(link.firmware):
+        raise session.UnsupportedError(
+            f'{name} was measured only on firmware {", ".join(firmware.MEASURED_READS)}, not {link.firmware!r}'
+        )
 
 
 def check_output(path: str) -> None:
