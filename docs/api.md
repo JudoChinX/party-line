@@ -10,9 +10,9 @@ suite's fake RT4K, and the test fails if the JSON it prints has other keys, othe
 The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
 recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
 `peek`. It answers `load`, `remote`, `wake`, `sget`, the writes of `set` and the capture of `shot` in the form the unit gave on
-firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)). The file
+firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on 1.99.26. The file
 in the `get` example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real one
-is 22,876 bytes.
+is 22,876 bytes. The `vmeas` example is the recorded block of an input showing 1080p.
 
 ## Contents
 
@@ -67,9 +67,9 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for. |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
-| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, a firmware it was not measured on; or, for `set`, its settings layout is not one the package has measured. |
+| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget` and `vmeas`, a firmware they were not measured on; or, for `set`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
 Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
@@ -93,6 +93,7 @@ it.
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
 | `sget` | `size`: a number of bytes; `ver`: the layout version the unit's ready line gave, as text; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw). |
+| `vmeas` | `size`: the block's size in bytes, a number (224 on firmware 1.99.26); `src`, `live`, `ver` and `addr`: the unit's header, as text; `sha256`: the hex digest of the block; `raw_base64`: the block, base64; `timing`: an object, or `null`. `timing` is decoded only for the layout measured on firmware 1.99.26 (a block of 224 bytes, `ver` `109`): `htotal`, `hactive`, `hfront`, `hsync`, `hback`, `vactive`, `vtotal`, `pixel_clock_khz` (numbers), and `hfreq_khz` and `vfreq_hz` (the rates the clock gives, or `null` when the count they divide by is 0, as on a source with nothing on it). The clock was confirmed on three input modes and is doubtful on the `MiSTer Gen.` mode. `raw` is the header line. |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
@@ -105,7 +106,7 @@ it.
 
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
 writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
-way, and `shot` prints the capture's path,
+way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two rates to three decimals, and `null` for a rate that is not known), and `shot` prints the capture's path,
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
 In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a
@@ -179,6 +180,14 @@ The block in this one is `settings block`, 14 invented bytes, on a unit of firmw
 ```
 $ rt4k --json sget
 {"schema": 1, "command": "sget", "ok": true, "data": {"size": 14, "ver": "109", "sha256": "914f2d24dcd8393629cf27cbb404d929031213cb9e9d98b7956f8aae2b967ad8", "content_base64": "c2V0dGluZ3MgYmxvY2s="}, "raw": ["sget ready size=14 ver=109 nonce=0x5B16"], "error": null}
+```
+
+The block in this one is the recorded one, 224 bytes, of a unit of firmware 1.99.26 showing 1080p at 60 Hz. The
+unit's pixel clock, 148,500 kHz, over the 2,200 pixels of a line is 67.5 kHz, and over its 1,125 lines 60 Hz.
+
+```
+$ rt4k --json vmeas
+{"schema": 1, "command": "vmeas", "ok": true, "data": {"size": 224, "src": "0", "live": "1", "ver": "109", "addr": "0xA000571C", "sha256": "08924e43b140f9753dac12b089afdb40de7ed09568ff9bedc522a990c6c862b7", "raw_base64": "gAeYCMAAZQQ4BCgAAAAAAAAAAAAAAAAAcQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFEMBAAEAAACYCIAHWAAsAJQAOARlBDgEZQQFAAUABQAFACMAIwAAAAAAAAAACAEAAAAAGAAAFEQCAAEAAQAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAMQAPwgsAFsEfAcwBAAAAAA=", "timing": {"htotal": 2200, "hactive": 1920, "hfront": 88, "hsync": 44, "hback": 148, "vactive": 1080, "vtotal": 1125, "pixel_clock_khz": 148500, "hfreq_khz": 67.5, "vfreq_hz": 60.0}}, "raw": ["vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109"], "error": null}
 ```
 
 `set list` prints about 17 KB on one line, so it is [at the end of this page](#appendix-the-whole-of-set-list). A
@@ -285,7 +294,7 @@ $ rt4k --json set advanced.crt_effects.bezel.zoom -5
 
 ## The Python API
 
-The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`,
+The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.vmeas`,
 `settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take the port lock, find the unit,
 do their work and give both back, however it ends. `settings.listing()` does not touch the unit or take the lock, and
 `api.save` returns nothing.
@@ -294,6 +303,7 @@ do their work and give both back, however it ends. `settings.listing()` does not
 |---|---|
 | `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `ls`, `stat`, `get`, `sget`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
 | `api.status(wait_s=90.0)` | `ver`, `profile`, `input` and `output` in one conversation. |
+| `api.vmeas(source='0', wait_s=90.0)` | `vmeas`: `source` is `'0'`, `'1'`, `'2'` or `'3'`. |
 | `settings.listing()` | `set list`; it does not touch the unit. |
 | `settings.read(names, wait_s=90.0)` | `set get`. |
 | `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |

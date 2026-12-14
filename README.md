@@ -83,6 +83,7 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
 | `sget` | `rt4k sget [-o FILE]` | Copy the unit's live settings block to stdout, or to `FILE`, whole (firmware 1.99.26 only; `unsupported` on any other). |
+| `vmeas` | `rt4k vmeas [--source N]` | The unit's own measurement of one of its inputs, 0 to 3 (default 0): its header, and its line and frame timing decoded (firmware 1.99.26 only; `unsupported` on any other). |
 | `set` | `rt4k set list`, `set get NAME...`, `set NAME VALUE...` | List, read and write named settings. |
 | `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm]` | Capture the input or output picture to the card, and with `-o` fetch it. |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |

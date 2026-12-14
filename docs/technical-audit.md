@@ -95,7 +95,7 @@ to talk.
 | `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget` was measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed. |
-| `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), and `with_session`, which takes the lock, connects and cleans up. |
+| `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 45 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` and `set`, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove. |
@@ -127,7 +127,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `apply` | `apply full` | Applies the settings block. Only `settings.py` sends it. |
 | `snap` | `snap`; `snap 1`; `snap 2` | Reads the capture's state; starts a capture of the input or output. Only `shot.py` sends it. |
 | `rm` | `rm <path>` | Deletes a screenshot. Only `shot.py` sends it, for `/screenshots/<name>.png` and only the capture that run took. |
-| `vmeas` | `vmeas -s <source>`; `vmeas -s <source> <offset> <length>` | Reads the unit's measurement of an input: a one-line header, then its block, in requests of at most 256 bytes. The source is one digit from 0 to 3. |
+| `vmeas` | `vmeas -s <source>`; `vmeas -s <source> <offset> <length>` | Reads the unit's measurement of an input: a one-line header, then its block, in requests of at most 256 bytes. The source is one digit from 0 to 3. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
 
 Besides these, the session writes the two bytes `\r\n` once for each speed it tries at connect, to clear a
 half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing), and the terminator `\r` after each line.
@@ -369,11 +369,11 @@ example with the device's serial number) before it is used.
 | Firmware | What the package does | Tested |
 |---|---|---|
 | Older than 1.75.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. | Against the fake only. |
-| 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `sget` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `sget` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.21 | Everything but `sget`, which is `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `sget` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (the two trims have no range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows decode identically from the live block and from a loaded profile. |
-| Later than 1.99.26 | Reads and `shot` pass the gate. `sget` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
+| 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `sget`, `vmeas` and `set` are `unsupported`. | **Not run** on this firmware. |
+| 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `sget`, `vmeas` and `set` are `unsupported`. | **Not run** on this firmware. |
+| 1.99.21 | Everything but `sget` and `vmeas`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
+| 1.99.26 | Everything, `sget` and `vmeas` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (the two trims have no range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client; `rt4k sget` and `rt4k vmeas` have not yet been run on the unit. |
+| Later than 1.99.26 | Reads and `shot` pass the gate. `sget`, `vmeas` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed (see

@@ -7,6 +7,7 @@ so the command line and any other program share one path. `Result.to_json` is ex
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import stat
@@ -199,6 +200,41 @@ def _fsync_folder(path: str) -> None:
             os.close(descriptor)
     except OSError:
         pass
+
+
+def _measure(link: session.Session, source: str) -> tuple[str, dict[str, str], bytes]:
+    """Read the unit's measurement of one input: the header at the run speed, then the block in one stay at 1 Mbaud.
+
+    Returns:
+        The header line, its fields as the unit wrote them, and the block's bytes.
+
+    Raises:
+        session.SessionError: If the header does not give a plain size from 1 to MAX_VMEAS_BYTES for the source
+            asked, or a reply to a request does not start at its offset and hold exactly its length. No block is
+            requested after a header that cannot be used.
+        session.RefusedError: If the unit refuses either request.
+        session.NoReplyError: If the unit says nothing to either.
+    """
+    lines = link.send(commands.BY_NAME['vmeas-info'], source).lines
+    header = next((text for text in lines if text.startswith('vmeas size=')), '')
+    fields = commands.parse_fields([header])
+    size = fields.get('size', '')
+    usable = size.isascii() and size.isdecimal() and len(size) <= commands.MAX_NUMBER_DIGITS
+    if not usable or not 0 < int(size) <= commands.MAX_VMEAS_BYTES or fields.get('src') != source:
+        raise session.SessionError(f'the unit gave no usable header for input {source}: {lines!r}')
+    ranges = [
+        (start, min(commands.MAX_VMEAS_CHUNK, int(size) - start))
+        for start in range(0, int(size), commands.MAX_VMEAS_CHUNK)
+    ]
+    block = b''
+    for (start, length), reply in zip(ranges, link.send_ranges(commands.BY_NAME['vmeas-chunk'], source, ranges)):
+        part = commands.parse_vmeas_chunk(reply.lines)
+        if part.get('offset') != start or len(part['data']) != length:
+            raise session.SessionError(
+                f'the unit did not give the {length} bytes asked for from {start} of input {source}: {reply.lines!r}'
+            )
+        block += part['data']
+    return header, fields, block
 
 
 def _part(path: str) -> str:
@@ -399,3 +435,41 @@ def with_session(name: str, wait_s: float, action: Action) -> Result:
         return _converse(name, action)
     finally:
         port.drop_lock()
+
+
+def vmeas(source: str = '0', wait_s: float = LOCK_WAIT_S) -> Result:
+    """Read the unit's own measurement of one of its inputs, with its timing decoded where the layout is known.
+
+    Only on firmware the read was measured on (`firmware.MEASURED_READS`); any other is `unsupported`, and nothing is
+    sent after the connect probe. The header is read at the run speed and the block in one stay at 1,000,000 baud,
+    in requests of at most 256 bytes.
+
+    Args:
+        source: The input: 0 (the one in use), 1, 2 or 3.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose data has `size` (a number), `src`, `live`, `ver` and `addr` (the header's, as text),
+        `sha256`, `raw_base64` and `timing`: the decoded timing where `firmware.VMEAS_LAYOUTS` has a row for this
+        firmware, block size and layout version, else None. Its raw is the header line. A source that is not 0 to 3
+        is `invalid_argument` before the lock is taken.
+    """
+    try:
+        commands.validate_vmeas_source(source)
+    except commands.ValidationError as error:
+        return failure('vmeas', error)
+
+    def act(link: session.Session) -> Result:
+        check_measured(link, 'vmeas')
+        header, fields, block = _measure(link, source)
+        layout = firmware.vmeas_layout_for(link.firmware, len(block), fields.get('ver', ''))
+        data = {
+            'size': len(block),
+            **{key: fields.get(key, '') for key in ('src', 'live', 'ver', 'addr')},
+            'sha256': hashlib.sha256(block).hexdigest(),
+            'raw_base64': base64.b64encode(block).decode('ascii'),
+            'timing': None if layout is None else commands.parse_timing(block, layout),
+        }
+        return Result('vmeas', True, data, [header])
+
+    return with_session('vmeas', wait_s, act)

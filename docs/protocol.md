@@ -5,7 +5,8 @@ what the `party_line` package sends and expects, and says for each part how much
 "recorded" were captured from **one RT4K Pro on firmware 1.99.21** and are kept in `tests/fixtures/`. Where a
 reply was not recorded there, this page says so; the list is at the end,
 [Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
-[Seen on 1.99.26](#seen-on-19926); it was not kept as recordings.
+[Seen on 1.99.26](#seen-on-19926); it was not kept as recordings, except some of the replies to `vmeas`, which are in
+`tests/fixtures/` too (see [below](#seen-on-19926)).
 
 ## Contents
 
@@ -60,6 +61,12 @@ The reason is an overrun: an earlier measurement, with `TIOCGICOUNT` on firmware
 FT232R overrunning its 256-byte receive FIFO at 2,000,000 baud on every 2,048-byte frame and not at 1,000,000. It
 has not been repeated on 1.99.21. Short text commands stay at 2,000,000.
 
+The block `vmeas` returns is read at 1,000,000 baud too, in one stay for all its requests: seen with another serial
+client at 2,000,000, the seven-row reply to `vmeas -s N 0 224` lost bytes in 16 of 20 reads, and at 1,000,000 none of 40
+did. The one-line header was never short at either speed, so it is read at 2,000,000. The package reads a block of up to
+4,096 bytes, in requests of at most 256; a block of more than 256 bytes was never seen on 1.99.26 (its 224 bytes are
+one request), and that case follows the package's own rule, not a recording.
+
 ## Waking a sleeping unit
 
 Measured on one RT4K Pro on firmware 1.99.26 (build `b1203d`). After `remote pwr` the unit answers `Serial Remote: pwr`
@@ -93,6 +100,8 @@ prefixes stripped:
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
+| `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
+| `vmeas -s <source> <offset> <length>` | rows `vmeas <5 hex digits> <hex bytes>`, 32 bytes each, in the form `peek` uses: seven rows for `0 224`, 224 bytes for every source. A request past the end of the block is refused whole, `vmeas: bad range`; `vmeas -s 4` and `vmeas -h` answer `vmeas: usage` | seen on 1.99.26; the `0 224` reply recorded for the four sources |
 
 Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
 `/screenshots/`, where the unit's own names (`snap 0.png`) do. `prof load` takes a path relative to `/profile`,
@@ -342,6 +351,17 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames was
   answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
   another client, not with `rt4k sget`.
+- On 2026-12-13, `vmeas` was answered as the [text commands](#text-commands) table says, 224 bytes for each of the four
+  sources, with the menu core loaded and again with three other cores (a SNES, a PlayStation and an ao486 core) loaded;
+  the headers and blocks of the four sources with the menu core, and the block of source 0 with each of the three
+  other cores, are kept in `tests/fixtures/`. In the block, little-endian: the line and frame counts as 16-bit
+  numbers (total pixels in a line at `0x6e`, then active pixels, front porch, sync and back porch at `0x70` to `0x76`;
+  active lines at `0x78`, total lines at `0x7a`) and the pixel clock, in kHz, as a 32-bit number at `0x9c`. The active
+  pixels, front porch, sync and back porch add up to the total on all four cores. The clock gives 67.500 kHz and
+  60.000 Hz with the menu core (1080p), 15.746 kHz and 60.098 Hz with the SNES core, 15.732 kHz and 60.045 Hz with the
+  PlayStation core, and 7.867 kHz and 42.3 Hz with the ao486 core, which is not a believable rate there: the clock is confirmed on
+  three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the menu core (a 1080p input), and with no other core. The byte at
+  `0x18` held 113, 120, 121 and 124 with the four cores. This was seen with another serial client, not with `rt4k vmeas`.
 
 ## Not confirmed
 
@@ -352,6 +372,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - The remote keys other than `menu`, `down` and `pwr`.
 - `rt4k sget` itself: its bytes and closing line were seen with another client, and the package's own command has not
   yet been run on the unit.
+- `rt4k vmeas` itself: the same. Nothing about it was measured on any firmware but 1.99.26, and a block of more than
+  256 bytes, which the package reads in requests of 256 bytes, was never seen.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import os
 import stat
@@ -816,3 +817,211 @@ def test_status_and_osd_are_not_gated(rt4k: FakeRT4K) -> None:
     assert rt4k.firmware == '1.99.21'
     assert api.status().ok
     assert api.run('osd').ok
+
+
+VMEAS_HEADER = '[COM] vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109'
+VMEAS_MENU_TIMING = {
+    'htotal': 2200,
+    'hactive': 1920,
+    'hfront': 88,
+    'hsync': 44,
+    'hback': 148,
+    'vactive': 1080,
+    'vtotal': 1125,
+    'pixel_clock_khz': 148500,
+    'hfreq_khz': 67.5,
+    'vfreq_hz': 60.0,
+}
+
+
+def _vmeas_rows(block: bytes, start: int) -> list[str]:
+    """The unit's rows for a block read from `start`: 32 bytes each, in the form `peek` uses."""
+    return [f'[COM] vmeas {start + at:05X} {block[at : at + 32].hex().upper()}' for at in range(0, len(block), 32)]
+
+
+def _vmeas_sent(rt4k: FakeRT4K) -> list[str]:
+    """What was written to the unit after the connect probe."""
+    assert rt4k.lines[0] == 'ver'
+    return rt4k.lines[1:]
+
+
+def test_vmeas_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Firmware 1.99.21 is refused after the probe: no `baud 1000000`, no other word and no frame."""
+    assert cli.main(['vmeas']) == 2
+    seen = capsys.readouterr()
+    assert seen.out == '' and seen.err.startswith('rt4k: unsupported: ') and '1.99.21' in seen.err
+    assert [line for line in rt4k.lines if not line.startswith('baud')] == ['ver']
+    assert 'baud 1000000' not in rt4k.lines
+    assert rt4k.frames == []
+    _no_lock()
+
+
+def test_vmeas_reads_the_header_then_the_block_in_one_request_at_1_mbaud(rt4k: FakeRT4K) -> None:
+    """The header is read at the run speed, and the whole block in one request at the transfer speed."""
+    rt4k.firmware = '1.99.26'
+    result = api.vmeas()
+    assert (result.ok, result.error) == (True, None)
+    assert _vmeas_sent(rt4k) == [
+        'vmeas -s 0',
+        'baud 1000000',
+        'baud ok',
+        'vmeas -s 0 0 224',
+        'baud 2000000',
+        'baud ok',
+    ]
+    assert result.data['size'] == 224 and isinstance(result.data['size'], int)
+    assert [result.data[key] for key in ('src', 'live', 'ver', 'addr')] == ['0', '1', '109', '0xA000571C']
+    block = base64.b64decode(result.data['raw_base64'])
+    assert len(block) == 224 and hashlib.sha256(block).hexdigest() == result.data['sha256']
+    assert result.data['timing'] == VMEAS_MENU_TIMING
+    assert result.raw == [VMEAS_HEADER[len('[COM] ') :]]
+    _no_lock()
+
+
+def test_vmeas_of_another_source_names_it_on_the_wire(rt4k: FakeRT4K) -> None:
+    """Source 3 has nothing on it: its counts are all zero and it has no frequencies."""
+    rt4k.firmware = '1.99.26'
+    result = api.vmeas('3')
+    assert result.ok
+    assert _vmeas_sent(rt4k)[0::3] == ['vmeas -s 3', 'vmeas -s 3 0 224']
+    assert result.data['src'] == '3' and result.data['live'] == '0'
+    timing = result.data['timing']
+    assert timing['hfreq_khz'] is None and timing['vfreq_hz'] is None
+    counts = {key: value for key, value in timing.items() if key not in ('hfreq_khz', 'vfreq_hz')}
+    assert counts == dict.fromkeys(counts, 0) and len(counts) == 8
+    _no_lock()
+
+
+def test_vmeas_of_a_block_over_256_bytes_is_read_in_requests_of_256_in_one_stay(rt4k: FakeRT4K) -> None:
+    """A block larger than one request is asked for in requests of 256 bytes and a remainder."""
+    rt4k.firmware = '1.99.26'
+    block = bytes(number % 251 for number in range(540))
+    rt4k.replies['vmeas -s 0'] = ['[COM] vmeas size=540 src=0 active addr=0xA000571C live=1 ver=109']
+    for start, length in ((0, 256), (256, 256), (512, 28)):
+        rt4k.replies[f'vmeas -s 0 {start} {length}'] = _vmeas_rows(block[start : start + length], start)
+    result = api.vmeas()
+    assert (result.ok, result.error) == (True, None)
+    assert _vmeas_sent(rt4k) == [
+        'vmeas -s 0',
+        'baud 1000000',
+        'baud ok',
+        'vmeas -s 0 0 256',
+        'vmeas -s 0 256 256',
+        'vmeas -s 0 512 28',
+        'baud 2000000',
+        'baud ok',
+    ]
+    assert result.data['size'] == 540
+    assert base64.b64decode(result.data['raw_base64']) == block
+    assert result.data['timing'] is None
+    _no_lock()
+
+
+def test_vmeas_on_an_unmeasured_layout_has_no_timing(rt4k: FakeRT4K) -> None:
+    """A block whose layout version is not the measured one is given whole, and not decoded."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['vmeas -s 0'] = [VMEAS_HEADER.replace('ver=109', 'ver=110')]
+    result = api.vmeas()
+    assert result.ok and result.data['ver'] == '110' and result.data['timing'] is None
+    assert len(base64.b64decode(result.data['raw_base64'])) == 224
+
+
+_vmeas_header_cases = {
+    'size_zero': ['[COM] vmeas size=0 src=0 active addr=0xA000571C live=1 ver=109'],
+    'size_over_the_cap': ['[COM] vmeas size=4097 src=0 active addr=0xA000571C live=1 ver=109'],
+    'size_not_a_number': ['[COM] vmeas size=5x src=0 active addr=0xA000571C live=1 ver=109'],
+    'size_of_ten_digits': ['[COM] vmeas size=1234567890 src=0 active addr=0xA000571C live=1 ver=109'],
+    'no_size': ['[COM] vmeas src=0 active addr=0xA000571C live=1 ver=109'],
+    'another_source': ['[COM] vmeas size=224 src=1 hdmi addr=0xA000571C live=1 ver=109'],
+    'usage_alone': ['[COM] vmeas: usage'],
+}
+
+
+@pytest.mark.parametrize('lines', _vmeas_header_cases.values(), ids=list(_vmeas_header_cases))
+def test_vmeas_header_that_cannot_be_used_is_a_protocol_error(rt4k: FakeRT4K, lines: list[str]) -> None:
+    """A header that does not say how big the block is, or is for another source, ends the command before any block request."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['vmeas -s 0'] = lines
+    result = api.vmeas()
+    assert _code(result) == api.PROTOCOL
+    assert not [line for line in rt4k.lines if line.startswith('vmeas -s 0 ')]
+    assert 'baud 1000000' not in rt4k.lines
+    _no_lock()
+
+
+def test_vmeas_of_the_largest_block_is_read_in_16_requests_in_one_stay(rt4k: FakeRT4K) -> None:
+    """The cap holds whatever the header says: 4096 bytes are 16 requests of 256 and one stay at the transfer speed."""
+    rt4k.firmware = '1.99.26'
+    block = bytes(4096)
+    rt4k.replies['vmeas -s 0'] = ['[COM] vmeas size=4096 src=0 active addr=0xA000571C live=1 ver=109']
+    for start in range(0, 4096, commands.MAX_VMEAS_CHUNK):
+        rt4k.replies[f'vmeas -s 0 {start} 256'] = _vmeas_rows(block[start : start + 256], start)
+    result = api.vmeas()
+    assert result.ok and result.data['size'] == 4096
+    assert len([line for line in rt4k.lines if line.startswith('vmeas -s 0 ')]) == 16
+    assert rt4k.lines.count('baud 1000000') == 1
+    _no_lock()
+
+
+_vmeas_block_cases = {
+    'a_range_refused': lambda rows: ['[COM] vmeas: bad range'],
+    'six_of_seven_rows': lambda rows: rows[:6],
+    'rows_from_another_address': lambda rows: (
+        [row.replace('vmeas 00000', 'vmeas 00020', 1) for row in rows[:1]] + rows[1:]
+    ),
+    'an_eighth_row': lambda rows: [*rows, '[COM] vmeas 000E0 ' + '00' * 32],
+}
+
+
+@pytest.mark.parametrize('make', _vmeas_block_cases.values(), ids=list(_vmeas_block_cases))
+def test_vmeas_block_that_is_short_misplaced_or_refused_is_a_protocol_error(rt4k: FakeRT4K, make: Any) -> None:
+    """A block reply must start at the offset asked and hold exactly the length asked; the line is back at the run speed."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['vmeas -s 0 0 224'] = make(rt4k.replies['vmeas -s 0 0 224'])
+    assert _code(api.vmeas()) == api.PROTOCOL
+    assert (rt4k.baud, rt4k.lines[-2:]) == (session.RUN_BAUD, ['baud 2000000', 'baud ok'])
+    _no_lock()
+
+
+_VMEAS_BACK = ['baud 2000000', 'baud ok']
+_vmeas_refused_cases = {
+    'the_header': {'wire': 'vmeas -s 0', 'sent': ['vmeas -s 0']},
+    'the_block': {'wire': 'vmeas -s 0 0 224', 'sent': ['vmeas -s 0', 'baud 1000000', 'baud ok', 'vmeas -s 0 0 224']},
+}
+
+
+@pytest.mark.parametrize('case', _vmeas_refused_cases.values(), ids=list(_vmeas_refused_cases))
+def test_vmeas_that_is_refused_is_refused(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """A `Bad Command` to either request is `refused`, and the line is back at the run speed after the block's."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies[case['wire']] = ['[COM] Bad Command: vmeas']
+    assert _code(api.vmeas()) == api.REFUSED
+    assert _vmeas_sent(rt4k) == case['sent'] + (_VMEAS_BACK if case['wire'].endswith('224') else [])
+    assert rt4k.baud == session.RUN_BAUD
+    _no_lock()
+
+
+_vmeas_silent_cases = {
+    'the_header': {'wire': 'vmeas -s 0', 'sent': ['vmeas -s 0']},
+    'the_block': {'wire': 'vmeas -s 0 0 224', 'sent': ['vmeas -s 0', 'baud 1000000', 'baud ok', 'vmeas -s 0 0 224']},
+}
+
+
+@pytest.mark.parametrize('case', _vmeas_silent_cases.values(), ids=list(_vmeas_silent_cases))
+def test_vmeas_that_is_not_answered_is_no_reply(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """A request the unit does not answer is `no_reply`, and the line is back at the run speed."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies[case['wire']] = []
+    assert _code(api.vmeas()) == api.NO_REPLY
+    assert _vmeas_sent(rt4k) == case['sent'] + (_VMEAS_BACK if case['wire'].endswith('224') else [])
+    assert rt4k.baud == session.RUN_BAUD
+    _no_lock()
+
+
+def test_vmeas_of_a_bad_source_is_invalid_argument_and_sends_nothing(rt4k: FakeRT4K) -> None:
+    """The source is checked before the lock is taken or the port opened."""
+    assert _code(api.vmeas('4')) == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+    _no_lock()

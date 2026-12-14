@@ -157,10 +157,16 @@ _driven = {
     'wake': [],
     'status': [],
     'shot': ['output'],
+    'vmeas': [],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }
-_also_driven = [['set', 'list'], ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'], ['set', 'get', 'bezel.zoom']]
+_also_driven = [
+    ['set', 'list'],
+    ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'],
+    ['set', 'get', 'bezel.zoom'],
+    ['vmeas', '--source', '3'],
+]
 
 
 _scanned_talk = {
