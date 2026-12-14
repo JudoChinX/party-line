@@ -229,9 +229,13 @@ def _has_response(state: _Send) -> bool:
     return bool(state.frames) and state.frames[-1].kind == rtl1.TYPE_RESPONSE
 
 
-def _osd_capture() -> tuple[str, list[rtl1.Frame]]:
-    """The ready line and the frames of the recorded acknowledged `osd -a`; its baud handshake lines are left out."""
-    raw = (FIXTURES / 'osd-acked-1M.raw').read_bytes()
+def _osd_capture(stem: str = 'osd-acked-1M') -> tuple[str, list[rtl1.Frame]]:
+    """The ready line and the frames of a recorded acknowledged `osd -a`; its baud handshake lines are left out.
+
+    The default is the closed menu on firmware 1.99.21; `osd-menu-open` and `osd-menu-open-snes` are a menu page,
+    and `osd-status` the status overlay, recorded on firmware 1.99.26.
+    """
+    raw = (FIXTURES / f'{stem}.raw').read_bytes()
     start = raw.index(rtl1.MAGIC)
     ready = next(line for line in raw[:start].decode('latin-1').split('\n') if ' ready ' in line)
     return ready, rtl1.Decoder().feed(raw[start:])
