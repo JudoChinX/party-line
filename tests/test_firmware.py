@@ -166,3 +166,16 @@ def test_vmeas_layout_offsets_fit_its_size(layout: firmware.VmeasLayout) -> None
     for name in ('mode', 'htotal', 'hactive', 'hfront', 'hsync', 'hback', 'vactive', 'vtotal', 'pixel_clock'):
         assert getattr(layout, name) + widths.get(name, 2) <= layout.size
     assert firmware.parse_version(layout.firmware) is not None
+
+
+def test_the_measured_modes_are_their_trim_slots_plus_110() -> None:
+    """The four input modes read on 1.99.26 are named, and their numbers are the trim slots 3, 10, 11 and 14 plus 110."""
+    assert firmware.MODE_NAMES == {113: 'HDMI. 1080p', 120: 'MiSTer 240p', 121: 'MiSTer 480i', 124: 'MiSTer Gen.'}
+    assert firmware.MODE_SLOT_OFFSET == 110
+    assert [firmware.mode_slot(number) for number in firmware.MODE_NAMES] == [3, 10, 11, 14]
+
+
+@pytest.mark.parametrize('number', [0, 109, 110, 112, 114, 125, 255])
+def test_an_unmeasured_mode_number_has_no_slot(number: int) -> None:
+    """Only the four measured numbers give a slot: that the number is the slot plus 110 is not shown for any other."""
+    assert firmware.mode_slot(number) is None

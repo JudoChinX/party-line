@@ -25,6 +25,9 @@ MEASURED_READS = ('1.99.26',)
 MIN_PARTS = 2
 MIN_READ = (1, 75, 0)
 MIN_SHOT = (1, 99, 9)
+# The input modes read on firmware 1.99.26, by the number the unit's measurement holds for each.
+MODE_NAMES = {113: 'HDMI. 1080p', 120: 'MiSTer 240p', 121: 'MiSTer 480i', 124: 'MiSTer Gen.'}
+MODE_SLOT_OFFSET = 110
 
 
 @dataclass(frozen=True)
@@ -112,6 +115,17 @@ def _at_least(firmware: str, minimum: tuple[int, ...]) -> bool:
 def layout_for(firmware: str, struct_line: str) -> Optional[Layout]:
     """The measured layout for this firmware, or None unless the firmware and struct line both equal a row exactly."""
     return next((row for row in LAYOUTS if row.firmware == firmware and row.struct == struct_line), None)
+
+
+def mode_slot(number: int) -> Optional[int]:
+    """The Input Crop trim slot of a measured input mode, or None for any other number.
+
+    On firmware 1.99.26 the numbers of four input modes (113, 120, 121 and 124) were each the trim slot of the same
+    mode (3, 10, 11 and 14) plus 110. That relation was seen on those four modes only, and the slot numbers rest on
+    array starting points inferred from their spacing; it is not known for any other number, which therefore has no
+    slot, and no name in `MODE_NAMES`.
+    """
+    return number - MODE_SLOT_OFFSET if number in MODE_NAMES else None
 
 
 def parse_version(text: str) -> Optional[tuple[int, ...]]:
