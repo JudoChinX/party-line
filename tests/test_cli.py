@@ -20,6 +20,7 @@ from party_line import cli
 from party_line import port
 from party_line import session
 from party_line import watch
+from tests import fake_rt4k
 from tests import pngs
 from tests.fake_rt4k import FakeRT4K
 
@@ -41,6 +42,7 @@ SUBCOMMANDS = {
     'status',
     'set',
     'shot',
+    'vmeas',
     'watch',
 }
 
@@ -226,6 +228,11 @@ _emitted = {
     'the_shot_line': (
         api.Result('shot', True, {'path': '/s/a\x1bb.png', 'saved': 'o\x1b.png', 'removed': False}),
         '/s/a?b.png -> o?.png\n',
+        '',
+    ),
+    'the_vmeas_header': (
+        api.Result('vmeas', True, {'timing': None}, ['vmeas size=1\x1b src=0']),
+        'vmeas size=1? src=0\n',
         '',
     ),
     'a_warning': (api.Result('ver', True, raw=['ok'], warning='port \x1bx'), 'ok\n', 'rt4k: warning: port ?x\n'),
@@ -925,3 +932,54 @@ def test_the_output_option_of_each_download_says_what_it_writes(capsys: pytest.C
     for name, what in (('sget', 'block'), ('get', 'file')):
         assert cli.main([name, '--help']) == 0
         assert f'write the {what} here' in ' '.join(capsys.readouterr().out.split())
+
+
+@pytest.mark.parametrize('source', ['4', 'x', '01'])
+def test_vmeas_with_a_bad_source_is_exit_2_and_sends_nothing(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], source: str
+) -> None:
+    """The source is checked before the port is opened, and it is `invalid_argument`, not a usage error."""
+    assert cli.main(['vmeas', '--source', source]) == 2
+    assert capsys.readouterr().err.startswith('rt4k: invalid_argument: ')
+    assert rt4k.lines == []
+
+
+def test_vmeas_prints_the_header_and_the_timing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The header line, then the timing as key=value pairs; a frequency that is not known is `null`."""
+    rt4k.firmware = '1.99.26'
+    assert cli.main(['vmeas']) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        'vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109',
+        'htotal=2200 hactive=1920 hfront=88 hsync=44 hback=148 vactive=1080 vtotal=1125 pixel_clock_khz=148500'
+        ' hfreq_khz=67.5 vfreq_hz=60.0',
+    ]
+    assert cli.main(['vmeas', '--source', '3']) == 0
+    assert capsys.readouterr().out.splitlines()[1] == (
+        'htotal=0 hactive=0 hfront=0 hsync=0 hback=0 vactive=0 vtotal=0 pixel_clock_khz=0 hfreq_khz=null vfreq_hz=null'
+    )
+
+
+def test_vmeas_of_a_layout_that_is_not_decoded_prints_only_the_header(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no timing to print, the header line is all there is."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['vmeas -s 0'] = ['[COM] vmeas size=224 src=0 active addr=0xA000571C live=1 ver=110']
+    assert cli.main(['vmeas']) == 0
+    assert capsys.readouterr().out == 'vmeas size=224 src=0 active addr=0xA000571C live=1 ver=110\n'
+
+
+def test_vmeas_prints_the_rates_to_three_decimals_and_the_json_keeps_them_whole(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A rate the clock gives that is not a round number is shown to 0.001 in text, and as it is in JSON."""
+    rt4k.firmware = '1.99.26'
+    rt4k.replies['vmeas -s 0 0 224'] = getattr(fake_rt4k, '_capture')('vmeas-snes-s0-0-224', 0)
+    assert cli.main(['vmeas']) == 0
+    assert capsys.readouterr().out.splitlines()[1] == (
+        'htotal=2728 hactive=2528 hfront=1 hsync=184 hback=15 vactive=254 vtotal=262 pixel_clock_khz=42954'
+        ' hfreq_khz=15.746 vfreq_hz=60.098'
+    )
+    assert cli.main(['--json', 'vmeas']) == 0
+    timing = json.loads(capsys.readouterr().out)['data']['timing']
+    assert timing['hfreq_khz'] == 42954 / 2728 and len(repr(timing['hfreq_khz'])) > len('15.746')

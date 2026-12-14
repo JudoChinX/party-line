@@ -10,6 +10,12 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k vmeas [--source N]` reads the unit's own measurement of one of its inputs: the header line, the 224-byte block
+  (its SHA-256 and the bytes in base64 in the JSON) and, decoded from it, the line and frame timing: the counts, the
+  pixel clock in kHz, and the line and frame rates. It is offered only on firmware 1.99.26, where it was measured; any
+  other firmware is `unsupported` and nothing is sent after the probe. The block is read at 1,000,000 baud, because
+  the unit's seven-row reply lost bytes at 2,000,000. The pixel clock gave believable rates on three input modes and
+  not on the `MiSTer Gen.` mode. A block of another size, or of another layout version, is given whole and not decoded.
 - `rt4k sget` copies the unit's live settings block, 22,876 bytes, to stdout, checked against the unit's SHA-256 and
   the size its ready line gives. It is offered only on firmware 1.99.26, where it was measured; any other firmware is
   `unsupported` and nothing is sent after the probe. The unit closes it with `get done`, which the package now takes.

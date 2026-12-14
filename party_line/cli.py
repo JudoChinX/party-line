@@ -31,6 +31,12 @@ SET_HELP = (
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
+VMEAS_HELP = (
+    "The unit's own measurement of one of its inputs: its header and, on firmware 1.99.26, the decoded timing. "
+    'Offered only on firmware it was measured on.'
+)
+VMEAS_RATES = ('hfreq_khz', 'vfreq_hz')
+VMEAS_RATE_DECIMALS = 3
 WATCH_HELP = (
     "Load the profile a map names for the MiSTer's running core, now and each time the core changes, until "
     f'interrupted. It prints nothing; what it did is in the log, {watch.LOG}.'
@@ -58,6 +64,8 @@ def _emit(result: api.Result, as_json: bool) -> None:
         sys.stdout.buffer.flush()
     elif result.command == 'shot':
         print(_safe(_shot_line(result.data)))
+    elif result.command == 'vmeas':
+        print(_safe_lines(_vmeas_lines(result)))
     else:
         lines = result.data['rows'] if result.command == 'osd' else result.raw
         if lines:
@@ -99,11 +107,8 @@ def _finish(args: argparse.Namespace) -> int:
 def _plain(args: argparse.Namespace) -> api.Result:
     """Run a command that is neither `set` nor a part of a screenshot."""
     value = getattr(args, 'value', None)
-    return (
-        api.status(api.LOCK_WAIT_S)
-        if args.command == 'status'
-        else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
-    )
+    own = {'status': lambda: api.status(api.LOCK_WAIT_S), 'vmeas': lambda: api.vmeas(args.source, api.LOCK_WAIT_S)}
+    return own[args.command]() if args.command in own else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
 
 
 def _shot_line(data: dict[str, Any]) -> str:
@@ -203,6 +208,19 @@ def _saved(result: api.Result, output: str) -> api.Result:
     return result
 
 
+def _vmeas_pair(key: str, value: Optional[float]) -> str:
+    """One `key=value` of the timing line: `null` for a rate that is not known, a rate to three decimals."""
+    shown = 'null' if value is None else round(value, VMEAS_RATE_DECIMALS) if key in VMEAS_RATES else value
+    return f'{key}={shown}'
+
+
+def _vmeas_lines(result: api.Result) -> list[str]:
+    """What `vmeas` prints: the header line, then the timing as key=value pairs when it was decoded."""
+    timing = result.data['timing']
+    shown = [] if timing is None else [' '.join(_vmeas_pair(key, value) for key, value in timing.items())]
+    return [*result.raw, *shown]
+
+
 def _watch(args: argparse.Namespace) -> int:
     """Run the watcher, which ends only when interrupted, or after one pass with --once."""
     try:
@@ -241,6 +259,13 @@ def build_parser() -> argparse.ArgumentParser:
         '--rm',
         action='store_true',
         help='with -o, delete the capture from the card once it is saved',
+    )
+    sub = subparsers.add_parser('vmeas', help=VMEAS_HELP, description=VMEAS_HELP)
+    sub.add_argument(
+        '--source',
+        default='0',
+        metavar='N',
+        help='the input measured: 0 (the one in use, the default), 1, 2 or 3',
     )
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')

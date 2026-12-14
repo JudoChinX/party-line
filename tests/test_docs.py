@@ -60,6 +60,11 @@ def _block(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     rt4k.block = bytearray(b'settings block')
 
 
+def _measured(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
+    """A unit on the firmware `vmeas` was measured on; it answers as recorded there."""
+    rt4k.firmware = '1.99.26'
+
+
 def _held(_rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
     """Another tool holds the port, and the command does not wait for it."""
     patch.setattr(api, 'LOCK_WAIT_S', 0.0)
@@ -108,6 +113,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('stat /profile/DV1/MENU.rt4', None): _plain,
     ('get /profile/DV1/MENU.rt4', None): _file,
     ('sget', None): _block,
+    ('vmeas', None): _measured,
     ('set list', None): _plain,
     ('set get advanced.crt_effects.bezel.zoom', None): _plain,
     ('set advanced.crt_effects.bezel.zoom -5', None): _plain,
@@ -445,6 +451,7 @@ def test_nothing_is_marked_experimental() -> None:
         cli.SET_HELP,
         cli.SHOT_HELP,
         cli.STATUS_HELP,
+        cli.VMEAS_HELP,
         cli.WATCH_HELP,
     ]
     assert not [text for text in helps if 'experimental' in text.lower()]
