@@ -5,6 +5,13 @@ for the features that need one, the firmware the settings layout was
 measured on, and the firmware that `sget` was measured on.
 `MEASURED_READS` lists those versions exactly; a version that is not in it
 (a later patch release, a fourth part, a garbled text) is not offered them.
+
+The layout of the unit's input measurement (`vmeas`) was measured on firmware
+1.99.26 only, where the block is 224 bytes. Its pixel clock field was
+confirmed by the rates it gives on three input modes (67.500 kHz and 60.000 Hz
+at 1080p; 15.746 kHz and 60.098 Hz, and 15.732 kHz and 60.045 Hz, on the two
+15 kHz modes) and is doubtful on the `MiSTer Gen.` mode, where it gives
+7.867 kHz and 42.3 Hz.
 """
 
 from __future__ import annotations
@@ -37,9 +44,60 @@ class Layout:
     poke_limit: int
 
 
+@dataclass(frozen=True)
+class VmeasLayout:
+    """Where the input timing is in the block `vmeas` returns, measured on one firmware.
+
+    Every offset is a byte offset into the block and every value is little-endian.
+
+    Attributes:
+        firmware: The firmware version it was measured on.
+        size: The block's size in bytes, as the header's `size` states it.
+        ver: The layout version, as the header's `ver` states it.
+        mode: The offset of the mode number (one byte).
+        htotal: The offset of the total pixels in a line (two bytes).
+        hactive: The offset of the active pixels in a line (two bytes).
+        hfront: The offset of the horizontal front porch (two bytes).
+        hsync: The offset of the horizontal sync width (two bytes).
+        hback: The offset of the horizontal back porch (two bytes).
+        vactive: The offset of the active lines in a frame (two bytes).
+        vtotal: The offset of the total lines in a frame (two bytes).
+        pixel_clock: The offset of the pixel clock in kHz (four bytes).
+    """
+
+    firmware: str
+    size: int
+    ver: str
+    mode: int
+    htotal: int
+    hactive: int
+    hfront: int
+    hsync: int
+    hback: int
+    vactive: int
+    vtotal: int
+    pixel_clock: int
+
+
 LAYOUTS = (
     Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
     Layout('1.99.26', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
+)
+VMEAS_LAYOUTS = (
+    VmeasLayout(
+        '1.99.26',
+        224,
+        '109',
+        mode=0x18,
+        htotal=0x6E,
+        hactive=0x70,
+        hfront=0x72,
+        hsync=0x74,
+        hback=0x76,
+        vactive=0x78,
+        vtotal=0x7A,
+        pixel_clock=0x9C,
+    ),
 )
 
 
@@ -85,3 +143,11 @@ def supports_reads(firmware: str) -> bool:
 def supports_shot(firmware: str) -> bool:
     """Whether this firmware can take a screenshot; an unparseable version cannot."""
     return _at_least(firmware, MIN_SHOT)
+
+
+def vmeas_layout_for(firmware: str, size: int, ver: str) -> Optional[VmeasLayout]:
+    """The measured `vmeas` layout, or None unless the firmware, block size and layout version all equal a row."""
+    return next(
+        (row for row in VMEAS_LAYOUTS if (row.firmware, row.size, row.ver) == (firmware, size, ver)),
+        None,
+    )

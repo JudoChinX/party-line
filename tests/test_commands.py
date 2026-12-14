@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from party_line import commands
+from party_line import firmware
 
 FIXTURES = Path(__file__).parent / 'fixtures'
 
@@ -618,3 +619,51 @@ _chunk_garbled_cases = {
 def test_parse_vmeas_chunk_refuses_what_is_not_a_block(case: dict[str, list[str]]) -> None:
     """Test anything but rows that continue each other from one address is nothing, and never raises."""
     assert not commands.parse_vmeas_chunk(case['lines'])
+
+
+def _recorded_block(stem: str) -> bytes:
+    """The 224 bytes of a recorded block reply."""
+    data = commands.parse_vmeas_chunk(_recorded_rows(stem))['data']
+    assert isinstance(data, bytes)
+    return data
+
+
+def test_parse_timing_of_the_recorded_1080p_input() -> None:
+    """Test the block recorded with the menu core loaded decodes to 1080p at 60 Hz."""
+    assert commands.parse_timing(_recorded_block('vmeas-menu-s0-0-224'), firmware.VMEAS_LAYOUTS[0]) == {
+        'htotal': 2200,
+        'hactive': 1920,
+        'hfront': 88,
+        'hsync': 44,
+        'hback': 148,
+        'vactive': 1080,
+        'vtotal': 1125,
+        'pixel_clock_khz': 148500,
+        'hfreq_khz': 67.5,
+        'vfreq_hz': 60.0,
+    }
+
+
+def test_parse_timing_of_the_recorded_snes_input() -> None:
+    """Test the block recorded with the SNES core loaded decodes to its 240p rates."""
+    timing = commands.parse_timing(_recorded_block('vmeas-snes-s0-0-224'), firmware.VMEAS_LAYOUTS[0])
+    assert [timing[key] for key in ('htotal', 'hactive', 'hfront', 'hsync', 'hback', 'vactive', 'vtotal')] == [
+        2728,
+        2528,
+        1,
+        184,
+        15,
+        254,
+        262,
+    ]
+    assert timing['pixel_clock_khz'] == 42954
+    assert timing['hfreq_khz'] == pytest.approx(15.746, abs=1e-3)
+    assert timing['vfreq_hz'] == pytest.approx(60.098, abs=1e-3)
+
+
+def test_parse_timing_of_an_idle_source_has_no_frequencies() -> None:
+    """Test a source with nothing on it, all zero, decodes to zero counts and no frequency, without dividing by 0."""
+    timing = commands.parse_timing(_recorded_block('vmeas-menu-s2-0-224'), firmware.VMEAS_LAYOUTS[0])
+    assert [value for key, value in timing.items() if key not in ('hfreq_khz', 'vfreq_hz')] == [0] * 8
+    assert timing['hfreq_khz'] is None
+    assert timing['vfreq_hz'] is None
