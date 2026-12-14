@@ -107,7 +107,21 @@ def test_every_captured_text_step_is_named_by_its_wire_line(rt4k: FakeRT4K) -> N
         'ls /',
         'ls /screenshots',
         'stat /screenshots/snap 0.png',
+        *[f'vmeas -s {source}{block}' for source in range(4) for block in ('', ' 0 224')],
     ]
+
+
+@pytest.mark.parametrize('source', range(4))
+def test_every_vmeas_line_the_package_sends_has_a_recorded_reply(client: int, source: int) -> None:
+    """Each source answers its header with `size=224` and its block with seven rows, as recorded."""
+    os.write(client, f'vmeas -s {source}\r'.encode('latin-1'))
+    header = _recorded(f'vmeas-menu-s{source}.raw')
+    assert header.startswith(f'[COM] vmeas size=224 src={source} '.encode('latin-1'))
+    assert _read(client, len(header)) == header
+    os.write(client, f'vmeas -s {source} 0 224\r'.encode('latin-1'))
+    block = _recorded(f'vmeas-menu-s{source}-0-224.raw')
+    assert block.count(b'[COM] vmeas ') == 7
+    assert _read(client, len(block)) == block
 
 
 def test_ver_is_answered_in_the_captured_form_from_the_firmware(client: int) -> None:
