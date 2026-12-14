@@ -92,7 +92,7 @@ to talk.
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the command line, the wire text and the tests are derived from it. Validators and the parsers of replies. Pure. |
-| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget` was measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26. Pure. |
+| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget` and `vmeas` were measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed. |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
