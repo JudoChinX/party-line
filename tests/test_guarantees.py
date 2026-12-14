@@ -158,6 +158,7 @@ _driven = {
     'status': [],
     'shot': ['output'],
     'vmeas': [],
+    'mode': [],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }

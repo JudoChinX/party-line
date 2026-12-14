@@ -43,6 +43,7 @@ SUBCOMMANDS = {
     'set',
     'shot',
     'vmeas',
+    'mode',
     'watch',
 }
 
@@ -233,6 +234,11 @@ _emitted = {
     'the_vmeas_header': (
         api.Result('vmeas', True, {'timing': None}, ['vmeas size=1\x1b src=0']),
         'vmeas size=1? src=0\n',
+        '',
+    ),
+    'the_mode_lines': (
+        api.Result('mode', True, {'number': 7, 'slot': None, 'name': None, 'shown': 'A\x1bB'}),
+        '7\nshown: A?B\n',
         '',
     ),
     'a_warning': (api.Result('ver', True, raw=['ok'], warning='port \x1bx'), 'ok\n', 'rt4k: warning: port ?x\n'),
@@ -983,3 +989,23 @@ def test_vmeas_prints_the_rates_to_three_decimals_and_the_json_keeps_them_whole(
     assert cli.main(['--json', 'vmeas']) == 0
     timing = json.loads(capsys.readouterr().out)['data']['timing']
     assert timing['hfreq_khz'] == 42954 / 2728 and len(repr(timing['hfreq_khz'])) > len('15.746')
+
+
+def test_mode_prints_the_mode_and_what_the_screen_shows(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The mode on a line, then the text the screen shows when it shows one; nothing at all when there is neither."""
+    rt4k.firmware = '1.99.26'
+    assert cli.main(['mode']) == 0
+    assert capsys.readouterr().out == '113 HDMI. 1080p (trim slot 3)\n'
+    rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-menu-open')
+    assert cli.main(['mode']) == 0
+    assert capsys.readouterr().out.splitlines() == ['113 HDMI. 1080p (trim slot 3)', 'shown: HDMI. 1080p']
+    first = rt4k.replies['vmeas -s 0 0 224'][0]
+    rt4k.replies['vmeas -s 0 0 224'][0] = (
+        first[: len('[COM] vmeas 00000 ') + 0x18 * 2] + '7D' + first[len('[COM] vmeas 00000 ') + 0x18 * 2 + 2 :]
+    )
+    assert cli.main(['mode']) == 0
+    assert capsys.readouterr().out.splitlines() == ['125', 'shown: HDMI. 1080p']
+    rt4k.replies['vmeas -s 0'] = ['[COM] vmeas size=224 src=0 active addr=0xA000571C live=1 ver=110']
+    rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-acked-1M')
+    assert cli.main(['mode']) == 0
+    assert capsys.readouterr().out == ''

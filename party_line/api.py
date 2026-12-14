@@ -327,6 +327,49 @@ def check_output(path: str) -> None:
         raise commands.ValidationError(f'{_part(path)} is in the way; move it first')
 
 
+def mode(wait_s: float = LOCK_WAIT_S) -> Result:
+    """Read the input mode the unit measures, and the mode text it happens to show on screen.
+
+    Only on firmware the read was measured on (`firmware.MEASURED_READS`); any other is `unsupported`, and nothing is
+    sent after the connect probe. The number is a byte of the unit's measurement of the input in use, read as
+    `vmeas` reads it, so the menu need not be open; no key is sent and the menu is never opened. The screen is read
+    after it, as `osd` reads it, for the text a menu page or the first page of the status overlay shows, which is `None` when neither is
+    up.
+
+    Args:
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose data has `number` (the mode number, or None where the layout of the measurement is not
+        known), `slot` and `name` (the Input Crop trim slot and the name, only for the numbers in
+        `firmware.MODE_NAMES`, else None) and `shown` (the text the screen shows, or None). When the number and the
+        text disagree both are given as read, and the Result is ok. Its raw is the measurement's header line, the
+        screen's ready line and the row the text came from. A screen that cannot be read, or whose ready line gives no
+        usable layout of rows (a closed menu still has its rows), fails the whole command as `protocol`.
+    """
+
+    def act(link: session.Session) -> Result:
+        check_measured(link, 'mode')
+        header, fields, block = _measure(link, '0')
+        layout = firmware.vmeas_layout_for(link.firmware, len(block), fields.get('ver', ''))
+        number = None if layout is None else block[layout.mode]
+        slot = None if number is None else firmware.mode_slot(number)
+        reply = link.download(commands.BY_NAME['osd'])
+        rows = commands.parse_osd(reply.content, reply.ready)['rows']
+        if not rows:
+            raise session.SessionError(f"the unit's screen could not be laid out in rows: {reply.lines!r}")
+        shown = commands.parse_shown_mode(rows)
+        data = {
+            'number': number,
+            'slot': slot,
+            'name': None if number is None else firmware.MODE_NAMES.get(number),
+            'shown': shown.get('shown'),
+        }
+        return Result('mode', True, data, [header, *reply.lines, *([shown['row']] if shown else [])])
+
+    return with_session('mode', wait_s, act)
+
+
 def run(
     name: str,
     value: Optional[str] = None,
