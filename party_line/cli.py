@@ -25,6 +25,10 @@ EXIT_CODES = {
     api.UNSUPPORTED: 2,
     api.VERIFY: 1,
 }
+MODE_HELP = (
+    'The input mode the unit measures, and the mode text it shows on screen when a menu page or the first page of the '
+    'status overlay is up. Offered only on firmware it was measured on.'
+)
 PROG = 'rt4k'
 SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
@@ -67,7 +71,7 @@ def _emit(result: api.Result, as_json: bool) -> None:
     elif result.command == 'vmeas':
         print(_safe_lines(_vmeas_lines(result)))
     else:
-        lines = result.data['rows'] if result.command == 'osd' else result.raw
+        lines = _lines(result)
         if lines:
             print(_safe_lines(lines))
 
@@ -104,10 +108,27 @@ def _finish(args: argparse.Namespace) -> int:
     return 0 if result.error is None else EXIT_CODES[result.error['code']]
 
 
+def _lines(result: api.Result) -> list[str]:
+    """What a plain command prints: the rows of the screen for `osd`, what `mode` found, else the reply's lines."""
+    own = {'mode': lambda: _mode_lines(result.data), 'osd': lambda: result.data['rows']}
+    return own[result.command]() if result.command in own else result.raw
+
+
+def _mode_lines(data: dict[str, Any]) -> list[str]:
+    """What `mode` prints: the number, with its name and trim slot when it has them, then the text shown."""
+    number, name = data['number'], data['name']
+    head = [] if number is None else [str(number) if name is None else f'{number} {name} (trim slot {data["slot"]})']
+    return [*head, *([] if data['shown'] is None else [f'shown: {data["shown"]}'])]
+
+
 def _plain(args: argparse.Namespace) -> api.Result:
     """Run a command that is neither `set` nor a part of a screenshot."""
     value = getattr(args, 'value', None)
-    own = {'status': lambda: api.status(api.LOCK_WAIT_S), 'vmeas': lambda: api.vmeas(args.source, api.LOCK_WAIT_S)}
+    own = {
+        'mode': lambda: api.mode(api.LOCK_WAIT_S),
+        'status': lambda: api.status(api.LOCK_WAIT_S),
+        'vmeas': lambda: api.vmeas(args.source, api.LOCK_WAIT_S),
+    }
     return own[args.command]() if args.command in own else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
 
 
@@ -250,6 +271,7 @@ def build_parser() -> argparse.ArgumentParser:
                 sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
+    subparsers.add_parser('mode', help=MODE_HELP, description=MODE_HELP)
     sub = subparsers.add_parser('shot', help=SHOT_HELP, description=SHOT_HELP)
     sub.add_argument('source', choices=['input', 'output'], help='the picture to capture')
     sub.add_argument('-o', '--output', metavar='FILE', help='fetch the picture and write it here')

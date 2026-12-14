@@ -2,9 +2,9 @@
 
 Pure functions and constants, no I/O: version parsing, the minimum versions
 for the features that need one, the firmware the settings layout was
-measured on, and the firmware that `sget` and `vmeas` were measured on.
-`MEASURED_READS` lists those versions exactly; a version that is not in it
-(a later patch release, a fourth part, a garbled text) is not offered them.
+measured on, and the firmware that `sget`, `vmeas` and `mode` were measured
+on. `MEASURED_READS` lists those versions exactly; a version that is not in
+it (a later patch release, a fourth part, a garbled text) is not offered them.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
 1.99.26 only, where the block is 224 bytes. Its pixel clock field was
@@ -12,6 +12,12 @@ confirmed by the rates it gives on three input modes (67.500 kHz and 60.000 Hz
 at 1080p; 15.746 kHz and 60.098 Hz, and 15.732 kHz and 60.045 Hz, on the two
 15 kHz modes) and is doubtful on the `MiSTer Gen.` mode, where it gives
 7.867 kHz and 42.3 Hz.
+
+The same block holds a mode number, which on 1.99.26 was 113, 120, 121 and 124
+with four input modes (`MODE_NAMES`). Each is the Input Crop trim slot of its
+mode plus 110, but that was seen on those four modes only, and the slot numbers
+rest on array starting points inferred from their spacing; any other number has
+no slot and no name.
 """
 
 from __future__ import annotations

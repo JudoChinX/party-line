@@ -20,6 +20,7 @@ from party_line import cli
 from party_line import commands
 from party_line import port
 from party_line import rtl1
+from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
 from tests.test_guarantees import ALLOWED_IMPORTS
@@ -63,6 +64,12 @@ def _block(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
 def _measured(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     """A unit on the firmware `vmeas` was measured on; it answers as recorded there."""
     rt4k.firmware = '1.99.26'
+
+
+def _menu_open(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
+    """A unit on the firmware `mode` was measured on, with a menu page on its screen."""
+    rt4k.firmware = '1.99.26'
+    rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-menu-open')
 
 
 def _held(_rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
@@ -114,6 +121,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('get /profile/DV1/MENU.rt4', None): _file,
     ('sget', None): _block,
     ('vmeas', None): _measured,
+    ('mode', None): _menu_open,
     ('set list', None): _plain,
     ('set get advanced.crt_effects.bezel.zoom', None): _plain,
     ('set advanced.crt_effects.bezel.zoom -5', None): _plain,
@@ -448,6 +456,7 @@ def test_the_readmes_commands_are_the_command_lines() -> None:
 def test_nothing_is_marked_experimental() -> None:
     """Every command has been run on hardware, so no help text, document or table row says otherwise."""
     helps = [command.help for command in commands.COMMANDS if not command.internal] + [
+        cli.MODE_HELP,
         cli.SET_HELP,
         cli.SHOT_HELP,
         cli.STATUS_HELP,

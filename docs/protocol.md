@@ -103,6 +103,9 @@ prefixes stripped:
 | `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
 | `vmeas -s <source> <offset> <length>` | rows `vmeas <5 hex digits> <hex bytes>`, 32 bytes each, in the form `peek` uses: seven rows for `0 224`, 224 bytes for every source. A request past the end of the block is refused whole, `vmeas: bad range`; `vmeas -s 4` and `vmeas -h` answer `vmeas: usage` | seen on 1.99.26; the `0 224` reply recorded for the four sources |
 
+On the four input modes read on 1.99.26, the byte at `0x18` of the `vmeas` block for source 0 held the number of the
+input mode in use: 113, 120, 121 and 124. `rt4k mode` reads the number there, so it works with the menu closed.
+
 Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
 `/screenshots/`, where the unit's own names (`snap 0.png`) do. `prof load` takes a path relative to `/profile`,
 ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a character outside
@@ -149,6 +152,18 @@ has checked with a type 4 frame that has the same nonce and the frame's sequence
 acknowledged too. The package accepts a frame only if its CRC is right, its nonce is the ready line's, its sequence
 is the next one and its type is data or response; and it throws the window away if more than 262,144 bytes arrive or
 the digest does not match the data. A nonce that is missing or does not fit in 16 bits makes the transfer unusable.
+
+What the `osd -a` plane holds depends on what the unit is showing, as seen on 1.99.26 with another serial client. With
+the menu closed it was blank rows (kept as text only; the recorded plane in `osd-acked-1M.raw` is from 1.99.21 and holds
+the toast `Profile Loaded`). With a menu page open, its last two rows are `Profile: <profile>` and a footer, `v1.99.26,
+Mode: HDMI. 1080p`, which with a core loaded reads `v1.99.26, Mode: MiSTer 240p (SNES)`; the footer is on every page
+that was looked at, and the page's value rows, such as `Scaling Mode:`, also hold `Mode:` and are not the footer. With
+the status overlay up, its first page has the row `Detected Mode:  HDMI. 1080p (113)`, the mode and then the mode
+number in parentheses, and its last row is `. v1.99.26 System Status: Page 1 of 3 .`. What the parentheses hold
+differs: a core name in the footer, the mode number on the overlay. `rt4k mode` therefore keeps the text whole and
+does not split it. The recordings of the open menu (`osd-menu-open.raw`, `osd-menu-open-snes.raw`) and the overlay
+(`osd-status.raw`) are in `tests/fixtures/`; the overlay's other rows are the input timing, the pixel clock, the
+audio and FPGA figures, the output timing, the uptime and the free space on the card.
 
 `sget -a` sends the whole live settings block as one such transfer, and its ready line gives the block's size, which
 is read before any data is taken. The transfer is aborted if the size is missing, is not a plain number of at most
@@ -351,6 +366,11 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames was
   answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
   another client, not with `rt4k sget`.
+- On 2026-12-13, with a menu page open and with the status overlay up, `osd -a` held the footer and the `Detected Mode:`
+  row described under [Acknowledged transfers](#acknowledged-transfers). The mode number the overlay printed, 113, was
+  the byte at `0x18` of the `vmeas` block, and for the four modes the number was the Input Crop trim slot of the mode
+  plus 110 (slots 3, 10, 11 and 14). The slots rest on the start points of the trim arrays, which were inferred from
+  their spacing of `0x100`, and the relation is not known for any other mode.
 - On 2026-12-13, `vmeas` was answered as the [text commands](#text-commands) table says, 224 bytes for each of the four
   sources, with the menu core loaded and again with three other cores (a SNES, a PlayStation and an ao486 core) loaded;
   the headers and blocks of the four sources with the menu core, and the block of source 0 with each of the three
@@ -374,6 +394,9 @@ The package sends the following, but it has not been run on hardware, or only on
   yet been run on the unit.
 - `rt4k vmeas` itself: the same. Nothing about it was measured on any firmware but 1.99.26, and a block of more than
   256 bytes, which the package reads in requests of 256 bytes, was never seen.
+- `rt4k mode` itself: the same. The number, the footer and the overlay row were seen with another serial client, and
+  the package's own command has not yet been run on the unit. A mode other than the four read is given a number and
+  no name or slot.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they

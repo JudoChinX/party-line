@@ -10,6 +10,13 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k mode` reads the input mode the unit measures: its number, a byte of the `vmeas` block, so that it works with
+  the menu closed, and, for the four numbers measured on firmware 1.99.26 (113, 120, 121 and 124), the mode's name and
+  its Input Crop trim slot (3, 10, 11 and 14). Any other number has no name and no slot. It also gives, as a separate
+  field, the mode text the unit shows when a menu page or the first page of the status overlay is on screen, and `null` when
+  neither is. If the two differ both are given. It never opens the menu and sends no key. A screen that cannot be read,
+  or cannot be laid out in rows, fails the command. It is offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the
+  probe.
 - `rt4k vmeas [--source N]` reads the unit's own measurement of one of its inputs: the header line, the 224-byte block
   (its SHA-256 and the bytes in base64 in the JSON) and, decoded from it, the line and frame timing: the counts, the
   pixel clock in kHz, and the line and frame rates. It is offered only on firmware 1.99.26, where it was measured; any
