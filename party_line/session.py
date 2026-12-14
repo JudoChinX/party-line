@@ -56,6 +56,7 @@ _MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
 _NONCE = re.compile(r'0[xX]([0-9a-fA-F]{1,8})')
 _POLL_S = 0.2
 _PREFIXES = tuple(prefix.encode('latin-1') for prefix in REPLY_PREFIXES)
+_RANGE_FIELDS = frozenset(['length', 'offset'])
 _READ_BYTES = 65536
 _READY = re.compile(r'(\w+) ready .*')
 _READY_S = 2.0
@@ -66,6 +67,7 @@ _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
 _T = TypeVar('_T')
 _WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
+_WIRE_FIELD = re.compile(r'\{(\w+)')
 
 
 class SessionError(RuntimeError):
@@ -977,6 +979,51 @@ class Session:
                 )
             )
         )
+
+    def send_ranges(
+        self, command: commands.Command, value: Optional[str], ranges: list[tuple[int, int]]
+    ) -> list[Reply]:
+        """Send a text command once for each range, all inside one stay at TRANSFER_BAUD.
+
+        The unit loses bytes of a long text reply at RUN_BAUD, so a run of such requests is made as `fetch_ranges`
+        reads a file: the speed is switched up once and back once, and each request is exchanged and checked exactly
+        as `send` does a text command. The first failure ends the stay and passes through, and the line is back at
+        RUN_BAUD either way. Not for use inside another stay.
+
+        Args:
+            command: The row to send; its kind must be KIND_TEXT and its wire text must take `offset` and `length`.
+            value: The command's argument.
+            ranges: Each request's offset and length, at most MAX_RANGES of them; an empty list sends nothing.
+
+        Returns:
+            One Reply for each range, in order.
+
+        Raises:
+            commands.ValidationError: If the argument, a range or the number of ranges is not safe to send; nothing
+                is sent.
+            ValueError: If the command is not a text command, or its wire text does not hold both `{offset}` and
+                `{length}`; nothing is sent.
+            NoReplyError: If the unit says nothing to a request.
+            RefusedError: If the unit refuses a request.
+            SessionError: If a reply never ends, or the unit will not switch speed.
+        """
+        if command.kind != commands.KIND_TEXT:
+            raise ValueError(f'{command.name} is not a text command')
+        if not _RANGE_FIELDS <= set(_WIRE_FIELD.findall(command.wire)):
+            raise ValueError(f'{command.name} does not take an offset and a length')
+        command.render(value, offset=0, length=0)
+        if len(ranges) > MAX_RANGES:
+            raise commands.ValidationError(f'{len(ranges)} ranges is more than the {MAX_RANGES} the package reads')
+        wires = [command.render(value, offset=offset, length=length) for offset, length in ranges]
+        for offset, length in ranges:
+            if offset + length > commands.MAX_FIELD_NUMBER:
+                raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+        replies: list[Reply] = []
+        if wires:
+            replies = self._transfer(
+                lambda: [Reply(_checked(command, self._exchange(wire, until=_ends(command)))) for wire in wires]
+            )
+        return replies
 
     def start(self) -> None:
         """Find the speed the unit is at and what it is, and bring it to RUN_BAUD.
