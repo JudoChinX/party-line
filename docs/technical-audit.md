@@ -49,6 +49,8 @@ trust what comes back, and does not fight other tools for the port.
   to Flat.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
+- It never opens the unit's menu and presses no key to read something. `mode` reads the screen as it is, and shows
+  nothing when no menu page or status overlay is up; `dv1` reads one word of the settings block and cannot change it.
 - It collects nothing and sends nothing anywhere.
 - It does not hold the serial port between commands. Each command takes the port, does its work and gives it back.
 
@@ -91,13 +93,13 @@ to talk.
 | Module | What it is |
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
-| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the command line, the wire text and the tests are derived from it. Validators and the parsers of replies. Pure. |
-| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget`, `vmeas` and `mode` were measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
+| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set` and `watch`, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
+| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
-| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length). |
-| `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
+| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
+| `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
-| `settings` | `set list`, `set get` and `set`, and `dv1`, which reads one word of the block; all with the layout gate. |
+| `settings` | `set list`, `set get` and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
@@ -122,7 +124,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
 | `baud` | `baud <n>`; `baud ok` | Changes the line speed: `baud 1000000` and `baud 2000000` only. (500,000 is a speed the connect probe listens at, never one it asks for.) |
 | `struct` | `struct` | Reads the layout of the settings block. |
-| `peek` | `peek 0x<offset> <length>` | Reads the settings block. Only `settings.py` sends it. |
+| `peek` | `peek 0x<offset> <length>` | Reads the settings block, for `set` and for `dv1` (one word, 4 bytes at `0x1eac`). Only `settings.py` sends it. |
 | `poke` | `poke 0x<offset> <bytes>` | Writes at most 64 bytes of the settings block. Only `settings.py` sends it. |
 | `apply` | `apply full` | Applies the settings block. Only `settings.py` sends it. |
 | `snap` | `snap`; `snap 1`; `snap 2` | Reads the capture's state; starts a capture of the input or output. Only `shot.py` sends it. |
@@ -216,6 +218,14 @@ whatever the unit's menu can, including saving a profile.)
 - `test_the_scan_sees_a_capture_word_however_it_is_quoted` shows that the scan finds a word however it is quoted.
 - `test_a_conversation_is_told_from_its_probe` shows that the traffic check does not mistake a bare connection for a
   command.
+- The four reads offered only on the firmware they were measured on send nothing past the connect probe on any
+  other: `test_sget_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
+  `test_vmeas_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
+  `test_mode_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver` and
+  `test_dv1_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`, with
+  `test_check_measured_lets_only_the_measured_firmware_through` and
+  `test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on`, which pin the gate itself: the exact
+  string `1.99.26`, so a later patch release, a fourth part or a garbled version is not let through.
 - `test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on`, `test_wake_reaches_a_sleeping_unit_that_answers_nothing_to_ver`
   and `test_only_wake_sends_to_a_unit_that_did_not_answer_ver` show that `wake` alone sends past a silent probe, with one `pwr on`.
 
@@ -224,7 +234,10 @@ and `pwr on` for `wake`), and the catalogued settings (`poke`, then `apply full`
 only by `commands.py` and `settings.py`.
 - `test_only_the_commands_table_and_the_settings_module_name_the_memory_commands`.
 - `test_the_scan_sees_a_memory_word_however_it_is_quoted`.
-- `test_internal_rows_are_the_settings_and_screenshot_helpers` shows the helper rows have no subcommand.
+- `test_internal_rows_are_the_settings_and_screenshot_helpers` shows the helper rows, which now include the two rows
+  `vmeas` is made of, have no subcommand.
+- `test_dv1_on_an_unknown_layout_sends_no_peek` and `test_dv1_offset_is_below_every_layouts_poke_limit` show that
+  `dv1`, which reads, goes through the same layout gate as a write and reads only below the poke limit.
 - `test_a_write_on_an_unknown_layout_pokes_nothing`, `test_a_write_past_the_layouts_poke_limit_pokes_nothing` and
   `test_a_pair_that_does_not_fit_sends_nothing_at_all` show what the settings gate refuses.
 
@@ -249,7 +262,36 @@ finds the unit wherever it is.
 **5. Device bytes are untrusted.** Every reply and every transfer has a deadline and a size cap; every count is
 bounded by the data it describes; parsers are linear in their input; and `api.run` never raises for anything the
 device or the user can send. The limits are: a reply 30 s and 1,024 lines, a line 4,096 bytes, a window 262,144 bytes,
-30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256 rows, a number 9 digits, 16,384 ranges.
+30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256 rows, a number 9 digits, 16,384 ranges. The reads added since add these:
+- **`sget`** takes a block no larger than the window (262,144 bytes) and of exactly the size its ready line gives, read
+  before any data is taken: a size that is missing, not a plain number of at most 9 digits or over the window is aborted
+  before a byte is accepted. `test_a_sized_download_over_a_window_is_aborted_before_any_data`,
+  `test_a_sized_download_of_a_size_with_too_many_digits_is_refused_as_too_big`,
+  `test_a_sized_download_without_a_usable_size_is_an_error`,
+  `test_a_sized_download_of_another_length_than_its_ready_line_is_an_error` and
+  `test_sget_of_a_block_over_the_window_is_refused`.
+- **`vmeas`** reads at most 4,096 bytes, in requests of at most 256 (one request of 224 on 1.99.26), from a source 0 to
+  3; its header must give a plain size from 1 to 4,096 for the source asked, else no block is requested. The
+  requests of a block are bounded by that size (at most 16, of at most 256 bytes) and are all sent in one stay; every
+  reply must then start at its offset and be exactly the bytes asked for, else the read is a `protocol` failure. A run
+  of text requests is also bounded by 16,384.
+  `test_vmeas_of_the_largest_block_is_read_in_16_requests_in_one_stay`,
+  `test_vmeas_of_a_block_over_256_bytes_is_read_in_requests_of_256_in_one_stay`,
+  `test_vmeas_header_that_cannot_be_used_is_a_protocol_error`,
+  `test_vmeas_block_that_is_short_misplaced_or_refused_is_a_protocol_error`,
+  `test_parse_vmeas_chunk_refuses_what_is_not_a_block`, `test_vmeas_source_is_one_digit_from_0_to_3`,
+  `test_more_text_requests_than_max_ranges_send_nothing` and `test_only_text_commands_that_take_a_range_run_in_a_stay`.
+  The timing is decoded only from a block of the size and layout version measured, and a rate whose divisor is 0 is
+  `null`: `test_parse_timing_of_an_idle_source_has_no_frequencies` and `test_vmeas_on_an_unmeasured_layout_has_no_timing`.
+- **`mode`** reads one screen, the `osd` transfer with its 256 rows and its window, and looks in it for one of two row
+  forms in linear time; a screen whose ready line gives no layout of rows fails the whole command, and so does a
+  failed read. `test_parse_shown_mode_of_many_long_rows_is_quick`,
+  `test_mode_whose_screen_cannot_be_laid_out_fails_whole`, `test_mode_whose_screen_read_fails_fails_whole` and
+  `test_mode_whose_measurement_fails_is_a_protocol_error_and_reads_no_screen`. A number the layout holds that is not
+  one of the four measured has no name and no slot: `test_mode_of_an_unmeasured_number_has_no_slot_or_name`.
+- **`dv1`** takes four bytes at `0x1eac` and nothing else: a `peek` answered for another offset or length, or a word
+  that is neither 0 nor 1, is a `protocol` failure. `test_dv1_whose_peek_answers_another_offset_or_length_is_a_protocol_error`
+  and `test_dv1_of_a_value_other_than_0_or_1_is_a_protocol_error`.
 - `test_a_babbling_unit_is_cut_off_by_the_line_cap`, `test_a_babbling_unit_is_cut_off_by_the_clock` and
   `test_a_line_that_is_far_too_long_is_an_error`.
 - `test_a_unit_that_stops_sending_is_an_error`, `test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline`
@@ -373,8 +415,12 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `sget`, `vmeas`, `mode` and `dv1` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, Off and On as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode` and `rt4k dv1` have not yet been run on the unit. |
+| 1.99.26 | Everything, `sget`, `vmeas`, `mode` and `dv1` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode` and `rt4k dv1` have not yet been run on the unit. |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
+
+`sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
+is matched exactly. 1.99.21, which reports the same settings layout line, gets `unsupported` for all four, because what each
+reads was measured on 1.99.26 and a layout line does not say the rest is the same.
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed (see
@@ -385,14 +431,20 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions
 
-- **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`. Adding a command is adding a
-  row, a fake reply, a line wherever the README lists the commands and an example in [api.md](api.md); there is no other way to put a word on the wire.
+- **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`; there is no other way to put a
+  word on the wire. A command is a row, a fake reply, a line wherever the README lists the commands and an example in
+  [api.md](api.md); one that is made of several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`; `watch` loops over
+  `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output (see the
+  [style guide](style-guide.md#adding-a-command)).
 - **One result shape.** The command line and the Python API give the same `Result`; the command line is a printer
   over it.
 - **Windows, not whole files.** A file is read 262,144 bytes at a time, each window acknowledged, checked against the
   SHA-256, bounded in time and retried, so a stall costs a window, not a file.
 - **2,000,000 baud for commands, 1,000,000 for transfers.** The unit's serial chip overruns at 2,000,000 on long
   replies (measured on firmware 1.75.0 to 1.86.0, not repeated). The package finds the speed at connect, since a run that died leaves the unit at the transfer speed.
+  A long text reply needs the transfer speed too: the seven-row reply of `vmeas` lost bytes in 16 of 20 reads at
+  2,000,000 baud and in none of 40 at 1,000,000, seen on firmware 1.99.26 with another serial client, so `vmeas`
+  reads its block at 1,000,000 baud, in one stay, and its one-line header at 2,000,000, where it was never short.
 - **Settings are pinned to a measured layout.** Writing the unit's memory is only done where the layout has been
   measured exactly; an unknown firmware is read-only by refusal, not by guess.
 - **No standing process.** There is no daemon. The watcher is optional, polls a file twice a second, and takes the port
@@ -405,8 +457,12 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 ## Testing strategy
 
 - **A fake RT4K on a pty** (`tests/fake_rt4k.py`). It answers lines from replies **recorded from an RT4K Pro on
-  firmware 1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26 (a
-  sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`), serves frames for acknowledged transfers, keeps a settings block and a card,
+  firmware 1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26: the
+  `vmeas` headers and 224-byte blocks (`vmeas-*.raw`, with the menu core loaded and, for source 0, three other cores),
+  the menu planes of `osd` with a menu page open and with the status overlay up (`osd-menu-open*.raw`,
+  `osd-status.raw`), and a sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`.
+  What `sget` returns and the word `dv1` reads come from the fake's own settings block, and its `sget` ready line has the
+  form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card,
   and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. The
   package runs against it through a real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
