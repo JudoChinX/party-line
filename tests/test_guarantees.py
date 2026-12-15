@@ -47,7 +47,7 @@ def test_wire_words_are_the_audited_set() -> None:
 
 
 ALLOWED_IMPORTS = frozenset(
-    'argparse base64 binascii configparser dataclasses hashlib json os re select stat struct sys termios time typing zlib'.split()
+    'argparse base64 binascii configparser dataclasses hashlib json os re select stat string struct sys termios time typing zlib'.split()
     + ['__future__', 'party_line']
 )
 BANNED_CALLS = frozenset(['eval', 'exec', 'compile', '__import__'])

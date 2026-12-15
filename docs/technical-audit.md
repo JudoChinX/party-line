@@ -94,7 +94,7 @@ to talk.
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the command line, the wire text and the tests are derived from it. Validators and the parsers of replies. Pure. |
 | `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget`, `vmeas` and `mode` were measured on, and the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
-| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed. |
+| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length). |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` and `set`, and `dv1`, which reads one word of the block; all with the layout gate. |
@@ -427,7 +427,7 @@ None at runtime: `dependencies = []` in `pyproject.toml`, Python 3.9 or later. T
 exactly these (`tests/test_docs.py` fails if a module imports anything else, or one of these goes unused):
 
 ```
-__future__ argparse base64 binascii configparser dataclasses hashlib json os re select stat struct sys termios time typing zlib
+__future__ argparse base64 binascii configparser dataclasses hashlib json os re select stat string struct sys termios time typing zlib
 ```
 
 The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-cov) are pinned by hash in

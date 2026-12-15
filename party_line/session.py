@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import select
+import string
 import time
 from dataclasses import dataclass
 from dataclasses import field
@@ -67,7 +68,6 @@ _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
 _T = TypeVar('_T')
 _WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
-_WIRE_FIELD = re.compile(r'\{(\w+)')
 
 
 class SessionError(RuntimeError):
@@ -990,6 +990,11 @@ class Session:
         as `send` does a text command. The first failure ends the stay and passes through, and the line is back at
         RUN_BAUD either way. Not for use inside another stay.
 
+        It takes any text row whose wire text holds both the `offset` and the `length` field: today the `vmeas`
+        block row and `peek`. An escaped brace (`{{offset}}`) is printed as it stands and is not a field. A row
+        that holds one field only, or none, is refused before anything is sent, since it would go out unchanged
+        for every range.
+
         Args:
             command: The row to send; its kind must be KIND_TEXT and its wire text must take `offset` and `length`.
             value: The command's argument.
@@ -1009,7 +1014,7 @@ class Session:
         """
         if command.kind != commands.KIND_TEXT:
             raise ValueError(f'{command.name} is not a text command')
-        if not _RANGE_FIELDS <= set(_WIRE_FIELD.findall(command.wire)):
+        if not _RANGE_FIELDS <= {name for _, name, _, _ in string.Formatter().parse(command.wire) if name}:
             raise ValueError(f'{command.name} does not take an offset and a length')
         command.render(value, offset=0, length=0)
         if len(ranges) > MAX_RANGES:
