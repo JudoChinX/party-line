@@ -96,7 +96,7 @@ to talk.
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed. |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
-| `catalog` | The 45 named settings: where each is in the settings block and how it is stored. Pure. |
+| `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` and `set`, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
@@ -312,14 +312,15 @@ Tests: `test_render_refuses`, `test_render_refuses_unsafe_fields`, `test_poke_re
 `set` resolves every name and encodes every value before the port is opened; a name that fits no setting or several, a
 value out of range, or a setting named twice sends nothing. It then, in one conversation, sends `struct`, and goes on
 only if the firmware **and** the whole `struct` line equal a row of `firmware.LAYOUTS`. A number is writable only where
-its menu range is known (today 19 of the 21 numbers, their ranges measured on firmware 1.99.26 only; the two trims are
-read-only). Each setting is poked in turn, then `apply full` is sent once, then each is read back with `peek` and
-compared with what was written. A setting that does not read back as written is `verify_failed`. If a poke fails part
-way, nothing is applied, and the result names the settings already in the block and the values they read back as; so
-does a refusal of `apply` itself. `apply` waits 2 s for its first reply line, so a late one cannot be read as the answer
-to the next `peek`. A read-back that fails after the apply keeps its code, and the message starts "applied; could not
-read back" and still names a setting that read back as something else. An offset past the layout's `poke_limit` is never
-sent: the catalog is tested against every layout, and `settings` checks again before the first poke. Tests:
+its menu range is known (today 19 of the 35 numbers, their ranges measured on firmware 1.99.26 only; the sixteen Input
+Crop trims, one row for each edge of each of four input modes, are read-only). Each setting is poked in turn, then
+`apply full` is sent once, then each is read back with `peek` and compared with what was written. A setting that does
+not read back as written is `verify_failed`. If a poke fails part way, nothing is applied, and the result names the
+settings already in the block and the values they read back as; so does a refusal of `apply` itself. `apply` waits 2 s
+for its first reply line, so a late one cannot be read as the answer to the next `peek`. A read-back that fails after
+the apply keeps its code, and the message starts "applied; could not read back" and still names a setting that read
+back as something else. An offset past the layout's `poke_limit` is never sent: the catalog is tested against
+every layout, and `settings` checks again before the first poke. Tests:
 `test_a_write_pokes_applies_and_reads_back_in_that_order`,
 `test_a_write_that_does_not_stick_is_verify_failed_naming_the_settings`,
 `test_a_refused_poke_ends_the_write_before_apply_and_names_what_was_already_poked`,
@@ -372,7 +373,7 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `sget`, `vmeas`, `mode` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `sget`, `vmeas`, `mode` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `sget`, `vmeas` and `mode`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `sget`, `vmeas` and `mode` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (the two trims have no range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; `rt4k sget`, `rt4k vmeas` and `rt4k mode` have not yet been run on the unit. |
+| 1.99.26 | Everything, `sget`, `vmeas` and `mode` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; `rt4k sget`, `rt4k vmeas` and `rt4k mode` have not yet been run on the unit. |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `sget`, `vmeas`, `mode` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of

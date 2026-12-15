@@ -262,6 +262,16 @@ other the setting commands answer `unsupported` and send nothing but the connect
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.
 
+The Input Crop trims are four arrays of 16-bit little-endian numbers, one slot for each input mode: Right, Left, Top
+and Bottom Trim, starting at file offsets `0x0480`, `0x0580`, `0x0680` and `0x0780` (the live block is the file less
+`0x80`). The starting points are inferred from the `0x100` between the arrays; they were not seen. The catalog has a
+row for each edge of the four modes read on firmware 1.99.26, at the live offset that one notch of the trim moved in
+that mode: slot 3 (`HDMI. 1080p`, `hdmi_1080p`), slot 10 (`MiSTer 240p`, `mister_240p`), slot 11 (`MiSTer 480i`,
+`mister_480i`) and slot 14 (`MiSTer Gen.`, `mister_gen`); each slot is the number `rt4k mode` gives for that mode (113,
+120, 121 and 124) less 110. The slots of other input modes are not known and have no rows. There is no row for the mode on
+screen: a script that wants those trims runs `rt4k mode` and reads that mode's rows. Firmware 1.99.21 reports the same
+layout line, so the rows are read there too, which is an inference, not a measurement.
+
 Firmware 1.99.8 and 1.99.26 acknowledged a poke as `poke ok <count> @ <offset>`. The package checks that form against
 what it sent if it sees it, and accepts any other reply that begins `poke ok`. It checks no reply to `apply full`:
 older firmware printed other lines than 1.99.26's `apply full ok`, so the read-back is the check.
@@ -306,7 +316,7 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   back to "Flat".
 - The unit's own menu, stepped one notch at a time with the live block read back after each step, put Tube Shape at live
   offset 0x25b4 (1 = Cylindrical, 2 = Spherical) and Bezel Style at 0x25b5 (1 = Classic, 3 = No Bezel): the catalog's
-  offsets and codes. All 45 catalog rows decode identically from the live block and from the loaded profile.
+  offsets and codes. All 45 rows the catalog then held decode identically from the live block and from the loaded profile.
 - The same stepping, with the live block read back after each step, was done for fourteen rows of the Advanced CRT
   Effects page. Their offsets, widths, bases and scales are the catalog's, except Bezel Brightness: the menu went from
   40 % to 45 % while the stored byte at live offset 0x25cd went 0 to 5 (and 35 % for 0xFB), so it is `40 + raw`, in steps
@@ -362,6 +372,12 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   of 55,511 bytes that shows the output correctly.
 - The watcher ran: `ps w` on the MiSTer (BusyBox 1.33.1) shows the whole line `python3 /media/fat/party-line/rt4k.py watch`,
   and its resident memory was 11,148 kB.
+- On 2026-12-11 and 2026-12-13, with four cores loaded in turn (the menu core, and a SNES, a PlayStation and an ao486
+  core), one notch of Top, Left, Right and Bottom Trim on the unit's own menu moved one stored word each: at file
+  offsets `0x0686`, `0x0586`, `0x0486` and `0x0786` with the menu core (`HDMI. 1080p`), `0x0694`, `0x0594`, `0x0494` and
+  `0x0794` with the SNES core (`MiSTer 240p`), `0x0696`, `0x0596`, `0x0496` and `0x0796` with the PlayStation core
+  (`MiSTer 480i`) and `0x069c`, `0x059c`, `0x049c` and `0x079c` with the ao486 core (`MiSTer Gen.`), which are the
+  catalog's sixteen trim rows ([The settings block](#the-settings-block)).
 - On 2026-12-13, `sget -a` was answered `sget ready size=22876 ver=109 nonce=0x...`, then 22,876 bytes in frames of
   2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames was
   answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
@@ -401,16 +417,19 @@ The package sends the following, but it has not been run on hardware, or only on
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
   are tested only against a fake card and through stub tools.
-- Left Trim and Right Trim (Input Crop): 2,500 presses to the right reached +2500 with no stop, and 2,500 presses to
-  the left came back to +0 with no stop; the negative side was not reached. So there is no range to take and they are
-  read-only. At a 1080p input, stepping them moved another stored word than the catalog's
-  offset (14 bytes lower), so these two rows may be right only for the input mode they were measured in.
+- The ranges of the Input Crop trims: 2,500 presses to the right of Left Trim and Right Trim reached +2500 with no
+  stop, and 2,500 presses to the left came back to +0 with no stop; the negative side was not reached, and Top and
+  Bottom Trim were not walked. So there is no range to take and the sixteen trim rows are read-only.
+- The trim slots of any input mode but the four read: they are not known, and those modes have no rows.
+- The starting points of the four trim arrays, and so the slot numbers 3, 10, 11 and 14 of the four modes read: they
+  were inferred from the spacing of `0x100` between the arrays, not seen. Only the offsets of the sixteen rows were
+  seen to move.
 - Whether the unit waits for the acknowledgement of a damaged or out-of-sequence response frame: if it does not, the
   abort the package then sends is late, swallows the next `get` of the retry, and the read fails with no reply instead
   of being asked for again.
 - The line an aborted `osd` transfer prints (the fake says `osd aborted`, as an assumption), and whether a line feed in
   the nonce of a late abort ends the unit's command line early.
-- The ranges above and Refl. Inset's base were measured on firmware 1.99.26 only. Firmware 1.99.21 gets them because its
-  settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement; nothing was measured on
-  1.99.21 for them.
+- The ranges above, Refl. Inset's base and the trim rows were measured on firmware 1.99.26 only. Firmware 1.99.21 gets
+  them because its settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement;
+  nothing was measured on 1.99.21 for them.
 - The RT4K CE: not tested at all.
