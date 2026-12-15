@@ -427,12 +427,13 @@ def test_a_documented_pytest_command_on_named_files_turns_the_coverage_gate_off(
 
 def names_in_a_table(section: str) -> list[str]:
     """The first column of a markdown table whose first cells are each one name in backticks."""
-    return re.findall(r'^\| `([a-z]+)` \|', section, re.MULTILINE)
+    return re.findall(r'^\| `([a-z0-9]+)` \|', section, re.MULTILINE)
 
 
 _table_cases = {
     'a_name_in_each_row': ('| Command | What |\n|---|---|\n| `ver` | x |\n| `get` | y |\n', ['ver', 'get']),
     'the_header_is_not_a_name': ('| Command | What |\n|---|---|\n', []),
+    'a_name_with_a_digit': ('| `dv1` | x |\n', ['dv1']),
     'a_usage_is_not_a_name': ('| `get PATH` | x |\n', []),
     'a_second_column_is_not_the_first': ('| x | `ver` |\n', []),
 }
