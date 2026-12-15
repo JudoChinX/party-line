@@ -110,8 +110,10 @@ def _check_path(path: str) -> None:
 - **Test names are sentences**: `test_a_stalled_window_is_aborted_once_and_asked_for_again`. A reader should learn the
   behaviour from the list of names.
 - **The fake RT4K** (`tests/fake_rt4k.py`) is a unit on a pty. Its replies come from `tests/fixtures/`, recorded from an
-  RT4K Pro on firmware 1.99.21. A test that needs a fault turns on one of `fake.faults`. Where the fake cannot make the
-  failure, a test patches the code under test (`port.find_tty`, `port.take_lock`, `session.Session.close`), and says so.
+  RT4K Pro, most on firmware 1.99.21 and, for what was seen later (`vmeas`, and the `osd` planes of a menu page and of
+  the status overlay), on 1.99.26. A test that needs a fault turns on one of `fake.faults`. Where the fake cannot make
+  the failure, a test patches the code under test (`port.find_tty`, `port.take_lock`, `session.Session.close`), and
+  says so.
 - **No test sleeps to decide an outcome.** A clock is injected (`session._now`, `shot._now`, the `_sleep` hooks) and
   `tests/conftest.py` runs it as a **virtual clock**: time passes only when the fake has nothing more to say. A test waits
   on a condition, never on a number of milliseconds.
@@ -125,17 +127,59 @@ def _check_path(path: str) -> None:
 
 ## Adding a command
 
-A command is one row of `commands.COMMANDS`; nothing else can put a word on the wire. A new subcommand needs:
+Nothing can put a word on the wire except a row of `commands.COMMANDS`. A command is **either** a row of that table
+**or** a function of its own with a subcommand built by hand, and the difference is what its result is made of:
+
+- **A row** when the command sends one line, or runs one transfer, and its result is that reply parsed. `ver`,
+  `stat`, `get` and `sget` are rows, and the command line, `api.run(name)` and the tests are derived from the row.
+- **A function of its own** when the result is made of several rows or of a reading of them, which no single row
+  parses. `status` (four rows), `vmeas` (its two internal rows, `vmeas-info` and `vmeas-chunk`), `mode` (the `vmeas`
+  reads and the screen `osd` reads) and `dv1` (`struct` and a `peek` of one word) are of this kind. It sends only
+  rows of the table, `api.run(name)` raises `KeyError` for it, and its subcommand is added to the parser by hand.
+
+A row needs:
 
 1. **One row** in `commands.COMMANDS`: name, wire text, kind, help, parser and, if it takes an argument, its validator.
    If its first word is new, add it to `WIRE_WORDS` in `tests/test_guarantees.py` and to the table in
    [technical-audit.md](technical-audit.md#everything-it-can-send), and add the subcommand to `SUBCOMMANDS` in
-   `tests/test_cli.py` and to `_driven` in `tests/test_guarantees.py`.
+   `tests/test_cli.py` and to `_driven` in `tests/test_guarantees.py`. A row only the package itself sends
+   (`internal=True`) has no subcommand and is added to the list in
+   `test_internal_rows_are_the_settings_and_screenshot_helpers`.
 2. **One fake reply**: in `tests/fake_rt4k.py`, from a capture added to `tests/fixtures/` where the unit has been
    recorded, otherwise a reply the fake builds, with the gap noted in [protocol.md](protocol.md#not-confirmed).
 3. **Its place in the README**, wherever the README lists the commands.
 4. **One example in [api.md](api.md)**, a `$ rt4k --json ...` line and its JSON, and its entry in `SETUPS` in
    `tests/test_docs.py`. The test replays it against the fake.
+
+A function of its own needs, for any row it sends that is new, the row and its fake reply (items 1 and 2 above), and
+for the command itself:
+
+1. **The function**, in `api.py` (or `settings.py` or `shot.py` when it belongs there), run through
+   `api.with_session` so that it takes the lock and gives back a `Result`; a reply it cannot use is a `protocol`
+   failure, never an exception. A row in the Python API table of [api.md](api.md#the-python-api) and its name in the
+   list of calls that talk to the unit.
+2. **A subcommand** in `cli.build_parser()` with its own help constant (`MODE_HELP`), which joins the list of help texts
+   that `tests/test_docs.py` checks, and its name in `SUBCOMMANDS` in `tests/test_cli.py` and `_driven` in
+   `tests/test_guarantees.py`.
+3. **Its route** in `cli._plain()`, in the table of own commands there (the function is at `max-returns = 2`, so a
+   new entry in the table, not another `return`), and **its text output** in `cli._lines()`, or a helper called from
+   `cli._emit()` for one that prints more than lines (`_vmeas_lines`, as `shot` has `_shot_line`), never another nested
+   `if` in `_emit`.
+4. **Its own row in the README's Commands table**, and **its own `$ rt4k --json <name>` success example in
+   [api.md](api.md#examples)** with its line in `data`'s table and its entry in `SETUPS` in `tests/test_docs.py`, for
+   the subcommand itself: the rows it sends are not enough. Without them
+   `test_the_readmes_commands_are_the_command_lines` and
+   `test_every_subcommand_with_a_result_has_a_successful_example` fail.
+5. **Its row in the audit's Architecture table**, its import line if it adds one, and its words and tests in the
+   places the audit's guarantees name.
+
+A read that was measured on one firmware only is **gated**: its action calls `api.check_measured(link, name)` before it
+sends anything but the connect probe, so that any other firmware is `unsupported` and nothing is sent after `ver`
+(and no `baud 1000000`, which is what a gate that let one speed change through would send). Its tests run the gate on
+the fake's default firmware, 1.99.21, and assert exit status 2, a message that names the firmware, that `rt4k.lines`
+holds nothing but `ver` and `baud` lines and that `rt4k.frames` is empty; every other test of the command sets
+`rt4k.firmware = '1.99.26'`. A gated command is also named in `firmware.py`'s docstring and in each row of the audit's
+Firmware table that lists the gated commands.
 
 A command that changes the unit (writes) is not added to the table lightly: it needs the fence, and the test that
 pins where its word may appear, that `peek`, `poke`, `apply`, `snap` and `rm` already have.

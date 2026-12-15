@@ -51,7 +51,8 @@ The conventions are in [docs/style-guide.md](docs/style-guide.md); how the packa
 - **No new runtime import.** The list of imports is pinned by a test and written in the audit. A change that needs
   another module needs a reason that the audit can state.
 - **No new word on the wire without a row in `commands.COMMANDS`**, and for one that changes the unit, the fence and the
-  test that pins where its word may appear ([adding a command](docs/style-guide.md#adding-a-command)).
+  test that pins where its word may appear. A command that is made of several rows is a function of its own, not a row;
+  [adding a command](docs/style-guide.md#adding-a-command) says what each kind needs.
 - **The documents stay true.** `tests/test_docs.py` replays the examples in `docs/api.md` and checks the audit's lists.
   Change a document in the same commit as the behaviour it describes.
 - **No secrets, no private paths**, in code, tests, fixtures or messages.
