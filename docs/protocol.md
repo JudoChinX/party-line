@@ -2,11 +2,13 @@
 
 RetroTINK has not published a specification for the RT4K's extended serial interface. This page describes only
 what the `party_line` package sends and expects, and says for each part how much is known. Replies marked
-"recorded" were captured from **one RT4K Pro on firmware 1.99.21** and are kept in `tests/fixtures/`. Where a
-reply was not recorded there, this page says so; the list is at the end,
+"recorded" were captured from **one RT4K Pro on firmware 1.99.21**, or where a row says so on 1.99.26, and are kept in
+`tests/fixtures/`. Where a reply was not recorded there, this page says so; the list is at the end,
 [Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
-[Seen on 1.99.26](#seen-on-19926); it was not kept as recordings, except some of the replies to `vmeas`, which are in
-`tests/fixtures/` too (see [below](#seen-on-19926)).
+[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas` and
+the `osd` planes of a menu page and of the status overlay, which are in `tests/fixtures/` too (see
+[below](#seen-on-19926)). None of the four reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`) has been run through
+the package on the unit; their replies were seen with another serial client.
 
 ## Contents
 
@@ -84,9 +86,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends, 19 of them: `ver`, `prof`, `input`, `output`, `osd`, `ls`, `stat`,
-`get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The replies, with their
-prefixes stripped:
+These are all the first words the package ever sends, 19 of them: `ver`, `prof`, `input`, `output`, `osd`, `ls`,
+`stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The replies,
+with their prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|
@@ -262,22 +264,21 @@ other the setting commands answer `unsupported` and send nothing but the connect
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.
 
-Auto Load DV1 is a 32-bit little-endian word at live offset `0x1eac` (file offset `0x1f2c`): 1 when the setting is On and
-0 when it is Off. `rt4k dv1` reads it with `struct` and one `peek 0x1eac 4`, only on firmware 1.99.26 and only on a
-layout the package has measured, and answers `protocol` for any other word or for a row of another offset or length. It
-is not a row of the catalog, so no name reaches it and `rt4k set` cannot write it. Loading a profile did not
-change it. This was measured on 1.99.26 by moving the setting on the unit's own
-menu; see [Seen on 1.99.26](#seen-on-19926).
+Auto Load DV1 is a 32-bit little-endian word at live offset `0x1eac` (file offset `0x1f2c`): 1 when the setting is On
+and 0 when it is Off. `rt4k dv1` reads it with `struct` and one `peek 0x1eac 4`, only on firmware 1.99.26 and only on
+a layout the package has measured, and answers `protocol` for any other word or for a row of another offset or length.
+It is not a row of the catalog, so no name reaches it and `rt4k set` cannot write it. Loading a profile did not change
+it. This was measured on 1.99.26 by moving the setting on the unit's own menu; see [Seen on 1.99.26](#seen-on-19926).
 
 The Input Crop trims are four arrays of 16-bit little-endian numbers, one slot for each input mode: Right, Left, Top
 and Bottom Trim, starting at file offsets `0x0480`, `0x0580`, `0x0680` and `0x0780` (the live block is the file less
 `0x80`). The starting points are inferred from the `0x100` between the arrays; they were not seen. The catalog has a
 row for each edge of the four modes read on firmware 1.99.26, at the live offset that one notch of the trim moved in
 that mode: slot 3 (`HDMI. 1080p`, `hdmi_1080p`), slot 10 (`MiSTer 240p`, `mister_240p`), slot 11 (`MiSTer 480i`,
-`mister_480i`) and slot 14 (`MiSTer Gen.`, `mister_gen`); each slot is the number `rt4k mode` gives for that mode (113,
-120, 121 and 124) less 110. The slots of other input modes are not known and have no rows. There is no row for the mode on
-screen: a script that wants those trims runs `rt4k mode` and reads that mode's rows. Firmware 1.99.21 reports the same
-layout line, so the rows are read there too, which is an inference, not a measurement.
+`mister_480i`) and slot 14 (`MiSTer Gen.`, `mister_gen`); each slot is the number `rt4k mode` gives for that mode
+(113, 120, 121 and 124) less 110. The slots of other input modes are not known and have no rows. There is no row for
+the mode on screen: a script that wants those trims runs `rt4k mode` and reads that mode's rows. Firmware 1.99.21
+reports the same layout line, so the rows are read there too, which is an inference, not a measurement.
 
 Firmware 1.99.8 and 1.99.26 acknowledged a poke as `poke ok <count> @ <offset>`. The package checks that form against
 what it sent if it sees it, and accepts any other reply that begins `poke ok`. It checks no reply to `apply full`:
@@ -321,9 +322,10 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 - `poke 0x25b4 01` answered `poke ok 1 @ 9652`; `apply full` answered `apply full ok`; `peek 0x25b4 1` answered `peek 025B4 01`.
   After that poke and apply the unit's own menu page read "Tube Shape: Cylindrical"; loading the profile again put it
   back to "Flat".
-- The unit's own menu, stepped one notch at a time with the live block read back after each step, put Tube Shape at live
-  offset 0x25b4 (1 = Cylindrical, 2 = Spherical) and Bezel Style at 0x25b5 (1 = Classic, 3 = No Bezel): the catalog's
-  offsets and codes. All 45 rows the catalog then held decode identically from the live block and from the loaded profile.
+- The unit's own menu, stepped one notch at a time with the live block read back after each step, put Tube Shape at
+  live offset 0x25b4 (1 = Cylindrical, 2 = Spherical) and Bezel Style at 0x25b5 (1 = Classic, 3 = No Bezel): the
+  catalog's offsets and codes. All 45 rows the catalog then held decode identically from the live block and from the
+  loaded profile.
 - The same stepping, with the live block read back after each step, was done for fourteen rows of the Advanced CRT
   Effects page. Their offsets, widths, bases and scales are the catalog's, except Bezel Brightness: the menu went from
   40 % to 45 % while the stored byte at live offset 0x25cd went 0 to 5 (and 35 % for 0xFB), so it is `40 + raw`, in steps
@@ -386,26 +388,26 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   (`MiSTer 480i`) and `0x069c`, `0x059c`, `0x049c` and `0x079c` with the ao486 core (`MiSTer Gen.`), which are the
   catalog's sixteen trim rows ([The settings block](#the-settings-block)).
 - On 2026-12-13, `sget -a` was answered `sget ready size=22876 ver=109 nonce=0x...`, then 22,876 bytes in frames of
-  2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames was
-  answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
+  2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames
+  was answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
   another client, not with `rt4k sget`.
 - On 2026-12-13, with a menu page open and with the status overlay up, `osd -a` held the footer and the `Detected Mode:`
   row described under [Acknowledged transfers](#acknowledged-transfers). The mode number the overlay printed, 113, was
   the byte at `0x18` of the `vmeas` block, and for the four modes the number was the Input Crop trim slot of the mode
   plus 110 (slots 3, 10, 11 and 14). The slots rest on the start points of the trim arrays, which were inferred from
   their spacing of `0x100`, and the relation is not known for any other mode.
-- On 2026-12-13, `vmeas` was answered as the [text commands](#text-commands) table says, 224 bytes for each of the four
-  sources, with the menu core loaded and again with three other cores (a SNES, a PlayStation and an ao486 core) loaded;
-  the headers and blocks of the four sources with the menu core, and the block of source 0 with each of the three
-  other cores, are kept in `tests/fixtures/`. In the block, little-endian: the line and frame counts as 16-bit
+- On 2026-12-13, `vmeas` was answered as the [text commands](#text-commands) table says, 224 bytes for each of the
+  four sources, with the menu core loaded and again with three other cores (a SNES, a PlayStation and an ao486 core)
+  loaded; the headers and blocks of the four sources with the menu core, and the block of source 0 with each of the
+  three other cores, are kept in `tests/fixtures/`. In the block, little-endian: the line and frame counts as 16-bit
   numbers (total pixels in a line at `0x6e`, then active pixels, front porch, sync and back porch at `0x70` to `0x76`;
   active lines at `0x78`, total lines at `0x7a`) and the pixel clock, in kHz, as a 32-bit number at `0x9c`. The active
   pixels, front porch, sync and back porch add up to the total on all four cores. The clock gives 67.500 kHz and
   60.000 Hz with the menu core (1080p), 15.746 kHz and 60.098 Hz with the SNES core, 15.732 kHz and 60.045 Hz with the
-  PlayStation core, and 7.867 kHz and 42.3 Hz with the ao486 core, which is not a believable rate there: the clock is confirmed on
-  three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the menu core (a 1080p input), and with no other core. The byte at
-  `0x18` held 113, 120, 121 and 124 with the four cores. This was seen with another serial client, not with `rt4k vmeas`.
-
+  PlayStation core, and 7.867 kHz and 42.3 Hz with the ao486 core, which is not a believable rate there: the clock is
+  confirmed on three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the
+  menu core (a 1080p input), and with no other core. The byte at `0x18` held 113, 120, 121 and 124 with the four
+  cores. This was seen with another serial client, not with `rt4k vmeas`.
 - On 2026-12-13, the word at live offset `0x1eac` read `01000000` with Auto Load DV1 On on the unit's menu; `00000000`
   after the menu turned it Off; still `00000000` after a profile was loaded while it was Off, with the menu still saying
   Off; and `01000000` after the menu turned it On again. Either arrow key toggled the row. This was seen with another
@@ -425,8 +427,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - `rt4k mode` itself: the same. The number, the footer and the overlay row were seen with another serial client, and
   the package's own command has not yet been run on the unit. A mode other than the four read is given a number and
   no name or slot.
-- `rt4k dv1` itself: the same. The word was read with another serial client on one unit and one firmware, 1.99.26, and the
-  package's own command has not yet been run on the unit. The offset was not measured on 1.99.21.
+- `rt4k dv1` itself: the same. The word was read with another serial client on one unit and one firmware, 1.99.26, and
+  the package's own command has not yet been run on the unit. The offset was not measured on 1.99.21.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
@@ -434,6 +436,10 @@ The package sends the following, but it has not been run on hardware, or only on
 - The ranges of the Input Crop trims: 2,500 presses to the right of Left Trim and Right Trim reached +2500 with no
   stop, and 2,500 presses to the left came back to +0 with no stop; the negative side was not reached, and Top and
   Bottom Trim were not walked. So there is no range to take and the sixteen trim rows are read-only.
+- The pixel clock of the `MiSTer Gen.` input mode: it gave a rate that is not believable there, so the timing
+  `rt4k vmeas` decodes for that mode is doubtful.
+- That the mode number is the trim slot plus 110 for any input mode but the four read. Only 113, 120, 121 and 124 were
+  seen, so any other number has no slot and no name.
 - The trim slots of any input mode but the four read: they are not known, and those modes have no rows.
 - The starting points of the four trim arrays, and so the slot numbers 3, 10, 11 and 14 of the four modes read: they
   were inferred from the spacing of `0x100` between the arrays, not seen. Only the offsets of the sixteen rows were
