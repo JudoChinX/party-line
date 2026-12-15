@@ -1,9 +1,9 @@
 """The complete set of commands party_line can send to the RT4K.
 
-COMMANDS is the single source of truth: the CLI's subcommands, the session's
-wire format, the README's command table and the "only these words reach the
-tty" test are all derived from it. Adding a row is the only way to add a
-command.
+COMMANDS is the only way to put a word on the wire: the session's wire format
+and the test that only these words reach the tty are derived from it, and so
+are the subcommands of the commands that are one row each. A command made of
+several rows is a function of its own that sends only rows of this table.
 """
 
 from __future__ import annotations
