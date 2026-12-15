@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from typing import Iterator
 
 import pytest
@@ -93,6 +94,14 @@ def test_only_text_commands_that_take_a_range_run_in_a_stay(rt4k: FakeRT4K, link
     """A download is not a text request, and a text row whose wire holds no offset and length would be sent as it is."""
     with pytest.raises(ValueError, match=case['name']):
         link.send_ranges(commands.BY_NAME[case['name']], case['value'], [(0, 0), (5, 5)])
+    assert rt4k.lines == []
+
+
+def test_an_escaped_brace_is_not_a_field_of_the_wire_text(rt4k: FakeRT4K, link: session.Session) -> None:
+    """`str.format` prints `{{offset}}` literally, so a wire text with it holds no offset field and is refused."""
+    escaped = dataclasses.replace(CHUNK, wire='vmeas -s {{offset}} {length}')
+    with pytest.raises(ValueError, match='offset and a length'):
+        link.send_ranges(escaped, '0', [(0, 224)])
     assert rt4k.lines == []
 
 
