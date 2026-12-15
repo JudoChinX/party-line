@@ -26,18 +26,33 @@ carried since 2026-09-28.
 - `rt4k sget` copies the unit's live settings block, 22,876 bytes, to stdout, checked against the unit's SHA-256 and
   the size its ready line gives. It is offered only on firmware 1.99.26, where it was measured; any other firmware is
   `unsupported` and nothing is sent after the probe. The unit closes it with `get done`, which the package now takes.
-- Seventeen more numbers can be set, 19 of the 21 in all: Vertical and Horizontal Bow, the two convergences, Breathing,
+- Seventeen more numbers can be set, 19 in all: Vertical and Horizontal Bow, the two convergences, Breathing,
   Bezel Brightness, Bezel Reflection, Glass Glow, Variable MPRT Gain and the Bezel Details numbers Thickness, Inner
   Border, Tube Corner, Mitre Light, Refl. Inset, the two Edge Reflects and Corner Dimming. The ranges are those of the
   unit's own menu, stepped to both ends of each row on firmware 1.99.26 only; firmware 1.99.21 uses them because its
   settings layout line is the same, which is an inference. Mitre Light and Refl. Inset take up to 250 and +188, the last
   notches on their steps; the menu's next press shows 254 and +190. A Bezel Details number cannot be set back to the
-  bezel style's default. Left Trim and Right Trim stay read-only: the menu did not stop either (2,500 presses to the
-  right reached +2500; 2,500 back came to 0), and their offsets may be right only for the input mode they were measured
-  in.
+  bezel style's default. The Input Crop trims stay read-only: the menu did not stop Left Trim or Right Trim (2,500
+  presses to the right reached +2500; 2,500 back came to 0), and Top and Bottom Trim were not walked.
 
 ### Changed
 
+- **The two Input Crop trim settings are replaced by sixteen.** `output.input_crop.left_trim` and
+  `output.input_crop.right_trim` read the stored word of one input mode, `MiSTer 240p`, whatever mode was on screen.
+  Both names are gone, and `rt4k set get left_trim` now fails: a trim is stored once for each input mode, and the
+  catalog has a read-only row for each edge of each of the four modes measured on firmware 1.99.26,
+  `output.input_crop.<mode>.<edge>_trim`, where the mode is `hdmi_1080p`, `mister_240p`, `mister_480i` or `mister_gen`
+  and the edge `top_trim`, `bottom_trim`, `left_trim` or `right_trim`. The `mister_240p` rows are at the offsets the
+  old names had. The short name `left_trim` fits four rows and is refused as ambiguous, and so are the other three
+  edges. The rows are read-only, as the trims were: no trim has a known range (the menu did not stop Left Trim or
+  Right Trim in 2,500 presses, and Top and Bottom Trim were not walked). There is no name for the mode
+  on screen; `rt4k mode` says which mode it is, and that mode's rows are the ones to read. Each offset was seen to move
+  by one notch of its trim on the unit's own menu; the starting points of the trim arrays, and so the slot numbers,
+  are inferred from their spacing, and the slots of other input modes are not known. Firmware 1.99.21 reads the rows
+  too, because its settings layout line is the same, which is an inference, not a measurement. `set list` lists
+  59 settings, 35 of them numbers.
+- The JSON `schema` stays `1`: setting names are catalog data, which can change without a new number, as
+  [docs/api.md](docs/api.md#schema-version) now says.
 - The protocol page says what the unit does with an abort frame, as measured on firmware 1.99.26: during a transfer it
   prints `get aborted` and does not echo the frame; with no transfer running it says nothing, and the next command is
   lost to a `Bad Command: ` line made of the frame's bytes up to the first NUL. The fake the tests use does the same.

@@ -35,9 +35,9 @@ def _stored(setting: catalog.Setting, raw: int) -> bytes:
     return raw.to_bytes(catalog.width(setting), 'little', signed=setting.fmt.startswith('i'))
 
 
-def test_the_catalog_has_forty_five_settings_in_a_fixed_order() -> None:
+def test_the_catalog_has_fifty_nine_settings_in_a_fixed_order() -> None:
     """The first and last rows pin the order; the count pins the data."""
-    assert len(catalog.SETTINGS) == 45
+    assert len(catalog.SETTINGS) == 59
     assert catalog.SETTINGS[0].name == 'advanced.hdmi_receiver.mister_dv1.auto_decimate'
     assert catalog.SETTINGS[-1].name == 'advanced.bfi.rolling.multi_frame_glow'
 
@@ -173,12 +173,49 @@ def test_only_the_numbers_whose_menu_was_stepped_to_both_ends_are_writable() -> 
     }
 
 
-def test_the_two_trims_are_the_numbers_that_stay_read_only() -> None:
-    """The menu did not stop either trim, so 19 of the 21 numbers can be set and these two cannot."""
-    assert len(_numbers) == 21 and len(_writable_numbers) == 19
-    assert [row.name for row in _numbers if not catalog.writable(row)] == [
-        'output.input_crop.left_trim',
-        'output.input_crop.right_trim',
+_TRIM_MODES = ('hdmi_1080p', 'mister_240p', 'mister_480i', 'mister_gen')
+_TRIM_EDGES = ('top_trim', 'bottom_trim', 'left_trim', 'right_trim')
+_TRIM_NAMES = [f'output.input_crop.{mode}.{edge}' for mode in _TRIM_MODES for edge in _TRIM_EDGES]
+
+
+def test_the_trims_are_the_numbers_that_stay_read_only() -> None:
+    """The menu did not stop a trim, so 19 of the 35 numbers can be set and the sixteen trims cannot."""
+    assert len(_numbers) == 35 and len(_writable_numbers) == 19
+    assert [row.name for row in _numbers if not catalog.writable(row)] == _TRIM_NAMES
+
+
+_trim_offsets = {
+    'hdmi_1080p': (1542, 1798, 1286, 1030),
+    'mister_240p': (1556, 1812, 1300, 1044),
+    'mister_480i': (1558, 1814, 1302, 1046),
+    'mister_gen': (1564, 1820, 1308, 1052),
+}
+
+
+def test_each_trim_row_is_at_its_measured_offset() -> None:
+    """Four i16 rows for each mode, in the menu's order, at the live offsets the menu's notches were seen to move."""
+    expected = {
+        f'output.input_crop.{mode}.{edge}': offset
+        for mode, offsets in _trim_offsets.items()
+        for edge, offset in zip(_TRIM_EDGES, offsets)
+    }
+    assert {row.name: row.offset for row in catalog.SETTINGS if '.input_crop.' in row.name} == expected
+    assert all(catalog.lookup(name).fmt == 'i16' for name in expected)
+
+
+def test_a_trim_name_of_0_3_0_is_no_longer_a_setting() -> None:
+    """The two names that read one mode's slot are gone; the error points at the full list."""
+    for name in ('output.input_crop.left_trim', 'output.input_crop.right_trim'):
+        with pytest.raises(commands.ValidationError, match='rt4k set list` shows them all'):
+            catalog.lookup(name)
+
+
+def test_a_bare_trim_name_is_ambiguous() -> None:
+    """`left_trim` fits one row for each of the four modes, and the error lists them."""
+    with pytest.raises(commands.ValidationError, match='fits more than one setting') as caught:
+        catalog.lookup('left_trim')
+    assert str(caught.value).split(': ', 1)[1].split(', ') == [
+        f'output.input_crop.{mode}.left_trim' for mode in _TRIM_MODES
     ]
 
 

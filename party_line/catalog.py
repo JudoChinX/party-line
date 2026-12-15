@@ -1,17 +1,23 @@
 """The unit's named settings and how each is stored in its live settings block.
 
-Pure data and functions, no I/O. Every row was first measured on an RT4K Pro, firmware 1.99.21. On firmware 1.99.26
-fourteen rows of the Advanced CRT Effects page (Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow,
-Horizontal Bow, Bezel Reflection, H. and V. Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and
-Encoding) were checked against the unit's own menu, which found and corrected one scale (Bezel Brightness); the other
+Pure data and functions, no I/O. Every row but the Input Crop trims was first measured on an RT4K Pro, firmware 1.99.21;
+the trims were measured on firmware 1.99.26 only. On firmware 1.99.26 fourteen rows of the Advanced CRT Effects page
+(Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow, Horizontal Bow, Bezel Reflection, H. and V.
+Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and Encoding) were checked against the unit's own menu, which found and corrected one scale (Bezel Brightness); the other
 rows were checked against a loaded profile only. On 2026-12-11, also on 1.99.26, the menu was stepped to both ends of
 seventeen numbers and the live block read at each end, which gave their ranges and corrected one base (Refl. Inset, to
 -65: a stored 1 is shown as -64); Bezel Zoom and Motion Clarity, walked the same day as controls, agreed with their
-ranges. Every number but the two trims is settable. The trims are not: the menu reached +2500 in 2,500 presses to the
-right without stopping and came back to 0 in 2,500 to the left, and the negative side was not reached; at a 1080p input
-stepping them moved another stored word than the catalog's offset, so those two rows may be right only for the input
-mode they were measured in. The ranges and the Refl. Inset base were measured on firmware 1.99.26 only; firmware
-1.99.21 has them only because its settings-block layout line is the same, which is an inference, not a measurement.
+ranges. Every number but the sixteen Input Crop trims is settable. The trims are not: the menu reached +2500 in 2,500
+presses to the right of Left Trim and Right Trim without stopping and came back to 0 in 2,500 to the left, the negative
+side was not reached, and Top and Bottom Trim were not walked, so no trim has a range. Each trim is an array of 16-bit
+numbers with one slot for each input mode. Four modes were measured on 1.99.26, one row each for Top, Bottom, Left and
+Right Trim: HDMI. 1080p (slot 3), MiSTer 240p (slot 10), MiSTer 480i (slot 11) and MiSTer Gen. (slot 14). Each row's
+offset was seen to move by one notch of its trim on the unit's own menu in that mode. The arrays start at file offsets
+0x0480 (Right), 0x0580 (Left), 0x0680 (Top) and 0x0780 (Bottom), inferred from the 0x100 between them and not seen, and
+that is what the slot numbers rest on; the slots of other input modes are not known and have no rows. A trim has no name
+for the mode on screen: the mode comes from `rt4k mode`, and its rows are the ones to read. The ranges and the Refl.
+Inset base were measured on firmware 1.99.26 only; firmware 1.99.21 has them, and the trims, only because its
+settings-block layout line is the same, which is an inference, not a measurement.
 A row's offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and
 scale are what the unit's menu shows for the stored number.
 Values are little-endian.
@@ -458,21 +464,147 @@ SETTINGS = (
         maximum=12.0,
     ),
     Setting(
-        'output.input_crop.left_trim',
-        1300,
+        'output.input_crop.hdmi_1080p.top_trim',
+        1542,
         'i16',
         desc=(
-            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim (the menu did not stop in 2,500'
-            ' presses, so there is no range; the offset may be right only for the input mode it was measured in)'
+            'Advanced -> Scaling/Cropping -> Input Crop -> Top Trim,'
+            ' for the HDMI. 1080p input mode (its range is not known)'
         ),
     ),
     Setting(
-        'output.input_crop.right_trim',
+        'output.input_crop.hdmi_1080p.bottom_trim',
+        1798,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Bottom Trim,'
+            ' for the HDMI. 1080p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.hdmi_1080p.left_trim',
+        1286,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim,'
+            ' for the HDMI. 1080p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.hdmi_1080p.right_trim',
+        1030,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim,'
+            ' for the HDMI. 1080p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_240p.top_trim',
+        1556,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Top Trim,'
+            ' for the MiSTer 240p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_240p.bottom_trim',
+        1812,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Bottom Trim,'
+            ' for the MiSTer 240p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_240p.left_trim',
+        1300,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim,'
+            ' for the MiSTer 240p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_240p.right_trim',
         1044,
         'i16',
         desc=(
-            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim (the menu did not stop in 2,500'
-            ' presses, so there is no range; the offset may be right only for the input mode it was measured in)'
+            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim,'
+            ' for the MiSTer 240p input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_480i.top_trim',
+        1558,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Top Trim,'
+            ' for the MiSTer 480i input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_480i.bottom_trim',
+        1814,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Bottom Trim,'
+            ' for the MiSTer 480i input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_480i.left_trim',
+        1302,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim,'
+            ' for the MiSTer 480i input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_480i.right_trim',
+        1046,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim,'
+            ' for the MiSTer 480i input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_gen.top_trim',
+        1564,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Top Trim,'
+            ' for the MiSTer Gen. input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_gen.bottom_trim',
+        1820,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Bottom Trim,'
+            ' for the MiSTer Gen. input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_gen.left_trim',
+        1308,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Left Trim,'
+            ' for the MiSTer Gen. input mode (its range is not known)'
+        ),
+    ),
+    Setting(
+        'output.input_crop.mister_gen.right_trim',
+        1052,
+        'i16',
+        desc=(
+            'Advanced -> Scaling/Cropping -> Input Crop -> Right Trim,'
+            ' for the MiSTer Gen. input mode (its range is not known)'
         ),
     ),
     Setting(

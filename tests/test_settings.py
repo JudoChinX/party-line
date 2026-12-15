@@ -87,7 +87,7 @@ def test_the_listing_of_a_number_has_its_range_step_and_unit() -> None:
 
 def test_the_listing_of_a_number_whose_range_is_not_known_has_no_range_and_is_read_only() -> None:
     """The trims have no range to list, and say so."""
-    entry = settings.listing().data['settings']['output.input_crop.left_trim']
+    entry = settings.listing().data['settings']['output.input_crop.mister_240p.left_trim']
     assert (entry['values'], entry['minimum'], entry['maximum'], entry['step'], entry['writable']) == (
         None,
         None,
@@ -95,7 +95,7 @@ def test_the_listing_of_a_number_whose_range_is_not_known_has_no_range_and_is_re
         None,
         False,
     )
-    line = next(line for line in settings.listing().raw if line.startswith('output.input_crop.left_trim'))
+    line = next(line for line in settings.listing().raw if line.startswith('output.input_crop.mister_240p.left_trim'))
     assert '[range not known]' in line and line.endswith('(read-only)')
 
 
@@ -146,6 +146,22 @@ def test_a_read_and_a_write_work_on_every_firmware_with_a_measured_layout(rt4k: 
     assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'PVM'}}
     result = settings.write([(BEZEL, 'classic')], 1.0)
     assert (result.ok, result.data) == (True, {'settings': {BEZEL: 'Classic'}})
+
+
+TRIMS = [row.name for row in catalog.SETTINGS if '.input_crop.' in row.name]
+
+
+@pytest.mark.parametrize('version', [row.firmware for row in firmware.LAYOUTS], ids=lambda text: text)
+def test_set_get_reads_every_trim_of_the_four_modes(rt4k: FakeRT4K, version: str) -> None:
+    """All sixteen read, on both layouts, each from its own stored word and signed."""
+    rt4k.firmware = version
+    assert len(TRIMS) == 16
+    for index, name in enumerate(TRIMS):
+        _store(rt4k, name, index - 8)
+    result = settings.read(TRIMS, 1.0)
+    assert result.ok, result.error
+    assert result.data == {'settings': {name: str(index - 8) for index, name in enumerate(TRIMS)}}
+    assert _words(rt4k) == ['struct'] + ['peek'] * 16
 
 
 _new_numbers = {
@@ -304,7 +320,7 @@ def test_a_garbled_read_back_is_verify_failed_never_an_exception(rt4k: FakeRT4K)
 _nothing_sent = {
     'an_invalid_second_value': [(BEZEL, 'PVM'), (BOW, 'abc')],
     'an_out_of_range_second_value': [(BEZEL, 'PVM'), (BOW, '13')],
-    'a_read_only_number': [(BEZEL, 'PVM'), ('left_trim', '55')],
+    'a_read_only_number': [(BEZEL, 'PVM'), ('mister_240p.left_trim', '55')],
     'an_unknown_second_name': [(BEZEL, 'PVM'), ('nonsense', '1')],
     'an_ambiguous_name': [(BEZEL, 'PVM'), ('advanced', '1')],
     'a_label_for_a_number': [(BOW, 'PVM')],
@@ -542,7 +558,11 @@ def test_a_write_when_the_unit_goes_away_is_an_io_result(rt4k: FakeRT4K) -> None
 def test_the_listing_marks_what_can_be_set() -> None:
     """A choice and a number with a known range are writable; the rest are marked read-only."""
     rows = settings.listing().data['settings']
-    assert rows[BEZEL]['writable'] and rows[BOW]['writable'] and not rows['output.input_crop.left_trim']['writable']
+    assert (
+        rows[BEZEL]['writable']
+        and rows[BOW]['writable']
+        and not rows['output.input_crop.mister_240p.left_trim']['writable']
+    )
     assert (rows[BOW]['minimum'], rows[BOW]['maximum'], rows[BOW]['step']) == (-30.0, 12.0, 1.0)
 
 
