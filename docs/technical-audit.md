@@ -443,7 +443,7 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `__init__.py` | 1 | 0 |
 | `__main__.py` | 10 | 5 |
 | `api.py` | 518 | 226 |
-| `catalog.py` | 637 | 94 |
+| `catalog.py` | 769 | 94 |
 | `cli.py` | 317 | 180 |
 | `commands.py` | 709 | 226 |
 | `firmware.py` | 173 | 54 |
@@ -453,7 +453,7 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `settings.py` | 382 | 177 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **5,109** | **2,086** |
+| **Total** | **5,241** | **2,086** |
 
 ## Verification
 
