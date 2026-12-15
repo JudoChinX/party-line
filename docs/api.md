@@ -9,13 +9,13 @@ suite's fake RT4K, and the test fails if the JSON it prints has other keys, othe
 
 The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
 recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
-`peek`. It answers `load`, `remote`, `wake`, `sget`, the writes of `set` and the capture of `shot` in the form the unit gave on
-firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on 1.99.26. `dv1`
-is answered with a `peek` of the fake's block, in which the example sets the word to 1.
-`mode` is answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open
-(and, in the tests, with the status overlay up). The file in the `get` example is invented; a real profile is 23,004
-bytes. So is the block in the `sget` example: the real one is 22,876 bytes. The `vmeas` example is the recorded block
-of an input showing 1080p, and the `mode` example reads that block with the recorded menu page up.
+`peek`. It answers `load`, `remote`, `wake`, `sget`, the writes of `set` and the capture of `shot` in the form the
+unit gave on firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on
+1.99.26. `dv1` is answered with a `peek` of the fake's block, in which the example sets the word to 1. `mode` is
+answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open (and, in the
+tests, with the status overlay up). The file in the `get` example is invented; a real profile is 23,004 bytes. So is
+the block in the `sget` example: the real one is 22,876 bytes. The `vmeas` example is the recorded block of an input
+showing 1080p, and the `mode` example reads that block with the recorded menu page up.
 
 ## Contents
 
@@ -25,6 +25,7 @@ of an input showing 1080p, and the `mode` example reads that block with the reco
 - [What `data` holds, per command](#what-data-holds-per-command)
 - [Text output](#text-output)
 - [Examples](#examples)
+- [Reading the trims of the mode on screen](#reading-the-trims-of-the-mode-on-screen)
 - [The Python API](#the-python-api)
 - [Appendix: the whole of `set list`](#appendix-the-whole-of-set-list)
 
@@ -49,7 +50,9 @@ prints the warning on stderr as `rt4k: warning: ...`, and a file's bytes are in 
 in `Result.content`, and `data` holds only `size` and `sha256`).
 
 A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
-guess. A number the package has worked out or checked (`count`, `get`'s `size`, `width`, `height`) is a JSON number. `rows` of `osd` is a list of strings.
+guess. A number the package has worked out or checked (`count`, the `size` of `get`, `sget` and `vmeas`, `width`,
+`height`, the decoded `timing` of `vmeas`, and the `number` and `slot` of `mode`) is a JSON number. `rows` of `osd` is
+a list of strings.
 
 ## Schema version
 
@@ -67,7 +70,7 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | Code | Exit | Meaning |
 |---|---|---|
 | `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
-| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send. It is found before the lock is taken or the port opened, so nothing was sent, with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
+| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent, with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
@@ -112,14 +115,15 @@ it.
 
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
 writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
-way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two
-rates to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
+way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two rates
+to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
 (`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name) and, when the screen shows one,
-`shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the capture's path,
-`-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
-`rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
-In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a
-misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written as it is.
+`shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the
+capture's path, `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on
+stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an
+error. In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`,
+so a misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written
+as it is.
 
 `-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
 `invalid_argument` before the lock or the port is touched.
@@ -316,12 +320,35 @@ $ rt4k --json set advanced.crt_effects.bezel.zoom -5
 {"schema": 1, "command": "set", "ok": false, "data": {"settings": {"advanced.crt_effects.bezel.zoom": "0"}}, "raw": ["advanced.crt_effects.bezel.zoom = 0"], "error": {"code": "verify_failed", "message": "the unit did not keep: advanced.crt_effects.bezel.zoom"}}
 ```
 
+## Reading the trims of the mode on screen
+
+There is no name for the trims of the mode on screen. A script that wants them runs `rt4k --json mode` and, when `name`
+is not `null`, reads that mode's four rows with `rt4k set get`, each named `output.input_crop.<mode>.<edge>_trim`, the
+edge being `top_trim`, `bottom_trim`, `left_trim` or `right_trim`:
+
+| `number` | `name` | `<mode>` |
+|---|---|---|
+| 113 | `HDMI. 1080p` | `hdmi_1080p` |
+| 120 | `MiSTer 240p` | `mister_240p` |
+| 121 | `MiSTer 480i` | `mister_480i` |
+| 124 | `MiSTer Gen.` | `mister_gen` |
+
+```
+rt4k --json mode          # "name": "MiSTer 240p"
+rt4k set get output.input_crop.mister_240p.top_trim output.input_crop.mister_240p.bottom_trim \
+    output.input_crop.mister_240p.left_trim output.input_crop.mister_240p.right_trim
+```
+
+`rt4k mode` is offered on firmware 1.99.26 only, so on any other firmware the rows can be read but the mode on screen
+cannot be learned through the package. Any other number, and a `name` of `null`, has no trim rows: the slots of other input modes were not measured. The four
+above were each measured on one unit, on firmware 1.99.26, and the rows are read-only.
+
 ## The Python API
 
 The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.mode`,
-`api.vmeas`, `settings.dv1`, `settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take the port lock,
-find the unit, do their work and give both back, however it ends. `settings.listing()` does not touch the unit or take the lock, and
-`api.save` returns nothing.
+`api.vmeas`, `settings.dv1`, `settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take
+the port lock, find the unit, do their work and give both back, however it ends. `settings.listing()` does not touch
+the unit or take the lock, and `api.save` returns nothing.
 
 | Call | What it does |
 |---|---|
@@ -339,11 +366,12 @@ find the unit, do their work and give both back, however it ends. `settings.list
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
 
-**The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit that is silent, babbles,
-is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an unknown command name, or
-an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`, `vmeas-info`, `vmeas-chunk`), given to `api.run` is a programmer's
-mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through,
-after the port is closed, the lock released and, in a transfer, the unit told to stop.
+**The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit
+that is silent, babbles, is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an
+unknown command name, or an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`, `vmeas-info`,
+`vmeas-chunk`), given to `api.run` is a programmer's mistake that argv and the unit cannot cause, and raises
+`KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through, after the port is closed, the lock released and, in a
+transfer, the unit told to stop.
 
 `Result.content` holds the bytes of a download; `Result.warning` the text the command line prints on stderr.
 
