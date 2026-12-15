@@ -35,6 +35,7 @@ SUBCOMMANDS = {
     'stat',
     'get',
     'sget',
+    'dv1',
     'struct',
     'remote',
     'load',
@@ -1009,3 +1010,27 @@ def test_mode_prints_the_mode_and_what_the_screen_shows(rt4k: FakeRT4K, capsys: 
     rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-acked-1M')
     assert cli.main(['mode']) == 0
     assert capsys.readouterr().out == ''
+
+
+def test_dv1_prints_on_or_off(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The state is the only line printed, and the JSON has it with the line the package made."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block[0x1EAC] = 1
+    assert cli.main(['dv1']) == 0
+    assert capsys.readouterr().out == 'On\n'
+    assert cli.main(['--json', 'dv1']) == 0
+    sent = json.loads(capsys.readouterr().out)
+    assert (sent['data'], sent['raw']) == ({'enabled': True, 'state': 'On'}, ['Auto Load DV1: On'])
+    rt4k.block[0x1EAC] = 0
+    assert cli.main(['dv1']) == 0
+    assert capsys.readouterr().out == 'Off\n'
+
+
+def test_dv1_on_unmeasured_firmware_exits_2(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """Firmware 1.99.21 is `unsupported`: the error names it, and nothing but the probe was sent."""
+    assert cli.main(['dv1']) == 2
+    seen = capsys.readouterr()
+    assert seen.out == '' and seen.err.startswith('rt4k: unsupported: ') and '1.99.21' in seen.err
+    assert [line for line in rt4k.lines if not line.startswith('baud')] == ['ver']
+    assert 'baud 1000000' not in rt4k.lines
+    assert rt4k.frames == []

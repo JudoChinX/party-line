@@ -262,6 +262,13 @@ other the setting commands answer `unsupported` and send nothing but the connect
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.
 
+Auto Load DV1 is a 32-bit little-endian word at live offset `0x1eac` (file offset `0x1f2c`): 1 when the setting is On and
+0 when it is Off. `rt4k dv1` reads it with `struct` and one `peek 0x1eac 4`, only on firmware 1.99.26 and only on a
+layout the package has measured, and answers `protocol` for any other word or for a row of another offset or length. It
+is not a row of the catalog, so no name reaches it and `rt4k set` cannot write it. Loading a profile did not
+change it. This was measured on 1.99.26 by moving the setting on the unit's own
+menu; see [Seen on 1.99.26](#seen-on-19926).
+
 The Input Crop trims are four arrays of 16-bit little-endian numbers, one slot for each input mode: Right, Left, Top
 and Bottom Trim, starting at file offsets `0x0480`, `0x0580`, `0x0680` and `0x0780` (the live block is the file less
 `0x80`). The starting points are inferred from the `0x100` between the arrays; they were not seen. The catalog has a
@@ -399,6 +406,11 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the menu core (a 1080p input), and with no other core. The byte at
   `0x18` held 113, 120, 121 and 124 with the four cores. This was seen with another serial client, not with `rt4k vmeas`.
 
+- On 2026-12-13, the word at live offset `0x1eac` read `01000000` with Auto Load DV1 On on the unit's menu; `00000000`
+  after the menu turned it Off; still `00000000` after a profile was loaded while it was Off, with the menu still saying
+  Off; and `01000000` after the menu turned it On again. Either arrow key toggled the row. This was seen with another
+  serial client, not with `rt4k dv1`, and only on firmware 1.99.26.
+
 ## Not confirmed
 
 The package sends the following, but it has not been run on hardware, or only on firmware older than 1.99.26:
@@ -413,6 +425,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - `rt4k mode` itself: the same. The number, the footer and the overlay row were seen with another serial client, and
   the package's own command has not yet been run on the unit. A mode other than the four read is given a number and
   no name or slot.
+- `rt4k dv1` itself: the same. The word was read with another serial client on one unit and one firmware, 1.99.26, and the
+  package's own command has not yet been run on the unit. The offset was not measured on 1.99.21.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they

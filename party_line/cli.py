@@ -14,6 +14,10 @@ from party_line import settings
 from party_line import shot
 from party_line import watch
 
+DV1_HELP = (
+    "The unit's Auto Load DV1 setting, On or Off, read from its live settings. It only reads. Offered only on "
+    'firmware it was measured on.'
+)
 EXIT_CODES = {
     api.BUSY: 2,
     api.INVALID_ARGUMENT: 2,
@@ -109,8 +113,12 @@ def _finish(args: argparse.Namespace) -> int:
 
 
 def _lines(result: api.Result) -> list[str]:
-    """What a plain command prints: the rows of the screen for `osd`, what `mode` found, else the reply's lines."""
-    own = {'mode': lambda: _mode_lines(result.data), 'osd': lambda: result.data['rows']}
+    """What a plain command prints: `dv1`'s state, the rows of the screen for `osd`, what `mode` found, else the reply."""
+    own = {
+        'dv1': lambda: [result.data['state']],
+        'mode': lambda: _mode_lines(result.data),
+        'osd': lambda: result.data['rows'],
+    }
     return own[result.command]() if result.command in own else result.raw
 
 
@@ -125,6 +133,7 @@ def _plain(args: argparse.Namespace) -> api.Result:
     """Run a command that is neither `set` nor a part of a screenshot."""
     value = getattr(args, 'value', None)
     own = {
+        'dv1': lambda: settings.dv1(api.LOCK_WAIT_S),
         'mode': lambda: api.mode(api.LOCK_WAIT_S),
         'status': lambda: api.status(api.LOCK_WAIT_S),
         'vmeas': lambda: api.vmeas(args.source, api.LOCK_WAIT_S),
@@ -272,6 +281,7 @@ def build_parser() -> argparse.ArgumentParser:
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
     subparsers.add_parser('mode', help=MODE_HELP, description=MODE_HELP)
+    subparsers.add_parser('dv1', help=DV1_HELP, description=DV1_HELP)
     sub = subparsers.add_parser('shot', help=SHOT_HELP, description=SHOT_HELP)
     sub.add_argument('source', choices=['input', 'output'], help='the picture to capture')
     sub.add_argument('-o', '--output', metavar='FILE', help='fetch the picture and write it here')

@@ -2,9 +2,10 @@
 
 Pure functions and constants, no I/O: version parsing, the minimum versions
 for the features that need one, the firmware the settings layout was
-measured on, and the firmware that `sget`, `vmeas` and `mode` were measured
-on. `MEASURED_READS` lists those versions exactly; a version that is not in
-it (a later patch release, a fourth part, a garbled text) is not offered them.
+measured on, and the firmware that `sget`, `vmeas`, `mode` and `dv1` were
+measured on. `MEASURED_READS` lists those versions exactly; a version that is
+not in it (a later patch release, a fourth part, a garbled text) is not
+offered them.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
 1.99.26 only, where the block is 224 bytes. Its pixel clock field was

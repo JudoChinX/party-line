@@ -10,7 +10,8 @@ suite's fake RT4K, and the test fails if the JSON it prints has other keys, othe
 The fake answers the text commands with replies recorded from an RT4K Pro on firmware 1.99.21 where there is a
 recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, `osd`, `snap` (the status form) and
 `peek`. It answers `load`, `remote`, `wake`, `sget`, the writes of `set` and the capture of `shot` in the form the unit gave on
-firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on 1.99.26.
+firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on 1.99.26. `dv1`
+is answered with a `peek` of the fake's block, in which the example sets the word to 1.
 `mode` is answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open
 (and, in the tests, with the status overlay up). The file in the `get` example is invented; a real profile is 23,004
 bytes. So is the block in the `sget` example: the real one is 22,876 bytes. The `vmeas` example is the recorded block
@@ -39,7 +40,7 @@ of an input showing 1080p, and the `mode` example reads that block with the reco
 | `command` | string | The command's name as the command line spells it: `ver`, `get`, `shot`, `status`, and for `set` one of `set list`, `set get` or `set`. |
 | `ok` | boolean | True only if the command did what it says. |
 | `data` | object | The reply parsed into fields. Its keys and their types are fixed for each command; see below. A failed result may carry what is known (the fields of a refusal, the settings a stopped write left, the path of a capture). |
-| `raw` | list of strings | What the unit said, a line each, with its `[COM] ` or `[MCU] ` prefix and trailing spaces removed. For a download it holds the unit's ready line, for a file read nothing, and for `shot` the path of the capture, and for `set list`, `set get` and `set` the package's own lines (`name = value`, or one line a setting for `set list`). For `mode` it holds the `vmeas` header line, the `osd` ready line and, only when one was found, the row of the screen the shown text came from, which the package decoded from the screen and the unit did not say as a line. |
+| `raw` | list of strings | What the unit said, a line each, with its `[COM] ` or `[MCU] ` prefix and trailing spaces removed. For a download it holds the unit's ready line, for a file read nothing, and for `shot` the path of the capture, and for `set list`, `set get`, `set` and `dv1` the package's own lines (`name = value`, or one line a setting for `set list`, or `Auto Load DV1: On` for `dv1`). For `mode` it holds the `vmeas` header line, the `osd` ready line and, only when one was found, the row of the screen the shown text came from, which the package decoded from the screen and the unit did not say as a line. |
 | `error` | null or object | `null` on success; else `{"code": ..., "message": ...}`, one of the codes below and a sentence for a person. |
 
 The keys come in this order. A `Result` also has `warning` (something that did not fail the command, such as a
@@ -70,9 +71,9 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1. |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
-| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, `vmeas` and `mode`, a firmware they were not measured on; or, for `set`, its settings layout is not one the package has measured. |
+| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
 Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
@@ -98,6 +99,7 @@ it.
 | `sget` | `size`: a number of bytes; `ver`: the layout version the unit's ready line gave, as text; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw). |
 | `vmeas` | `size`: the block's size in bytes, a number (224 on firmware 1.99.26); `src`, `live`, `ver` and `addr`: the unit's header, as text; `sha256`: the hex digest of the block; `raw_base64`: the block, base64; `timing`: an object, or `null`. `timing` is decoded only for the layout measured on firmware 1.99.26 (a block of 224 bytes, `ver` `109`): `htotal`, `hactive`, `hfront`, `hsync`, `hback`, `vactive`, `vtotal`, `pixel_clock_khz` (numbers), and `hfreq_khz` and `vfreq_hz` (the rates the clock gives, or `null` when the count they divide by is 0, as on a source with nothing on it). The clock was confirmed on three input modes and is doubtful on the `MiSTer Gen.` mode. `raw` is the header line. |
 | `mode` | `number`: the input mode number, a number, or `null` where the layout of the `vmeas` block is not known; it is byte `0x18` of the block `vmeas` reads for source 0, so it is there with the menu closed. `slot` and `name`: the trim slot and the name of the mode, a number and text, only for the four numbers measured on firmware 1.99.26 (113 `HDMI. 1080p` slot 3, 120 `MiSTer 240p` slot 10, 121 `MiSTer 480i` slot 11, 124 `MiSTer Gen.` slot 14), else `null`: the number was the slot plus 110 on those four modes, which is not a rule for any other, and the slots rest on array start points inferred from the spacing of the offsets at which the unit's Input Crop trims were seen to change. `shown`: the text the unit shows, text, `null` with no menu page and no status overlay on screen: what follows `Mode:` in the footer of a menu page (`HDMI. 1080p`, or `MiSTer 240p (SNES)` with a core loaded) or what follows `Detected Mode:` on the first page of the status overlay (`HDMI. 1080p (113)`), kept whole. The rows are looked at from the bottom and the first that is one of the two is taken, so a screen that holds both gives the one nearest the bottom. If `number` and `shown` disagree both are given as read and the command succeeds: the number is live and the text is what the unit drew. `raw` is the `vmeas` header line, the `osd` ready line and the row `shown` came from. A screen that cannot be read, or whose ready line gives no usable layout of rows (a closed menu still has its rows), fails the whole command, with the code of that failure (`protocol` for the layout), and has no `data`. |
+| `dv1` | `enabled`: a boolean; `state`: `On` or `Off`. The unit's `peek` row holds the word, 1 for On and 0 for Off; any other word is a `protocol` failure. `raw` is the one line `Auto Load DV1: On` or `Auto Load DV1: Off`, which the package makes, as `set` makes its `name = value` lines. |
 | `remote` | `key`: the button the unit says it pressed. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
@@ -113,7 +115,7 @@ writes the file's bytes to stdout (or to the file `-o` names, printing nothing),
 way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two
 rates to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
 (`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name) and, when the screen shows one,
-`shown: <text>` on a second line, nothing at all when it has neither, and `shot` prints the capture's path,
+`shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the capture's path,
 `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on stderr,
 `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an error.
 In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`, so a
@@ -203,6 +205,13 @@ The `mode` example is of the same input with a menu page up, so that every field
 ```
 $ rt4k --json mode
 {"schema": 1, "command": "mode", "ok": true, "data": {"number": 113, "slot": 3, "name": "HDMI. 1080p", "shown": "HDMI. 1080p"}, "raw": ["vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109", "osd ready rows=32 stride=64 width=40 cells=2048 nonce=0x6942", "v1.99.26, Mode: HDMI. 1080p"], "error": null}
+```
+
+The `dv1` example is of a unit whose Auto Load DV1 setting is On; the word is 1 in the fake's block.
+
+```
+$ rt4k --json dv1
+{"schema": 1, "command": "dv1", "ok": true, "data": {"enabled": true, "state": "On"}, "raw": ["Auto Load DV1: On"], "error": null}
 ```
 
 `set list` prints about 25 KB on one line, so it is [at the end of this page](#appendix-the-whole-of-set-list). A

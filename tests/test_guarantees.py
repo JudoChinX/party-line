@@ -151,6 +151,7 @@ _driven = {
     'stat': [MENU],
     'get': [MENU],
     'sget': [],
+    'dv1': [],
     'struct': [],
     'remote': ['menu'],
     'load': ['DV1/MENU.rt4'],
