@@ -10,6 +10,11 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k dv1` reads the unit's Auto Load DV1 setting, `On` or `Off`, from the live settings block: a 32-bit word at
+  offset `0x1eac`, 1 for On and 0 for Off, which the unit's menu agreed with on firmware 1.99.26, and which loading a
+  profile did not reset. It only reads; there is no way to change the setting through it. It is offered only on firmware
+  1.99.26, where it was measured, and on a settings layout the package knows; any other firmware is `unsupported` and
+  nothing but the probe is sent. A word that is neither 0 nor 1 is a `protocol` failure.
 - `rt4k mode` reads the input mode the unit measures: its number, a byte of the `vmeas` block, so that it works with
   the menu closed, and, for the four numbers measured on firmware 1.99.26 (113, 120, 121 and 124), the mode's name and
   its Input Crop trim slot (3, 10, 11 and 14). Any other number has no name and no slot. It also gives, as a separate

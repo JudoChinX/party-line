@@ -66,6 +66,12 @@ def _measured(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     rt4k.firmware = '1.99.26'
 
 
+def _dv1_on(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
+    """A unit on the firmware Auto Load DV1 was measured on, with the setting On."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block[0x1EAC] = 1
+
+
 def _menu_open(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     """A unit on the firmware `mode` was measured on, with a menu page on its screen."""
     rt4k.firmware = '1.99.26'
@@ -120,6 +126,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('stat /profile/DV1/MENU.rt4', None): _plain,
     ('get /profile/DV1/MENU.rt4', None): _file,
     ('sget', None): _block,
+    ('dv1', None): _dv1_on,
     ('vmeas', None): _measured,
     ('mode', None): _menu_open,
     ('set list', None): _plain,
@@ -457,6 +464,7 @@ def test_the_readmes_commands_are_the_command_lines() -> None:
 def test_nothing_is_marked_experimental() -> None:
     """Every command has been run on hardware, so no help text, document or table row says otherwise."""
     helps = [command.help for command in commands.COMMANDS if not command.internal] + [
+        cli.DV1_HELP,
         cli.MODE_HELP,
         cli.SET_HELP,
         cli.SHOT_HELP,
