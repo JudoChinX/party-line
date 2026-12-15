@@ -3,6 +3,8 @@
 Writing pokes the unit's memory, so the settings are only touched on a firmware whose block layout has been
 measured: before anything is read or written the unit's `struct` reply must equal a known layout's, exactly.
 Every name and value is resolved and encoded before the port is opened.
+
+Auto Load DV1 is read, never written, by `dv1()`: one word of the same block, on the one firmware it was measured on.
 """
 
 from __future__ import annotations
@@ -18,12 +20,17 @@ from party_line import port
 from party_line import session
 
 APPLY_REPLY_S = 2.0
+DV1 = 'dv1'
 LIST = 'set list'
 READ = 'set get'
 WRITE = 'set'
 
 _ACKNOWLEDGED = re.compile(r'poke ok ([0-9]{1,9})(?=\s) @ ([0-9]{1,9})(?=\s|$)')
 _NOT_A_VALUE = 'unreadable'
+# Auto Load DV1 is a 32-bit little-endian word of the live block, 1 for On and 0 for Off, measured on firmware 1.99.26.
+# It is a row of its own, not of `catalog.SETTINGS`, so that no name reaches it and `set` cannot write it.
+_DV1_ROW = catalog.Setting('advanced.hdmi_receiver.mister_dv1.auto_load', 0x1EAC, 'i32')
+_DV1_STATES = {b'\x01\x00\x00\x00': 'On', b'\x00\x00\x00\x00': 'Off'}
 
 
 class _Unacknowledged(session.SessionError):
@@ -308,6 +315,38 @@ def listing() -> api.Result:
         only = '' if catalog.writable(row) else '  (read-only)'
         raw.append(f'{row.name}  [{what}]  {row.desc}{only}')
     return api.Result(LIST, True, {'settings': data}, raw)
+
+
+def dv1(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Read the unit's Auto Load DV1 setting, On or Off, from the live settings block.
+
+    Only on firmware the read was measured on (`firmware.MEASURED_READS`) and a settings layout that is known: the
+    firmware is checked before anything but the connect probe is sent, then `struct`, then one `peek` of the four
+    bytes at offset 0x1eac. Nothing is written, and the menu is not driven.
+
+    Args:
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        A Result whose `data` is {'enabled': bool, 'state': 'On' or 'Off'} and whose `raw` is the line `Auto Load
+        DV1: On` or `Auto Load DV1: Off`, which the package makes. A firmware or layout that is not known is
+        `unsupported`; a `peek` that is not those four bytes at that offset, or a word that is neither 0 nor 1, is
+        `protocol`.
+    """
+
+    def act(link: session.Session) -> api.Result:
+        api.check_measured(link, DV1)
+        layout = _layout(link)
+        if layout is None:
+            return _unsupported(DV1, link)
+        _checked([_DV1_ROW], layout)
+        stored = _peek(link, _DV1_ROW)
+        state = _DV1_STATES.get(stored) if stored is not None else None
+        if state is None:
+            raise session.SessionError(f'the unit did not give a stored 0 or 1 for Auto Load DV1: {stored!r}')
+        return api.Result(DV1, True, {'enabled': state == 'On', 'state': state}, [f'Auto Load DV1: {state}'])
+
+    return api.with_session(DV1, wait_s, act)
 
 
 def read(names: list[str], wait_s: float = api.LOCK_WAIT_S) -> api.Result:

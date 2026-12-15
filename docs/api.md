@@ -310,7 +310,7 @@ $ rt4k --json set advanced.crt_effects.bezel.zoom -5
 ## The Python API
 
 The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.mode`,
-`api.vmeas`, `settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take the port lock,
+`api.vmeas`, `settings.dv1`, `settings.read`, `settings.write`, `shot.take`, `shot.get`) each return a `Result`, take the port lock,
 find the unit, do their work and give both back, however it ends. `settings.listing()` does not touch the unit or take the lock, and
 `api.save` returns nothing.
 
@@ -320,6 +320,7 @@ find the unit, do their work and give both back, however it ends. `settings.list
 | `api.status(wait_s=90.0)` | `ver`, `profile`, `input` and `output` in one conversation. |
 | `api.mode(wait_s=90.0)` | `mode`. |
 | `api.vmeas(source='0', wait_s=90.0)` | `vmeas`: `source` is `'0'`, `'1'`, `'2'` or `'3'`. |
+| `settings.dv1(wait_s=90.0)` | `dv1`. |
 | `settings.listing()` | `set list`; it does not touch the unit. |
 | `settings.read(names, wait_s=90.0)` | `set get`. |
 | `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |

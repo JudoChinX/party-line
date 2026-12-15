@@ -634,3 +634,104 @@ def test_the_listing_of_a_read_only_number_shows_only_what_the_description_state
     assert '[range not known, maximum 200 %]' in lines['x.capped']
     assert '[range not known, step 2 px]' in lines['x.stepped']
     assert '-1 to' not in ''.join(rows.raw) and '254' not in ''.join(rows.raw)
+
+
+def _measured(rt4k: FakeRT4K, stored: str) -> None:
+    """A unit on the firmware Auto Load DV1 was measured on, with this stored at the word the setting lives in."""
+    rt4k.firmware = '1.99.26'
+    rt4k.block[0x1EAC : 0x1EAC + 4] = bytes.fromhex(stored)
+
+
+def test_dv1_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver(rt4k: FakeRT4K) -> None:
+    """Firmware 1.99.21 is refused after the probe: no `struct`, no `baud 1000000` and no frame."""
+    result = settings.dv1(1.0)
+    assert (result.ok, _code(result)) == (False, 'unsupported')
+    assert '1.99.21' in (result.error or {})['message']
+    assert [line for line in rt4k.lines if not line.startswith('baud')] == ['ver']
+    assert 'baud 1000000' not in rt4k.lines
+    assert rt4k.frames == []
+    assert port.lock_holder() is None
+
+
+_dv1_states = {'on': ('01000000', True, 'On'), 'off': ('00000000', False, 'Off')}
+
+
+@pytest.mark.parametrize('case', _dv1_states.values(), ids=list(_dv1_states))
+def test_dv1_reads_on_and_off(rt4k: FakeRT4K, case: tuple[str, bool, str]) -> None:
+    """The word at 0x1eac is read with `struct` and one `peek` of four bytes, and nothing else is sent."""
+    stored, enabled, state = case
+    _measured(rt4k, stored)
+    result = settings.dv1(1.0)
+    assert (result.ok, result.error) == (True, None)
+    assert (result.command, result.data, result.raw) == (
+        'dv1',
+        {'enabled': enabled, 'state': state},
+        [f'Auto Load DV1: {state}'],
+    )
+    assert _words(rt4k) == ['struct', 'peek'] and 'peek 0x1eac 4' in rt4k.lines
+    assert port.lock_holder() is None
+
+
+@pytest.mark.parametrize('stored', ['02000000', '01000001', 'ffffffff'], ids=lambda text: text)
+def test_dv1_of_a_value_other_than_0_or_1_is_a_protocol_error(rt4k: FakeRT4K, stored: str) -> None:
+    """Only 0 and 1 are a state; any other stored word is never guessed at."""
+    _measured(rt4k, stored)
+    result = settings.dv1(1.0)
+    assert (result.ok, _code(result), result.data) == (False, 'protocol', {})
+
+
+_dv1_peeks = {
+    'another_offset': ['[COM] peek 01EB0 01000000'],
+    'fewer_bytes': ['[COM] peek 01EAC 0100'],
+    'more_bytes': ['[COM] peek 01EAC 0100000000'],
+}
+
+
+@pytest.mark.parametrize('lines', _dv1_peeks.values(), ids=list(_dv1_peeks))
+def test_dv1_whose_peek_answers_another_offset_or_length_is_a_protocol_error(rt4k: FakeRT4K, lines: list[str]) -> None:
+    """A row for another offset or of another length is not the setting, though the bytes look like On."""
+    _measured(rt4k, '01000000')
+    rt4k.replies['peek 0x1eac 4'] = lines
+    result = settings.dv1(1.0)
+    assert (result.ok, _code(result), result.data) == (False, 'protocol', {})
+
+
+def test_dv1_that_the_unit_refuses_is_refused_and_one_that_is_silent_is_no_reply(rt4k: FakeRT4K) -> None:
+    """`Bad Command` to the `struct` or to the `peek` is `refused`; silence is `no_reply`."""
+    _measured(rt4k, '01000000')
+    for word, line in (('struct', 'struct'), ('peek', 'peek 0x1eac 4')):
+        kept = rt4k.replies.get(line)
+        rt4k.replies[line] = [f'[COM] Bad Command: {word}']
+        assert _code(settings.dv1(1.0)) == 'refused'
+        rt4k.replies[line] = []
+        assert _code(settings.dv1(1.0)) == 'no_reply'
+        rt4k.replies.pop(line)
+        if kept is not None:
+            rt4k.replies[line] = kept
+    assert _code(settings.dv1(1.0)) is None
+
+
+def test_dv1_on_an_unknown_layout_sends_no_peek(rt4k: FakeRT4K) -> None:
+    """A `struct` line that moved is `unsupported`, with only `struct` sent after the probe."""
+    _measured(rt4k, '01000000')
+    rt4k.replies['struct'] = [STRUCT_MOVED]
+    result = settings.dv1(1.0)
+    assert (result.ok, _code(result)) == (False, 'unsupported')
+    assert _words(rt4k) == ['struct']
+
+
+def test_dv1_offset_is_below_every_layouts_poke_limit() -> None:
+    """The word lies wholly below the first offset a poke may not reach, in every layout the package knows."""
+    assert all(0x1EAC + 4 <= row.poke_limit for row in firmware.LAYOUTS)
+
+
+def test_dv1_past_the_layouts_poke_limit_is_refused_before_it_is_read(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The limit is checked against the layout that matched, as a read of a named setting does."""
+    _measured(rt4k, '01000000')
+    short = firmware.Layout('1.99.26', STRUCT[len('[COM] ') :], 22876, 100)
+    monkeypatch.setattr(firmware, 'LAYOUTS', (short,))
+    result = settings.dv1(1.0)
+    assert (result.ok, _code(result)) == (False, 'invalid_argument')
+    assert _words(rt4k) == ['struct']
