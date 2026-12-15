@@ -333,8 +333,8 @@ def mode(wait_s: float = LOCK_WAIT_S) -> Result:
     Only on firmware the read was measured on (`firmware.MEASURED_READS`); any other is `unsupported`, and nothing is
     sent after the connect probe. The number is a byte of the unit's measurement of the input in use, read as
     `vmeas` reads it, so the menu need not be open; no key is sent and the menu is never opened. The screen is read
-    after it, as `osd` reads it, for the text a menu page or the first page of the status overlay shows, which is `None` when neither is
-    up.
+    after it, as `osd` reads it, for the text a menu page or the first page of the status overlay shows, which is
+    `None` when neither is up.
 
     Args:
         wait_s: How long to wait for another tool to finish with the port.

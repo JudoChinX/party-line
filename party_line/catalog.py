@@ -3,8 +3,9 @@
 Pure data and functions, no I/O. Every row but the Input Crop trims was first measured on an RT4K Pro, firmware 1.99.21;
 the trims were measured on firmware 1.99.26 only. On firmware 1.99.26 fourteen rows of the Advanced CRT Effects page
 (Tube Shape, Bezel Style, Glass Glow, Glow Blur, Vertical Bow, Horizontal Bow, Bezel Reflection, H. and V.
-Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and Encoding) were checked against the unit's own menu, which found and corrected one scale (Bezel Brightness); the other
-rows were checked against a loaded profile only. On 2026-12-11, also on 1.99.26, the menu was stepped to both ends of
+Convergence, Breathing, Bezel Brightness, Bezel Size, Bezel Zoom and Encoding) were checked against the unit's own
+menu, which found and corrected one scale (Bezel Brightness); the other rows were checked against a loaded profile
+only. On 2026-12-11, also on 1.99.26, the menu was stepped to both ends of
 seventeen numbers and the live block read at each end, which gave their ranges and corrected one base (Refl. Inset, to
 -65: a stored 1 is shown as -64); Bezel Zoom and Motion Clarity, walked the same day as controls, agreed with their
 ranges. Every number but the sixteen Input Crop trims is settable. The trims are not: the menu reached +2500 in 2,500
