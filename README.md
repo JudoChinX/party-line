@@ -111,10 +111,13 @@ menu of an RT4K Pro on firmware 1.99.26 was stepped to both ends of each. The ot
 marked read-only: the Input Crop trims, `output.input_crop.<mode>.<edge>_trim`, for each of the four input modes
 measured on 1.99.26 (`hdmi_1080p`, `mister_240p`, `mister_480i` and `mister_gen`) and each edge (`top_trim`,
 `bottom_trim`, `left_trim` and `right_trim`). A trim is stored once for each input mode, so each row is one mode's;
-there is no name for the mode on screen, and a script that wants the trims of the mode on screen runs `rt4k mode` and
-reads that mode's rows. The menu did not stop Left Trim or Right Trim (2,500 presses to the right reached +2500, and
-2,500 back to the left came to 0; the negative side was not reached) and Top and Bottom Trim were not walked, so no trim
-has a range. The short name `left_trim` fits four rows and is refused as ambiguous. The ranges were measured on firmware
+there is no name for the mode on screen, and a script that wants the trims of the mode on screen runs `rt4k mode`,
+takes the mode's name and reads that mode's four rows with `rt4k set get` (the four modes and their rows are in
+[docs/api.md](docs/api.md#reading-the-trims-of-the-mode-on-screen); any other mode has no rows). `rt4k mode` is offered
+on firmware 1.99.26 only, so on any other firmware the rows can be read but the mode on screen cannot be learned
+through the package. The menu did not stop Left Trim or Right Trim (2,500 presses to the right reached +2500, and 2,500
+back to the left came to 0; the negative side was not reached) and Top and Bottom Trim were not walked, so no trim has
+a range. The short name `left_trim` fits four rows and is refused as ambiguous. The ranges were measured on firmware
 1.99.26 only; firmware 1.99.21 uses them, and reads the trims, because its settings layout line is the same, which is an
 inference, not a measurement. Every value is checked before anything is sent, and every write is read back; one that the
 unit did not keep is `verify_failed`.
