@@ -7,8 +7,8 @@ what the `party_line` package sends and expects, and says for each part how much
 [Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
 [Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas` and
 the `osd` planes of a menu page and of the status overlay, which are in `tests/fixtures/` too (see
-[below](#seen-on-19926)). None of the four reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`) has been run through
-the package on the unit; their replies were seen with another serial client.
+[below](#seen-on-19926)). The four reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`) were measured with
+another serial client and then run through the package on the unit, which gave the same replies.
 
 ## Contents
 
@@ -390,7 +390,7 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 - On 2026-12-13, `sget -a` was answered `sget ready size=22876 ver=109 nonce=0x...`, then 22,876 bytes in frames of
   2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames
   was answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
-  another client, not with `rt4k sget`.
+  another client; `rt4k sget` was run later (the last item of this list).
 - On 2026-12-13, with a menu page open and with the status overlay up, `osd -a` held the footer and the `Detected Mode:`
   row described under [Acknowledged transfers](#acknowledged-transfers). The mode number the overlay printed, 113, was
   the byte at `0x18` of the `vmeas` block, and for the four modes the number was the Input Crop trim slot of the mode
@@ -407,11 +407,21 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   PlayStation core, and 7.867 kHz and 42.3 Hz with the ao486 core, which is not a believable rate there: the clock is
   confirmed on three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the
   menu core (a 1080p input), and with no other core. The byte at `0x18` held 113, 120, 121 and 124 with the four
-  cores. This was seen with another serial client, not with `rt4k vmeas`.
+  cores. This was seen with another serial client; `rt4k vmeas` was run later (the last item of this list).
 - On 2026-12-13, the word at live offset `0x1eac` read `01000000` with Auto Load DV1 On on the unit's menu; `00000000`
   after the menu turned it Off; still `00000000` after a profile was loaded while it was Off, with the menu still saying
   Off; and `01000000` after the menu turned it On again. Either arrow key toggled the row. This was seen with another
-  serial client, not with `rt4k dv1`, and only on firmware 1.99.26.
+  serial client, and only on firmware 1.99.26; `rt4k dv1` was run later (the last item of this list).
+- On 2026-12-17, with the package installed on the MiSTer: `rt4k sget` gave 22,876 bytes, equal in their first
+  22,496 to the block another serial client read next (nine bytes differed, all after that, where the unit keeps
+  updating the block). `rt4k vmeas` and `rt4k vmeas --source 3` gave the same header line and the same 224 bytes
+  as that client read at 1,000,000 baud, with the menu core and with the SNES core loaded: timing 2200, 1920, 88,
+  44, 148, 1080, 1125 and 148,500 kHz, and 2728, 2528, 1, 184, 15, 254, 262 and 42,955 kHz; source 3 all zero.
+  `rt4k mode` gave 113, slot 3, `HDMI. 1080p` and 120, slot 10, `MiSTer 240p`, with `shown` null while the menu
+  was closed, the footer's text with a menu page open (`HDMI. 1080p`, `MiSTer 240p (SNES)`) and the overlay's
+  with the status overlay up (`HDMI. 1080p (113)`, `MiSTer 240p (SNES) (120)`). `rt4k dv1` gave On, then Off
+  after the setting was turned off, then On again. `rt4k set get` read the four trims of each of the two modes as
+  the unit's Scaling/Cropping page showed them: 0 on all four, and -21, -9, -103 and -57.
 
 ## Not confirmed
 
@@ -420,15 +430,14 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - The remote keys other than `menu`, `down` and `pwr`.
-- `rt4k sget` itself: its bytes and closing line were seen with another client, and the package's own command has not
-  yet been run on the unit.
-- `rt4k vmeas` itself: the same. Nothing about it was measured on any firmware but 1.99.26, and a block of more than
-  256 bytes, which the package reads in requests of 256 bytes, was never seen.
-- `rt4k mode` itself: the same. The number, the footer and the overlay row were seen with another serial client, and
-  the package's own command has not yet been run on the unit. A mode other than the four read is given a number and
+- `rt4k vmeas` on any firmware but 1.99.26, where nothing about it was measured; a block of more than 256 bytes,
+  which the package reads in requests of 256 bytes and which was never seen; and `rt4k vmeas --source 1` and `2`,
+  whose replies were seen only with another serial client.
+- `rt4k mode`, `rt4k vmeas` and the trim rows through the package on the `MiSTer 480i` and `MiSTer Gen.` input modes:
+  the package was run on the unit with the other two modes only. A mode other than the four read is given a number and
   no name or slot.
-- `rt4k dv1` itself: the same. The word was read with another serial client on one unit and one firmware, 1.99.26, and
-  the package's own command has not yet been run on the unit. The offset was not measured on 1.99.21.
+- `rt4k dv1` on any firmware but 1.99.26: the word was read on one unit and one firmware, and the offset was not
+  measured on 1.99.21.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
