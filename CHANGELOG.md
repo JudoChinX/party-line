@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-17
+
 ### Added
 
 - `rt4k dv1` reads the unit's Auto Load DV1 setting, `On` or `Off`, from the live settings block: a 32-bit word at
