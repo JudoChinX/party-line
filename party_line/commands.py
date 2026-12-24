@@ -707,7 +707,7 @@ class Command:
         wire: What is sent, with '{}' where the argument goes.
         kind: KIND_TEXT, KIND_LISTING, KIND_ACKED (one acknowledged download), KIND_RANGED
             (a file read window by window) or KIND_UPLOAD (a file sent to the card).
-        help: One line for --help and the README.
+        help: One line for --help.
         parse: Turns the reply into a result's data: reply lines for text and
             listing rows, (bytes, ready-line fields) for downloads. Pure.
         arg: The argument's metavar, or None when the command takes none.

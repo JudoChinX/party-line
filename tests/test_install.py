@@ -12,6 +12,8 @@ from typing import Optional
 
 import pytest
 
+from party_line import __version__
+
 ROOT = Path(__file__).resolve().parent.parent
 SHELLS = {'sh': ['sh'], 'dash': ['dash'], 'busybox': ['busybox', 'sh']}
 SHEBANG = '#!/bin/sh\n'
@@ -231,16 +233,29 @@ def test_with_watcher_adds_the_block_last_and_the_map(install: Install, card: Pa
     assert (card / 'party-line' / 'dv1-map.ini').read_text().splitlines()[-1] == '#MENU = DV1/MENU.rt4'
 
 
-def test_plain_install_after_watcher_drops_the_block_and_keeps_the_map(install: Install, card: Path) -> None:
-    """Re-installing without the flag removes the watcher block; the user's map stays."""
+def test_an_update_keeps_the_watcher_until_told_not_to(install: Install, card: Path) -> None:
+    """A run with no option leaves the watcher on or off as it was, `--no-watcher` takes it off, and the map stays."""
     install('--with-watcher')
     (card / 'party-line' / 'dv1-map.ini').write_text('[cores]\nMENU = mine.rt4\n')
+    on = startup_bytes(card)
     assert install().returncode == 0
-    assert WATCH_OPEN not in startup_bytes(card).decode()
-    assert startup_bytes(card).decode().count(UDEV_OPEN) == 1
+    assert startup_bytes(card) == on
+    assert install('--no-watcher').returncode == 0
+    off = startup_bytes(card)
+    assert WATCH_OPEN not in off.decode()
+    assert off.decode().count(UDEV_OPEN) == 1
+    assert install().returncode == 0
+    assert startup_bytes(card) == off
     assert (card / 'party-line' / 'dv1-map.ini').read_text() == '[cores]\nMENU = mine.rt4\n'
-    assert install('--with-watcher').returncode == 0
-    assert (card / 'party-line' / 'dv1-map.ini').read_text() == '[cores]\nMENU = mine.rt4\n'
+
+
+def test_an_update_keeps_the_watcher_in_a_file_saved_on_windows(install: Install, card: Path) -> None:
+    """The watcher's marker is recognised when its line ends in CR."""
+    install('--with-watcher')
+    path = card / 'linux' / 'user-startup.sh'
+    path.write_bytes(path.read_bytes().replace(b'\n', b'\r\n'))
+    assert install().returncode == 0
+    assert startup_bytes(card).decode().count(WATCH_OPEN) == 1
 
 
 def test_creates_user_startup_when_absent(install: Install, card: Path) -> None:
@@ -437,7 +452,11 @@ def test_uninstall_on_a_card_without_it(install: Install, card: Path) -> None:
     assert not (card / 'linux' / 'user-startup.sh').exists()
 
 
-@pytest.mark.parametrize('args', [['--nope'], ['--uninstall', '--with-watcher']], ids=['unknown', 'both'])
+@pytest.mark.parametrize(
+    'args',
+    [['--nope'], ['--uninstall', '--with-watcher'], ['--uninstall', '--no-watcher']],
+    ids=['unknown', 'both', 'both-off'],
+)
 def test_bad_arguments_print_usage(install: Install, card: Path, args: list[str]) -> None:
     """Unknown or contradictory arguments print the usage and change nothing."""
     done = install(*args)
@@ -622,13 +641,12 @@ def test_the_installer_is_executable() -> None:
     assert (ROOT / 'install.sh').stat().st_mode & 0o111 == 0o111
 
 
-def test_the_readme_describes_this_installer() -> None:
-    """The install section names the folder and the map this installer uses, and nothing from the earlier layout."""
-    text = (ROOT / 'README.md').read_text(encoding='utf-8')
-    assert 'retrothink' not in text
-    assert '/media/fat/party-line/' in text
-    assert 'dv1-map.ini' in text
-    assert 'sh install.sh --uninstall' in text
+def test_the_documents_describe_this_installer() -> None:
+    """The user guide names the folder, the map and every option, and no document names the earlier layout."""
+    guide = (ROOT / 'docs' / 'user-guide.md').read_text(encoding='utf-8')
+    for text in ('/media/fat/party-line/', 'dv1-map.ini', '--with-watcher', '--no-watcher', '--uninstall'):
+        assert text in guide
+    assert 'retrothink' not in guide + (ROOT / 'README.md').read_text(encoding='utf-8')
 
 
 PS_MATCHING_UNTIL = """n=$(cat {count} 2>/dev/null || echo 0)
@@ -645,7 +663,15 @@ def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) 
     if shell[0] == 'busybox':
         pytest.skip('busybox sh runs its own ps and sleep, so stubs cannot stand in for them')
     text = (ROOT / 'install.sh').read_text(encoding='utf-8')
-    names = ['is_running', 'stop_process', 'wait_gone', 'stop_watcher', 'stop_v1_watcher', 'go_live']
+    names = [
+        'is_running',
+        'stop_process',
+        'wait_gone',
+        'stop_watcher',
+        'stop_v1_watcher',
+        'warn_second_adapter',
+        'go_live',
+    ]
     functions = [re.search(rf'^{name}\(\) \{{\n.*?^\}}\n', text, re.S | re.M) for name in names]
     constants = re.findall(r'^(?:WATCH_RUNNING|V1_WATCH_RUNNING|V1_INOTIFY_RUNNING)=.*$', text, re.M)
     assert all(functions), names
@@ -656,7 +682,7 @@ def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) 
         script.write_text(
             'set -eu\n'
             + '\n'.join(constants)
-            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nV1_WATCHER=0\n'
+            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nV1_WATCHER=0\nSYS_TTY={tmp_path}/tty\n'
             + ''.join(match.group(0) for match in functions if match)
             + body
         )
@@ -815,4 +841,91 @@ def test_a_file_with_a_nul_byte_is_refused_untouched(install: Install, card: Pat
     assert 'NUL' in done.stderr
     assert startup_bytes(card) == original
     assert [path.name for path in (card / 'linux').iterdir()] == ['user-startup.sh']
+    assert not (card / 'party-line').exists()
+
+
+@pytest.mark.parametrize(('ids', 'warned'), [(['6001'], False), (['6001', '7523'], False), (['6001', '6001'], True)])
+def test_a_second_adapter_with_the_same_chip_is_warned_about(
+    live: Live, tmp_path: Path, ids: list[str], warned: bool
+) -> None:
+    """Two FT232R devices are warned about; one, or one beside another kind of adapter, is not."""
+    for number, product in enumerate(ids):
+        usb = tmp_path / 'usb' / str(number)
+        (usb / 'interface' / 'port').mkdir(parents=True)
+        (usb / 'idVendor').write_text('0403\n')
+        (usb / 'idProduct').write_text(f'{product}\n')
+        entry = tmp_path / 'tty' / f'ttyUSB{number}'
+        entry.mkdir(parents=True)
+        (entry / 'device').symlink_to(usb / 'interface' / 'port')
+    done = live('warn_second_adapter\n')
+    assert done.returncode == 0, done.stderr
+    assert ('WARNING: 2 USB serial devices' in done.stdout) == warned
+
+
+@pytest.fixture(name='packed', scope='module')
+def _packed(tmp_path_factory: pytest.TempPathFactory) -> bytes:
+    """The one-file installer, built from a copy of the tree."""
+    tree = tmp_path_factory.mktemp('tree')
+    for name in ('install.sh', 'LICENSE'):
+        shutil.copy(ROOT / name, tree)
+    for name in ('mister', 'party_line', 'utils'):
+        shutil.copytree(ROOT / name, tree / name, ignore=shutil.ignore_patterns('__pycache__'))
+    subprocess.run(['sh', str(tree / 'utils' / 'build-installer.sh')], check=True, capture_output=True)  # nosec B603 B607
+    return (tree / 'dist' / 'party-line.sh').read_bytes()
+
+
+@pytest.fixture(name='menu')
+def _menu(shell: list[str], bin_dir: Optional[str], packed: bytes, card: Path, tmp_path: Path) -> Install:
+    """Run the one-file installer from the card's Scripts folder, all of it or its first `size` bytes."""
+
+    def run(*args: str, size: Optional[int] = None) -> subprocess.CompletedProcess[str]:
+        script = card / 'Scripts' / 'party-line.sh'
+        script.parent.mkdir(exist_ok=True)
+        script.write_bytes(packed[:size])
+        (tmp_path / 'tmp').mkdir(exist_ok=True)
+        env = {'PARTY_LINE_FAT': str(card), 'PATH': bin_dir or '/usr/bin:/bin', 'TMPDIR': str(tmp_path / 'tmp')}
+        return subprocess.run(  # nosec B603
+            [*shell, str(script), *args], env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+
+    return run
+
+
+def test_the_one_file_installer_installs_what_the_repository_does(
+    menu: Install, install: Install, card: Path, tmp_path: Path
+) -> None:
+    """It gives the same files as install.sh, passes options on, and leaves nothing in the temporary folder."""
+
+    def files() -> dict[str, bytes]:
+        return {
+            str(path.relative_to(card)): path.read_bytes()
+            for path in card.rglob('*')
+            if path.is_file() and path.parent.name != 'Scripts'
+        }
+
+    done = menu('--with-watcher')
+    assert done.returncode == 0, done.stderr
+    assert f'installed Party Line {__version__} to ' in done.stdout
+    packed = files()
+    assert menu('--uninstall').returncode == 0
+    assert startup_bytes(card) == STOCK.encode()
+    assert install('--with-watcher').returncode == 0
+    assert files() == packed
+    assert not list((tmp_path / 'tmp').iterdir())
+
+
+def test_the_one_file_installer_passes_a_failure_on(menu: Install, tmp_path: Path) -> None:
+    """An option install.sh refuses gives its exit status, and the temporary folder is still emptied."""
+    assert menu('--nope').returncode == 2
+    assert not list((tmp_path / 'tmp').iterdir())
+
+
+@pytest.mark.parametrize('left', [0.0, 0.5, 0.99])
+def test_a_cut_short_installer_is_refused(menu: Install, packed: bytes, card: Path, left: float) -> None:
+    """A download that stopped part way through its payload changes nothing and says to download it again."""
+    start = packed.index(b'\n__PAYLOAD__\n') + len(b'\n__PAYLOAD__\n')
+    done = menu(size=start + int((len(packed) - start) * left))
+    assert done.returncode == 1
+    assert 'download it again' in done.stderr
+    assert startup_bytes(card) == STOCK.encode()
     assert not (card / 'party-line').exists()

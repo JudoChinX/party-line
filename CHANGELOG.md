@@ -8,6 +8,22 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Added
+
+- `party-line.sh`, one file that installs or updates Party Line from the MiSTer's Scripts menu. It holds the whole package
+  and downloads nothing. Each version tag now makes a GitHub Release with this file and its
+  SHA-256.
+- `rt4k --version` says which Party Line is installed.
+- The installer warns when a second USB serial device uses the RT4K's chip, as the two cannot be told apart.
+- A [user guide](docs/user-guide.md), with a troubleshooting table.
+
+### Changed
+
+- Running the installer again keeps the watcher if it was on. Before, a run without `--with-watcher` took it off; now
+  `--no-watcher` does.
+- The README is a short introduction. It shows how to wire the USB-C power/data splitter between the supply, the RT4K and
+  a SuperStation One or other MiSTer.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

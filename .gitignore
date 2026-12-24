@@ -9,3 +9,4 @@ __pycache__/
 
 # Design notes and plans are kept outside the repository
 docs/*/
+dist/

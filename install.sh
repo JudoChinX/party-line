@@ -3,8 +3,9 @@
 #
 # Run on the MiSTer, as root, from a copy of this repository:
 #
-#   sh install.sh                  install the package and the udev rename
+#   sh install.sh                  install or update; a watcher stays as it was
 #   sh install.sh --with-watcher   also start the watcher at every boot
+#   sh install.sh --no-watcher     install or update, and take the watcher off
 #   sh install.sh --uninstall      remove it, keeping the replaced/ folder
 #
 # Everything lands in /media/fat/party-line/, except the backup of user-startup.sh and, live,
@@ -45,12 +46,14 @@ TMP1="$STARTUP.party-line-tmp1.$$"
 TMP2="$STARTUP.party-line-tmp2.$$"
 TMP3="$STARTUP.party-line-tmp3.$$"
 TMP4="$STARTUP.party-line-tmp4.$$"
+SYS_TTY=/sys/class/tty
+WATCHER=keep
 WITH_WATCHER=0
 UNINSTALL=0
 V1_WATCHER=0
 
 usage() {
-    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-2}"
 }
 
@@ -285,6 +288,21 @@ build_startup() {
     fi
 }
 
+# Say so if more than one FT232R is plugged in: the udev rule cannot tell them apart.
+warn_second_adapter() {
+    found=0
+    for t in "$SYS_TTY"/ttyUSB*; do
+        if [ "$(cat "$t/device/../../idVendor" 2>/dev/null)" = "0403" ] && \
+            [ "$(cat "$t/device/../../idProduct" 2>/dev/null)" = "6001" ]; then
+            found=$((found + 1))
+        fi
+    done
+    if [ "$found" -gt 1 ]; then
+        echo "WARNING: $found USB serial devices use the RT4K's chip (FT232R, 0403:6001). Party Line cannot tell them"
+        echo "apart, and both would be renamed to /dev/rt4k-serial. Unplug the other one and reboot."
+    fi
+}
+
 go_live() {
     sh "$HERE/mister/user-startup.udev.sh" || true
     stop_watcher
@@ -297,6 +315,7 @@ go_live() {
             echo "the old watcher is still running; not starting another. Reboot, or run this again."
         fi
     fi
+    warn_second_adapter
     if [ -e /dev/rt4k-serial ]; then
         echo "RT4K found at /dev/rt4k-serial. Try: sh $DEST/rt4k ver"
     else
@@ -306,7 +325,8 @@ go_live() {
 
 for arg in "$@"; do
     case "$arg" in
-        --with-watcher) WITH_WATCHER=1 ;;
+        --with-watcher) WATCHER=yes ;;
+        --no-watcher) WATCHER=no ;;
         --uninstall) UNINSTALL=1 ;;
         -h | --help) usage 0 ;;
         *)
@@ -315,12 +335,18 @@ for arg in "$@"; do
             ;;
     esac
 done
-[ "$UNINSTALL" -eq 0 ] || [ "$WITH_WATCHER" -eq 0 ] || usage
+[ "$UNINSTALL" -eq 0 ] || [ "$WATCHER" = keep ] || usage
 
 rm -f "$STARTUP".party-line-tmp[1-4].*
 if [ -f "$STARTUP" ] && grep -q '^# >>> retrothink: DV1 fallback watcher >>>' "$STARTUP"; then
     V1_WATCHER=1
 fi
+# An update must not quietly turn the watcher off. The marker line may end in a CR, as block_script allows.
+if [ "$WATCHER" = keep ] && [ -f "$STARTUP" ] &&
+    tr -d '\r' <"$STARTUP" | grep -q '^# >>> party-line: watch >>>$'; then
+    WATCHER=yes
+fi
+[ "$WATCHER" != yes ] || WITH_WATCHER=1
 trap 'rm -f "$TMP1" "$TMP2" "$TMP3" "$TMP4"' EXIT
 trap 'exit 1' HUP INT TERM
 
@@ -338,7 +364,8 @@ build_startup
 back_up
 install_files
 replace_startup "$TMP1"
-echo "installed to $DEST"
+echo "installed Party Line $(sed -n "s/^__version__ = '\(.*\)'$/\1/p" "$DEST/party_line/__init__.py") to $DEST"
+[ "$WITH_WATCHER" -eq 0 ] || echo "the watcher starts at every boot; --no-watcher takes it off"
 echo "user-startup.sh updated"
 [ ! -e "$BACKUP" ] || echo "the original is in $BACKUP"
 [ "$LIVE" -eq 0 ] || go_live

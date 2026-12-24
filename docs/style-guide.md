@@ -19,7 +19,7 @@ this page is a bug.
 
 The code runs on Python 3.9 (what stock MiSTer Linux ships) and is tested on 3.9 and 3.13. So:
 
-- Every module but the one-line `__init__.py` starts, after its docstring, with `from __future__ import annotations`.
+- Every module but `__init__.py`, which holds only the version, starts, after its docstring, with `from __future__ import annotations`.
 - No `match`, no `type` statements, no `X | None` outside annotations. Where a type is evaluated when the module
   loads (an alias, a dataclass field), write `Optional[X]`, as `api.Result` does.
 - Built-in generics (`dict[str, Any]`, `list[str]`, `tuple[int, int]`) are fine, including in aliases.
@@ -149,7 +149,7 @@ A row needs:
    `test_internal_rows_are_the_settings_and_screenshot_helpers`.
 2. **One fake reply**: in `tests/fake_rt4k.py`, from a capture added to `tests/fixtures/` where the unit has been
    recorded, otherwise a reply the fake builds, with the gap noted in [protocol.md](protocol.md#not-confirmed).
-3. **Its place in the README**, wherever the README lists the commands.
+3. **Its place in the [user guide](user-guide.md#commands)**, wherever it lists the commands.
 4. **One example in [api.md](api.md)**, a `$ rt4k --json ...` line and its JSON, and its entry in `SETUPS` in
    `tests/test_docs.py`. The test replays it against the fake.
 
@@ -167,10 +167,10 @@ for the command itself:
    new entry in the table, not another `return`), and **its text output** in `cli._lines()`, or a helper called from
    `cli._emit()` for one that prints more than lines (`_vmeas_lines`, as `shot` has `_shot_line`), never another nested
    `if` in `_emit`.
-4. **Its own row in the README's Commands table**, and **its own `$ rt4k --json <name>` success example in
+4. **Its own row in the user guide's Commands table**, and **its own `$ rt4k --json <name>` success example in
    [api.md](api.md#examples)** with its line in `data`'s table and its entry in `SETUPS` in `tests/test_docs.py`, for
    the subcommand itself: the rows it sends are not enough. Without them
-   `test_the_readmes_commands_are_the_command_lines` and
+   `test_the_user_guides_commands_are_the_command_lines` and
    `test_every_subcommand_with_a_result_has_a_successful_example` fail.
 5. **Its row in the audit's Architecture table**, its import line if it adds one, and its words and tests in the
    places the audit's guarantees name.
@@ -194,10 +194,10 @@ pins where its word may appear, that `peek`, `poke`, `apply`, `snap` and the scr
 - **Subject**: starts with `new:`, `chg:` or `fix:`, then a sentence in sentence case, ending in a full stop, under 72
   characters: `fix: Bound a ranged read by its total size and range count.`
 - **Body**: says why. Wrapped at about 72 columns.
-- **One logical change with its test** in each commit, and every commit leaves `sh utils/pre-push.sh` green. A bug found
-  on the way is its own `fix:` commit, never folded into another.
+- **One logical change with its test** in each pull request, which leaves `sh utils/pre-push.sh` green. An unrelated bug
+  found on the way gets its own pull request.
 - A commit says what is true at that commit, and nothing about work to come, except as a plain statement that it is
   to come.
 - **No `Co-Authored-By` line and no "Generated with" line.**
-- Work happens on a branch and goes in by pull request, **rebase-merged, never squashed**, so that the history keeps
-  one commit for each change.
+- Work happens on a branch and goes in by pull request, which adds **at most one commit to `main`**. Squash the
+  branch before it is merged.
