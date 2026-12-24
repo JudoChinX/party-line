@@ -94,9 +94,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends, 21 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
-`ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`, `status`.
-The replies, with their prefixes stripped:
+These are all the first words the package ever sends, 22 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
+`ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`, `status`,
+`put`. The replies, with their prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|
@@ -108,6 +108,7 @@ The replies, with their prefixes stripped:
 | `stat <path>` | `stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4`, or `stat err=2 NOSUCH` | recorded |
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
 | `status` | five lines that each begin `status `, of `key=value` pairs: `fw`, `tag`, `model`, `ver_int`, `uptime_s`, `baud`; `input_source`, `input_ic`, `output_res`, `sd`, `xfer`; `loop_min_us`, `loop_avg_us`, `loop_max_us`, `loop_n`; `oerr`, `ring_drop`, `queue_drop`, `linedrop`, `u5oerr`; and `profile=<the loaded profile>`, whole with its spaces; at 1,000,000 baud | recorded on 1.99.26 |
+| `put <size> <sha256> <path>` | `put ready nonce=0x<4 hex digits>`, then frames and `put done` (see [Uploads](#uploads)) | measured on 1.99.26 with a separate probe; not run through the package |
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
@@ -117,15 +118,18 @@ The replies, with their prefixes stripped:
 On the four input modes read on 1.99.26, the byte at `0x18` of the `vmeas` block for source 0 held the number of the
 input mode in use: 113, 120, 121 and 124. `rt4k mode` reads the number there, so it works with the menu closed.
 
-Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except a screenshot's path
-(`/screenshots/<name>.png`) for `stat` and `get`, as the unit's own names do (`snap 0.png`). `prof load` takes a path
+Paths are absolute on the unit's card for `ls`, `stat`, `get` and `put`. `stat`, `get` and `put` take spaces inside a
+name, which the unit takes whole (measured on 1.99.26 for each word); the package refuses them in an `ls` path (its own
+rule). A path to `put` has no `|`, backslash, empty name or space at either end of a name. `prof load` takes a path
 relative to `/profile`, ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a
-character outside printable ASCII, or more than 200 characters. A button is one of the names in `commands.REMOTE_KEYS`.
+character outside printable ASCII, or more than 200 characters, and any command line of more than 255 characters, not
+counting its `\r`, which the unit drops without a word. A button is one of the names in `commands.REMOTE_KEYS`.
 The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops `ls` at 512 entries and
 says so in an `ls truncated` line, which the package reports as `truncated`.
 
 The package waits 0.6 s for the first line of a reply, then 0.18 s after each line for another, and ends a reply
-early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`). It gives up on a reply after
+early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`, a missing file, though not
+for `stat`, whose reply is read until the unit goes quiet so that it can be judged whole). It gives up on a reply after
 30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
 
 ## RTL1 frames
@@ -281,9 +285,13 @@ windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes
 
 ## Uploads
 
-`Session.upload()` sends a file to the card. No command of the package calls it, and `put` is not among the words
-above: a program that uses the method builds the line itself. What the unit does, as below, was measured on firmware
-1.99.26 on 2026-12-23 with a separate probe, not through the package.
+`Session.upload()` sends a file to the card, for `rt4k put` and for a program that brings a row of its own. What the
+unit does, as below, was measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the package.
+`put` asks what is at the target (`stat`) before anything else, and for the folder of a target that is not there
+(another `stat`, not sent for the card's root, which was not measured), because the unit finds a missing folder only at
+the end. A `NOSUCH` is not believed once, as an earlier `stat`'s late answer can arrive alone: the same path is asked
+again, and only a second `NOSUCH` means nothing is there. So a `put` sends one `stat` for a file that is there, two for
+a new file in the root, and three for a new file in a folder.
 
 | Sent | Reply |
 |---|---|
@@ -536,8 +544,12 @@ The package sends the following, but it has not been run on hardware, or only on
 - `rt4k counters` through the package: it has not been run on a unit. The reply it reads was recorded with a separate
   probe on 1.99.26. Firmware 1.77.0 gave the same five lines to another serial client; no reply from any other firmware
   the package accepts was recorded.
-- `Session.upload()` through the package: it has run against the fake only. What it follows was measured with a
-  separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on 1.99.26.
+- `rt4k put` and `Session.upload()` through the package: they have run against the fake only. What they follow was
+  measured with a separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on
+  1.99.26.
+- What happens when `put done` is lost: the package's abort frame then goes out after the unit's own timer has run, so
+  the unit takes it for the start of a command line; whether the bare line ending that follows clears it was not
+  measured.
 - `osd2` on any firmware but 1.99.26.
 - What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
   in every state tried too.

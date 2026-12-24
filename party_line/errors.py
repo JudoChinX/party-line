@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Optional
+
 
 class SessionError(RuntimeError):
     """The conversation with the unit failed."""
@@ -12,7 +14,16 @@ class NoReplyError(SessionError):
 
 
 class MissingError(SessionError):
-    """The unit says the file or folder is not on its card."""
+    """The unit says the file or folder is not on its card.
+
+    Attributes:
+        lines: What the unit said, prefixes stripped, where the whole reply was read.
+    """
+
+    def __init__(self, message: str, lines: Optional[list[str]] = None) -> None:
+        """Keep what the unit said with the message."""
+        super().__init__(message)
+        self.lines = lines or []
 
 
 class RefusedError(SessionError):

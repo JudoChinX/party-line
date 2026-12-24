@@ -126,9 +126,70 @@ def test_screenshot_paths_refused(path: str) -> None:
         commands.validate_screenshot_path(path)
 
 
+_write_accept_cases = {
+    'the_updater': '/rt4kup.bin',
+    'in_a_folder': '/a/b.rt4',
+    'of_200_characters': '/' + 'a' * 199,
+    'with_spaces_inside_names': '/a b/c',
+}
+
+_write_refuse_cases = {
+    'the_root': '/',
+    'relative': 'a',
+    'dotdot': '/a/../b',
+    'a_pipe': '/a|b',
+    'a_backslash': '/a\\b',
+    'two_slashes': '/a//b',
+    'a_trailing_slash': '/a/',
+    'a_leading_space': '/ a',
+    'a_space_ending_a_folder': '/a /b',
+    'a_trailing_space': '/a ',
+    'of_201_characters': '/' + 'a' * 200,
+    'a_carriage_return': '/a\rrm /b',
+    'non_ascii': '/é',
+}
+
+
+@pytest.mark.parametrize('path', list(_write_accept_cases.values()), ids=list(_write_accept_cases))
+def test_write_paths_accepted(path: str) -> None:
+    """Test a path to write may hold spaces inside its names, and can be read too."""
+    commands.validate_write_path(path)
+    commands.validate_readable_path(path)
+
+
+@pytest.mark.parametrize('path', list(_write_refuse_cases.values()), ids=list(_write_refuse_cases))
+def test_write_paths_refused(path: str) -> None:
+    """Test a path to write names one thing below the root, with nothing that could end or split the line."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_write_path(path)
+
+
+def test_a_line_of_255_characters_is_rendered_and_one_of_256_is_refused() -> None:
+    """Test the unit's limit on a command line is checked, as it drops a longer one without a word."""
+    row = commands.BY_NAME['card-put']
+    path = '/' + 'a' * 183
+    assert len(row.render(path, size=3, digest='0' * 64)) == commands.MAX_LINE_LENGTH == 255
+    with pytest.raises(commands.ValidationError, match='255'):
+        row.render(path + 'a', size=3, digest='0' * 64)
+
+
+_readable_spaced_cases = {
+    'outside_screenshots': '/profile/a b.rt4',
+    'in_a_screenshot_subfolder': '/screenshots/a b/c.png',
+    'a_screenshot_name_with_no_suffix': '/screenshots/snap 0',
+}
+
+
+@pytest.mark.parametrize('path', list(_readable_spaced_cases.values()), ids=list(_readable_spaced_cases))
+def test_readable_path_takes_spaces_inside_names(path: str) -> None:
+    """Test `stat` and `get` take what a write takes, as each takes a spaced name whole."""
+    commands.validate_readable_path(path)
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['ls'].render(path)
+
+
 _readable_refuse_cases = {
-    'space_outside_screenshots': '/profile/a b.rt4',
-    'space_in_a_subfolder': '/screenshots/a b/c.png',
+    'a_space_ending_a_name_outside_screenshots': '/profile/a /b.rt4',
     'carriage_return': '/screenshots/snap\r0.png',
     'non_ascii': '/screenshots/é.png',
     'dotdot': '/screenshots/../x.png',
@@ -144,10 +205,10 @@ def test_readable_path_refuses_what_neither_validator_accepts(path: str) -> None
 
 
 _readable_message_cases = {
-    'a_card_path_with_a_space': ('/profile/a b.rt4', 'card paths may not contain spaces'),
     'a_relative_path': ('profile/x.rt4', 'card paths start with'),
-    'a_screenshot_with_a_bad_name': ('/screenshots/a b/c.png', 'screenshot names are flat'),
-    'a_screenshot_with_a_space_and_no_suffix': ('/screenshots/snap 0', 'screenshot paths are'),
+    'a_name_that_begins_with_a_space': ('/profile/ a.rt4', 'no .* space at either end of a name'),
+    'a_screenshot_with_a_bad_name': ('/screenshots/ a/c.png', 'screenshot names are flat'),
+    'a_screenshot_with_a_space_and_no_suffix': ('/screenshots/snap ', 'screenshot paths are'),
 }
 
 
@@ -531,6 +592,7 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'rm',
         'vmeas-info',
         'vmeas-chunk',
+        'card-put',
     }
 
 

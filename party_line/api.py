@@ -263,9 +263,9 @@ def _port_warning() -> list[str]:
 
 def _said(error: Exception) -> list[str]:
     """The lines the unit said that led to a failure: its refusal, or its report that a file is missing."""
-    if isinstance(error, session.RefusedError):
-        return list(error.lines)
-    return [str(error)] if isinstance(error, session.MissingError) else []
+    if isinstance(error, session.MissingError):
+        return list(error.lines) or [str(error)]
+    return list(error.lines) if isinstance(error, session.RefusedError) else []
 
 
 def _wake(name: str, wait_s: float) -> Result:

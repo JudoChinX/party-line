@@ -20,6 +20,7 @@ from party_line import cli
 from party_line import commands
 from party_line import port
 from party_line import rtl1
+from party_line import writes
 from tests import fake_rt4k
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
@@ -108,6 +109,18 @@ def _unplugged(_rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     os.remove(os.path.join(port.DEV, 'rt4k-serial'))
 
 
+def _new_file(rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
+    """A folder on the card for a file to go into, and fixed bytes for the file named on the command line."""
+    rt4k.files['/profile/DV1/'] = b''
+    patch.setattr(writes, '_content', lambda _source: b'profile bytes')
+
+
+def _old_file(rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
+    """The same, with a file there already."""
+    _new_file(rt4k, patch)
+    rt4k.files['/profile/DV1/SNES.rt4'] = b'the old bytes'
+
+
 def _unsticky(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     """A unit that says it took a write and keeps the old value."""
     rt4k.faults.poke_sticks = False
@@ -140,6 +153,8 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('load DV1/MENU.rt4', None): _reply('prof load DV1/MENU.rt4', ['[COM] prof load ok']),
     ('remote menu', None): _reply('remote menu', ['[COM] Serial Remote: menu']),
     ('wake', None): _reply('pwr on', ['[COM] Bad Command: pwr on']),
+    ('put SNES.rt4 /profile/DV1/SNES.rt4', None): _new_file,
+    ('put SNES.rt4 /profile/DV1/SNES.rt4 --replace --apply', None): _old_file,
     ('output', 'busy'): _held,
     ('stat /a/../b', 'invalid_argument'): _plain,
     ('ver', 'io'): _fault('eio'),
@@ -470,6 +485,7 @@ def test_nothing_is_marked_experimental() -> None:
     helps = [command.help for command in commands.COMMANDS if not command.internal] + [
         cli.DV1_HELP,
         cli.MODE_HELP,
+        cli.PUT_HELP,
         cli.SET_HELP,
         cli.SHOT_HELP,
         cli.STATUS_HELP,
