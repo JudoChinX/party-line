@@ -12,21 +12,23 @@ carried since 2026-09-28.
 
 - `rt4k osd2` reads the unit's second text plane as text, with the unit's `on` and `osk` values, on firmware 1.99.26
   only. `on` was 0 in every state tried, and the plane held `Profile Loaded` and `MENU` with the menu closed and with it
-  open, so its rows do not show that anything is on the screen. It was measured with a separate probe and has not been
-  run on a unit through the package.
+  open, so its rows do not show that anything is on the screen.
 - `rt4k set get --all` reads every named setting in one call, in the order of `set list`, and
   `settings.read_all()` does the same from Python. The result is that of `set get`, and a failure holds no settings. It
-  takes at least 12.6 s, calculated and not timed on a unit, with the port held throughout, so the optional
+  took 15.6 s on a MiSTer with the unit on firmware 1.99.26, with the port held throughout, so the optional
   watcher cannot load a profile meanwhile: a core in its map that is started during the read keeps the old profile
   until the next core change. It is not a snapshot, and a profile the unit loads itself (DV1) during the read can leave
   values of two profiles in one result.
 - `rt4k osd` gives the row the menu's cursor is on as `cursor`, a number or `null`, and `rt4k osd --cursor` marks that
   row in the text output. It is the first row whose first colour byte is `0x40`, a byte read on firmware 1.75.0 and
-  1.99.26; it has not been run on a unit through the package.
+  1.99.26.
 - `rt4k shot ... -o FILE --sdr` also saves a copy of an HDR capture for ordinary screens, in a second file named after
   `FILE` (`picture-sdr.png`), and `shot.take()` takes `sdr=True`. The copy is for looking at, not for measuring. The
   result's `data` gains `sdr`, the copy's name or `null`, with or without the flag. A capture that is not HDR gets no
-  copy. It has not been run on a unit, so its time and memory on the MiSTer are not known.
+  copy. On a MiSTer with the unit on firmware 1.99.26, `shot output` with `--sdr --rm` took 12 min 6 s for a whole 4K
+  HDR capture and used at most 85,520 kB of memory, the copy being there 11.6 s after the port was given back; with
+  `--step 4` it took 5 min 13 s. A capture of the input, and one that is not HDR, were tried only on pictures the tests
+  make.
 
 ## [0.4.0] - 2026-12-17
 
