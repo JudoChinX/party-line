@@ -24,6 +24,9 @@ carried since 2026-09-28.
   `--apply`; a profile that is there needs `--replace`, and a copy of it is kept under `/media/fat/party-line/replaced/`
   first. `writes.save()` and `writes.run_save()` do the same from Python. What the unit answers was measured on firmware
   1.99.26 with a separate probe, and `save` has not been run on a unit through the package.
+- `rt4k fwup check` says which firmware is staged on the unit's card and which the unit runs. It changes nothing.
+  `writes.fwup_check()` and `writes.run_fwup_check()` do the same from Python. What the unit answers was measured on
+  firmware 1.99.26 with a separate probe, and it has not been run on a unit through the package.
 - `stat` and `get` take a path with spaces inside its names, which firmware 1.99.26 takes whole. A command line over 255
   characters, which the unit would drop without a word, is `invalid_argument`.
 - `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded

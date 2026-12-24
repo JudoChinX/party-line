@@ -141,3 +141,19 @@ def test_the_help_of_a_card_command_says_what_it_does_without_apply(
         assert 'refuses a folder that is not empty' in said
     if command == 'save':
         assert 'copied to the MiSTer first' in said
+
+
+def test_fwup_check_says_both_versions(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """One line, which says so when the staged version is the one the unit runs."""
+    assert cli.main(['fwup', 'check']) == 0
+    assert capsys.readouterr().out == 'running 1.99.21, staged 1.99.27\n'
+    rt4k.faults.writes.staged = '1.99.21'
+    assert cli.main(['fwup', 'check']) == 0
+    assert capsys.readouterr().out == 'running 1.99.21, staged 1.99.21 (the same version)\n'
+
+
+@pytest.mark.parametrize('words', [['fwup'], ['fwup', 'check', '--apply']], ids=['alone', 'check_with_apply'])
+def test_fwup_needs_a_word_and_only_go_takes_apply(rt4k: FakeRT4K, words: list[str]) -> None:
+    """A usage error, with nothing sent."""
+    assert cli.main(words) == 2
+    assert rt4k.written == b''

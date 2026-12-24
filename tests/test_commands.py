@@ -686,6 +686,7 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'card-rm',
         'card-mkdir',
         'prof-save',
+        'fwup-check',
     }
 
 
@@ -815,7 +816,21 @@ def test_only_these_rows_expect_a_fixed_line() -> None:
         ('card-rm', 'rm ok', None),
         ('card-mkdir', 'mkdir ok', None),
         ('prof-save', 'prof save ok', None),
+        ('fwup-check', 'fwup ok', None),
     ]
+
+
+@pytest.mark.parametrize('token', ['0', '1a2b3c4d', '1A2B3C4D', '0123456789abcdef'])
+def test_tokens_accepted(token: str) -> None:
+    """Test a token of 1 to 16 hex digits passes."""
+    commands.validate_token(token)
+
+
+@pytest.mark.parametrize('token', ['', '0123456789abcdef0', 'x', '1a 2b', '1a\r'])
+def test_tokens_refused(token: str) -> None:
+    """Test anything else, a second line included, is refused."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_token(token)
 
 
 def _recorded_rows(stem: str) -> list[str]:

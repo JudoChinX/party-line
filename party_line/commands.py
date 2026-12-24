@@ -55,7 +55,7 @@ SCREENSHOT_SUFFIX = '.png'
 SESSION_WORDS = frozenset(['baud'])
 TARGET_FIELD = 'target'
 # The rows `writes` sends without `apply`, as they only read.
-UNGATED: frozenset[str] = frozenset()
+UNGATED: frozenset[str] = frozenset(['fwup-check'])
 WOKEN = 'Power On Requested'
 
 Data = dict[str, Any]
@@ -82,6 +82,7 @@ _SEPARATORS = re.compile(r'[/\\]')
 _SNAP_SLOTS = frozenset(['1', '2'])
 _SNAP_STATUS = re.compile(r'snap state (\S+) row (\S+) lost (\S+)')
 _SNAP_TAKEN = 'snap: '
+_TOKEN = re.compile(r'[0-9a-fA-F]{1,16}')
 _VERSION = re.compile(r'(.+?), FW Version: (\S+)')
 _VMEAS_ROW = re.compile(r'vmeas ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
 _VMEAS_SOURCES = frozenset(['0', '1', '2', '3'])
@@ -216,6 +217,22 @@ def parse_file(data: bytes, _ready: dict[str, str]) -> Data:
         size and sha256 (hex). The bytes themselves stay on the Result; base64 is made only for JSON.
     """
     return {'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+
+
+def parse_fwup(lines: list[str]) -> Data:
+    """Parse 'fwup ok version=<version> token=<hex>', the reply to `fwup check`.
+
+    Args:
+        lines: Reply lines, prefixes stripped.
+
+    Returns:
+        version and token, as text, from the `fwup ok` line; an empty dict without that line, a version that reads as
+        one and a token of 1 to 16 hex digits.
+    """
+    fields = _fields(next((line for line in lines if line.startswith('fwup ok ')), ''))
+    version, token = fields.get('version', ''), fields.get('token', '')
+    usable = firmware.parse_version(version) is not None and _TOKEN.fullmatch(token) is not None
+    return {'version': version, 'token': token} if usable else {}
 
 
 def parse_input(lines: list[str]) -> Data:
@@ -593,6 +610,19 @@ def validate_snap_slot(slot: str) -> None:
         raise ValidationError(f'snap slot must be 1 or 2: {slot!r}')
 
 
+def validate_token(token: str) -> None:
+    """Accept a token `fwup check` may have given: 1 to 16 hex digits.
+
+    Args:
+        token: The token.
+
+    Raises:
+        ValidationError: If it is anything else.
+    """
+    if not _TOKEN.fullmatch(token):
+        raise ValidationError(f'a fwup token is 1 to 16 hex digits: {token!r}')
+
+
 def validate_vmeas_source(source: str) -> None:
     """Accept only a measurement source the unit has: 0, 1, 2 or 3.
 
@@ -937,6 +967,15 @@ COMMANDS = (
         'NAME',
         validate_save_name,
         expect='prof save ok',
+        internal=True,
+    ),
+    Command(
+        'fwup-check',
+        'fwup check',
+        KIND_TEXT,
+        'Say which firmware is staged.',
+        parse_fwup,
+        expect='fwup ok',
         internal=True,
     ),
 )
