@@ -23,6 +23,8 @@ from party_line import port
 from party_line import session
 
 BUSY = 'busy'
+# What the unit, the port or an argument can cause, which `with_session` turns into a failed Result.
+FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 INVALID_ARGUMENT = 'invalid_argument'
 IO = 'io'
 LOCK_WAIT_S = 90.0
@@ -48,7 +50,6 @@ _CODES = (
     (port.PortError, IO),
     (OSError, IO),
 )
-_FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 # The rows of the table that run only on the firmware they were measured on.
 _GATED = frozenset(['osd2', 'sget'])
 _STATUS = ('ver', 'profile', 'input', 'output')
@@ -151,12 +152,10 @@ def _check(command: commands.Command, value: Optional[str], offset: int, length:
     Raises:
         commands.ValidationError: If it is not.
     """
-    if command.kind != commands.KIND_RANGED:
+    if command.kind == commands.KIND_RANGED:
+        session.check_ranges(command, value, [(offset, 0 if length is None else length)])
+    else:
         command.render(value)
-        return
-    command.render(value, offset=offset, length=session.WINDOW if length is None else length)
-    if length is not None and offset + length > commands.MAX_FIELD_NUMBER:
-        raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
 
 
 def _claim(name: str, wait_s: float) -> Optional[Result]:
@@ -180,7 +179,7 @@ def _converse(name: str, action: Action) -> Result:
         link, warning = session.connect()
         said = [warning] if warning else []
         result = action(link)
-    except _FAILURES as error:
+    except FAILURES as error:
         result = failure(name, error)
         if link is None:
             said = _port_warning()
@@ -231,13 +230,11 @@ def _measure(link: session.Session, source: str) -> tuple[str, dict[str, str], b
     lines = link.send(commands.BY_NAME['vmeas-info'], source).lines
     header = next((text for text in lines if text.startswith('vmeas size=')), '')
     fields = commands.parse_fields([header])
-    size = fields.get('size', '')
-    usable = size.isascii() and size.isdecimal() and len(size) <= commands.MAX_NUMBER_DIGITS
-    if not usable or not 0 < int(size) <= commands.MAX_VMEAS_BYTES or fields.get('src') != source:
+    size = commands.parse_number(fields.get('size', '')) or 0
+    if not 0 < size <= commands.MAX_VMEAS_BYTES or fields.get('src') != source:
         raise session.SessionError(f'the unit gave no usable header for input {source}: {lines!r}')
     ranges = [
-        (start, min(commands.MAX_VMEAS_CHUNK, int(size) - start))
-        for start in range(0, int(size), commands.MAX_VMEAS_CHUNK)
+        (start, min(commands.MAX_VMEAS_CHUNK, size - start)) for start in range(0, size, commands.MAX_VMEAS_CHUNK)
     ]
     block = b''
     for (start, length), reply in zip(ranges, link.send_ranges(commands.BY_NAME['vmeas-chunk'], source, ranges)):
@@ -277,7 +274,7 @@ def _wake(name: str, wait_s: float) -> Result:
     try:
         reply = session.wake(said)
         result = Result(name, True, commands.BY_NAME[name].parse(reply.lines), reply.lines)
-    except _FAILURES as error:
+    except FAILURES as error:
         result = failure(name, error)
     finally:
         port.drop_lock()

@@ -95,10 +95,20 @@ def _encoded(pairs: list[tuple[str, str]]) -> tuple[list[catalog.Setting], list[
     return rows, stored
 
 
-def _layout(link: session.Session) -> Optional[firmware.Layout]:
-    """The known layout the unit's `struct` reply and firmware equal, or None."""
+def _gate(link: session.Session, rows: list[catalog.Setting]) -> None:
+    """Let settings be read or written only if the unit's `struct` reply and firmware equal a known layout's.
+
+    Raises:
+        session.UnsupportedError: If they equal none.
+        commands.ValidationError: If a setting reaches past the layout's poke limit.
+    """
     reply = link.send(commands.BY_NAME['struct'])
-    return next((found for found in (firmware.layout_for(link.firmware, line) for line in reply.lines) if found), None)
+    layout = next(
+        (found for found in (firmware.layout_for(link.firmware, line) for line in reply.lines) if found), None
+    )
+    if layout is None:
+        raise session.UnsupportedError(f'unsupported firmware layout: firmware {link.firmware!r}')
+    _checked(rows, layout)
 
 
 def _lines(rows: list[catalog.Setting], values: list[Optional[str]]) -> list[str]:
@@ -151,11 +161,6 @@ def _poked(
     return len(rows), False, None
 
 
-def _refused(name: str, error: commands.ValidationError) -> api.Result:
-    """The Result for a name or value that is not safe to send; nothing was opened."""
-    return api.Result(name, False, error={'code': api.INVALID_ARGUMENT, 'message': str(error)})
-
-
 def _resolve(names: list[str]) -> list[catalog.Setting]:
     """The settings the names stand for, each once, in the order first named.
 
@@ -195,13 +200,7 @@ def _stranded(link: session.Session, rows: list[catalog.Setting], uncertain: boo
     """
     if not rows:
         raise error
-    values: list[Optional[str]] = []
-    for row in rows:
-        try:
-            stored = _peek(link, row)
-        except (session.SessionError, port.PortError, OSError):
-            stored = None
-        values.append(None if stored is None else catalog.decode(row, stored))
+    values = _values(rows, _read_back(link, rows)[0])
     result = api.failure(WRITE, error)
     code = api.VERIFY if isinstance(error, _Unacknowledged) else (result.error or {})['code']
     sure = rows[:-1] if uncertain else rows
@@ -216,19 +215,10 @@ def _stranded(link: session.Session, rows: list[catalog.Setting], uncertain: boo
     return result
 
 
-def _unsupported(name: str, link: session.Session) -> api.Result:
-    """The Result for a unit whose settings block is not laid out as any measured firmware's."""
-    return api.Result(
-        name,
-        False,
-        error={'code': api.UNSUPPORTED, 'message': f'unsupported firmware layout: firmware {link.firmware!r}'},
-    )
-
-
 def _read_back(
     link: session.Session, rows: list[catalog.Setting]
 ) -> tuple[list[Optional[bytes]], list[tuple[str, Exception]]]:
-    """Peek every setting after the apply: what each holds, and which could not be read and why."""
+    """Peek every setting after a write: what each holds, and which could not be read and why."""
     found: list[Optional[bytes]] = []
     failed: list[tuple[str, Exception]] = []
     for row in rows:
@@ -240,6 +230,11 @@ def _read_back(
     return found, failed
 
 
+def _values(rows: list[catalog.Setting], found: list[Optional[bytes]]) -> list[Optional[str]]:
+    """What each setting's bytes are shown as; None for one that could not be read."""
+    return [None if data is None else catalog.decode(row, data) for row, data in zip(rows, found)]
+
+
 def _verified(link: session.Session, rows: list[catalog.Setting], stored: list[bytes]) -> api.Result:
     """Read every setting back after the apply; the Result is a failure if any is not what was written.
 
@@ -247,7 +242,7 @@ def _verified(link: session.Session, rows: list[catalog.Setting], stored: list[b
     the block was applied.
     """
     found, failed = _read_back(link, rows)
-    values = [None if data is None else catalog.decode(row, data) for row, data in zip(rows, found)]
+    values = _values(rows, found)
     wrong = [row.name for row, data, wanted in zip(rows, found, stored) if data != wanted]
     lines = _lines(rows, values)
     error = {'code': api.VERIFY, 'message': f'the unit did not keep: {", ".join(wrong)}'} if wrong else None
@@ -336,10 +331,7 @@ def dv1(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
 
     def act(link: session.Session) -> api.Result:
         api.check_measured(link, DV1)
-        layout = _layout(link)
-        if layout is None:
-            return _unsupported(DV1, link)
-        _checked([_DV1_ROW], layout)
+        _gate(link, [_DV1_ROW])
         stored = _peek(link, _DV1_ROW)
         state = _DV1_STATES.get(stored) if stored is not None else None
         if state is None:
@@ -364,13 +356,10 @@ def read(names: list[str], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
     try:
         rows = _resolve(names)
     except commands.ValidationError as error:
-        return _refused(READ, error)
+        return api.failure(READ, error)
 
     def act(link: session.Session) -> api.Result:
-        layout = _layout(link)
-        if layout is None:
-            return _unsupported(READ, link)
-        _checked(rows, layout)
+        _gate(link, rows)
         values = []
         for row in rows:
             stored = _peek(link, row)
@@ -424,13 +413,10 @@ def write(pairs: list[tuple[str, str]], wait_s: float = api.LOCK_WAIT_S) -> api.
     try:
         rows, stored = _encoded(pairs)
     except commands.ValidationError as error:
-        return _refused(WRITE, error)
+        return api.failure(WRITE, error)
 
     def act(link: session.Session) -> api.Result:
-        layout = _layout(link)
-        if layout is None:
-            return _unsupported(WRITE, link)
-        _checked(rows, layout)
+        _gate(link, rows)
         return _written(link, rows, stored)
 
     return api.with_session(WRITE, wait_s, act)

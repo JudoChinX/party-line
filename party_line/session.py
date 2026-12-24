@@ -243,24 +243,28 @@ def _size(ready: dict[str, str], key: str) -> int:
     Raises:
         SessionError: If it is missing or is not a plain decimal number.
     """
+    size = commands.parse_number(ready.get(key, ''))
+    if size is None:
+        raise SessionError(f'the ready line has no usable {key}: {ready.get(key, "")!r}')
+    return size
+
+
+def _size_over(ready: dict[str, str], key: str, limit: int) -> Optional[int]:
+    """The size in a ready line if it is over a limit, else None; one of more digits than the package reads is over it.
+
+    Raises:
+        SessionError: If it is missing or is not a plain decimal number.
+    """
     value = ready.get(key, '')
-    if not value.isascii() or not value.isdecimal() or len(value) > commands.MAX_NUMBER_DIGITS:
-        raise SessionError(f'the ready line has no usable {key}: {value!r}')
-    return int(value)
+    huge = value.isascii() and value.isdecimal() and len(value) > commands.MAX_NUMBER_DIGITS
+    size = int(value) if huge else _size(ready, key)
+    return size if size > limit else None
 
 
 def _sized(ready: dict[str, str]) -> Optional[str]:
-    """A reason to refuse a block whose ready line gives a size over one window; None if it fits.
-
-    A size of more digits than the package reads is over the window, as it is for a file.
-
-    Raises:
-        SessionError: If the size is missing or is not a plain decimal number.
-    """
-    value = ready.get('size', '')
-    huge = value.isascii() and value.isdecimal() and len(value) > commands.MAX_NUMBER_DIGITS
-    size = int(value) if huge else _size(ready, 'size')
-    return f'the ready line gives a size of {size} bytes, over the {WINDOW} one window takes' if size > WINDOW else None
+    """A reason to refuse a block whose ready line gives a size over one window; None if it fits."""
+    size = _size_over(ready, 'size', WINDOW)
+    return None if size is None else f'the ready line gives a size of {size} bytes, over the {WINDOW} one window takes'
 
 
 def _sleep(seconds: float) -> None:
@@ -275,15 +279,30 @@ def _stop(ready: dict[str, str], end: Optional[int]) -> int:
 
 
 def _too_big(ready: dict[str, str]) -> Optional[str]:
-    """A reason to refuse a file the ready line says is larger than the package will take.
+    """A reason to refuse a file the ready line says is larger than the package will take; None if it is not."""
+    size = _size_over(ready, 'total', MAX_FILE)
+    return None if size is None else f'the file is {size} bytes, over the {MAX_FILE} the package reads'
+
+
+def check_ranges(command: commands.Command, value: Optional[str], ranges: list[tuple[int, int]]) -> None:
+    """Refuse ranges that are not safe to ask for, before anything is sent.
+
+    Args:
+        command: The row; its wire text takes `offset` and `length`.
+        value: The row's argument.
+        ranges: Each range's offset and length.
 
     Raises:
-        SessionError: If the size is missing or is not a plain decimal number.
+        commands.ValidationError: If the argument or a range is not safe to send, a range ends past MAX_FIELD_NUMBER,
+            or there are more than MAX_RANGES.
     """
-    value = ready.get('total', '')
-    huge = value.isascii() and value.isdecimal() and len(value) > commands.MAX_NUMBER_DIGITS
-    size = int(value) if huge else _size(ready, 'total')
-    return f'the file is {size} bytes, over the {MAX_FILE} the package reads' if size > MAX_FILE else None
+    command.render(value, offset=0, length=0)
+    if len(ranges) > MAX_RANGES:
+        raise commands.ValidationError(f'{len(ranges)} ranges is more than the {MAX_RANGES} the package reads')
+    for offset, length in ranges:
+        command.render(value, offset=offset, length=length)
+        if offset + length > commands.MAX_FIELD_NUMBER:
+            raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
 
 
 def connect() -> tuple[Session, Optional[str]]:
@@ -941,10 +960,7 @@ class Session:
             RefusedError: If the unit refuses.
             SessionError: If a transfer fails.
         """
-        span = WINDOW if length is None else length
-        command.render(path, offset=offset, length=span)
-        if length is not None and offset + length > commands.MAX_FIELD_NUMBER:
-            raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+        check_ranges(command, path, [(offset, 0 if length is None else length)])
         if command.kind != commands.KIND_RANGED:
             raise ValueError(f'{command.name} is not a ranged read')
         if length == 0:
@@ -977,13 +993,7 @@ class Session:
             RefusedError: If the unit refuses.
             SessionError: If a transfer fails, or two ranges report different sizes for the file.
         """
-        command.render(path, offset=0, length=0)
-        if len(ranges) > MAX_RANGES:
-            raise commands.ValidationError(f'{len(ranges)} ranges is more than the {MAX_RANGES} the package reads')
-        for offset, length in ranges:
-            command.render(path, offset=offset, length=length)
-            if offset + length > commands.MAX_FIELD_NUMBER:
-                raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
+        check_ranges(command, path, ranges)
         if sum(length for _, length in ranges) > MAX_FILE:
             raise commands.ValidationError(f'the ranges add up to more than the {MAX_FILE} bytes the package reads')
         if command.kind != commands.KIND_RANGED:
@@ -1076,13 +1086,8 @@ class Session:
             raise ValueError(f'{command.name} is not a text command')
         if not _RANGE_FIELDS <= {name for _, name, _, _ in string.Formatter().parse(command.wire) if name}:
             raise ValueError(f'{command.name} does not take an offset and a length')
-        command.render(value, offset=0, length=0)
-        if len(ranges) > MAX_RANGES:
-            raise commands.ValidationError(f'{len(ranges)} ranges is more than the {MAX_RANGES} the package reads')
+        check_ranges(command, value, ranges)
         wires = [command.render(value, offset=offset, length=length) for offset, length in ranges]
-        for offset, length in ranges:
-            if offset + length > commands.MAX_FIELD_NUMBER:
-                raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
         replies: list[Reply] = []
         if wires:
             with self.transfer():
