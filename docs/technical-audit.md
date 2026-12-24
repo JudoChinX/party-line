@@ -73,14 +73,14 @@ an RT4K, except that one that does not answer `ver` as an RT4K does would be sen
 
 ## Architecture
 
-Twelve modules do the work. Dependencies run one way, as this shows (a module imports only what is named beside it):
+Thirteen modules do the work. Dependencies run one way, as this shows (a module imports only what is named beside it):
 
 ```
-rtl1  firmware  port                (no package imports)
+rtl1  firmware  port  answers       (no package imports)
 commands <- firmware
 wording  <- commands, rtl1
 catalog  <- commands
-session  <- commands, firmware, port, rtl1, wording
+session  <- answers, commands, firmware, port, rtl1, wording
 api      <- commands, firmware, port, session
 settings <- api, catalog, commands, firmware, port, session
 shot     <- api, commands, firmware, port, session
@@ -99,6 +99,7 @@ to talk.
 | `firmware` | Version parsing, the minimum versions (reads 1.99.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `wording` | What a line from the unit says: its prefix and trailing spaces taken off, whether it ends a reply, answers a transfer command, confirms a speed or echoes a late abort. Pure. |
+| `answers` | The shapes of what the unit answered, `Reply` and `Ranged`, which `session` gives out under the same names. Pure. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
