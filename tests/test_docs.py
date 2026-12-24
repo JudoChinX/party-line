@@ -112,7 +112,7 @@ def _unplugged(_rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
 def _new_file(rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
     """A folder on the card for a file to go into, and fixed bytes for the file named on the command line."""
     rt4k.files['/profile/DV1/'] = b''
-    patch.setattr(writes, '_content', lambda _source: b'profile bytes')
+    patch.setattr(writes, 'read_file', lambda _source: b'profile bytes')
 
 
 def _old_file(rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:

@@ -114,7 +114,7 @@ to talk.
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
-| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions on an open session and with a session of their own; also `fwup check`, which only reads, and `fwup go`, which flashes the staged firmware and waits for the unit. |
+| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions, each on an open session; also `fwup check`, which only reads, and `fwup go`, which flashes the staged firmware and waits for the unit. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
 

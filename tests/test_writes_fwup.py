@@ -17,6 +17,7 @@ from party_line import port
 from party_line import session
 from party_line import writes
 from tests.fake_rt4k import FakeRT4K
+from tests.on_card import on_card
 
 # Read when this module is imported, before a test puts the virtual clock in their place.
 _real_now = getattr(writes, '_now')
@@ -70,7 +71,7 @@ def _message(result: api.Result) -> str:
 
 def test_fwup_check_gives_both_versions_and_no_token(rt4k: FakeRT4K) -> None:
     """The token is in the unit's line, which is kept as it came, and nowhere in the data."""
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert result.ok and result.command == 'fwup check'
     assert result.data == {'running': '1.99.21', 'staged': '1.99.27'}
     assert result.raw[0].startswith('fwup ok version=1.99.27 token=')
@@ -87,7 +88,7 @@ _nothing_staged_cases = {
 def test_fwup_check_with_nothing_staged_is_refused(rt4k: FakeRT4K, said: str) -> None:
     """With the unit's words, and no staged version."""
     rt4k.replies['fwup check'] = [f'[COM] {said}']
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert _code(result) == api.REFUSED
     assert _message(result) == f'the unit refused fwup check: {said}'
     assert result.raw == [said]
@@ -106,7 +107,7 @@ def test_a_damaged_fwup_line_is_refused_without_its_token(
 ) -> None:
     """A `fwup ok` line that lost bytes is not quoted, as it holds the token; it is in `raw`."""
     rt4k.replies['fwup check'] = [f'[COM] {said}']
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert _code(result) == api.REFUSED
     assert _message(result) == "the unit's answer to fwup check is not one rt4k knows"
     assert result.raw == [said]
@@ -128,7 +129,7 @@ _unusable_cases: dict[str, Any] = {
 def test_a_fwup_line_that_cannot_be_used_is_a_protocol_error(rt4k: FakeRT4K, said: str) -> None:
     """The line is kept in raw, and the message does not repeat what may hold a token."""
     rt4k.replies['fwup check'] = [f'[COM] {said}']
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert _code(result) == api.PROTOCOL
     assert result.raw == [said]
     assert 'token=' not in _message(result)
@@ -138,7 +139,7 @@ def test_a_fwup_line_that_cannot_be_used_is_a_protocol_error(rt4k: FakeRT4K, sai
 def test_a_silent_fwup_check_is_no_reply(rt4k: FakeRT4K) -> None:
     """Silence is waited for under the longest a reply may take, so that it is not a `protocol` failure."""
     rt4k.replies['fwup check'] = []
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert _code(result) == api.NO_REPLY
     assert _message(result) == 'no reply to fwup check'
 
@@ -146,7 +147,7 @@ def test_a_silent_fwup_check_is_no_reply(rt4k: FakeRT4K) -> None:
 def test_fwup_check_reports_a_version_below_the_floor(rt4k: FakeRT4K) -> None:
     """It only reads, so a version that would not be flashed is told all the same."""
     rt4k.faults.writes.staged = '1.98.0'
-    result = writes.run_fwup_check()
+    result = on_card(writes.fwup_check)
     assert result.ok
     assert result.data['staged'] == '1.98.0'
 
@@ -154,7 +155,7 @@ def test_fwup_check_reports_a_version_below_the_floor(rt4k: FakeRT4K) -> None:
 def test_fwup_go_without_apply_only_says_what_it_would_do(rt4k: FakeRT4K) -> None:
     """The staged version is asked for and nothing else happens."""
     told: list[str] = []
-    result = writes.run_fwup_go(False, told.append)
+    result = on_card(writes.fwup_go, False, told.append)
     assert result.ok and result.command == 'fwup go'
     assert result.data == {'applied': False, 'running': '1.99.21', 'staged': '1.99.27', 'firmware': None}
     assert rt4k.lines == ['ver', 'fwup check']
@@ -165,7 +166,7 @@ def test_fwup_go_flashes_and_comes_back(rt4k: FakeRT4K, monkeypatch: pytest.Monk
     """One `fwup go`, at the transfer speed, nothing more on that port, and the unit found again on the new one."""
     sent = _sent(monkeypatch)
     told: list[str] = []
-    result = writes.run_fwup_go(True, told.append, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, told.append, version=rt4k.faults.writes.staged)
     assert result.ok and result.warning is None
     assert result.data == {'applied': True, 'running': '1.99.21', 'staged': '1.99.27', 'firmware': '1.99.27'}
     assert len(_flashes(rt4k)) == 1
@@ -181,7 +182,7 @@ def test_fwup_go_flashes_and_comes_back(rt4k: FakeRT4K, monkeypatch: pytest.Monk
 def test_a_staged_version_other_than_the_one_named_is_never_flashed(rt4k: FakeRT4K, named: str, apply: bool) -> None:
     """The file on the card may have changed since it was looked at, so the version named must be the one staged."""
     told: list[str] = []
-    result = writes.run_fwup_go(apply, told.append, version=named)
+    result = on_card(writes.fwup_go, apply, told.append, version=named)
     assert result.error == {
         'code': 'refused',
         'message': f'the staged firmware is 1.99.27, not {named}, so it is not flashed',
@@ -194,7 +195,6 @@ def test_a_flash_without_a_version_sends_nothing(rt4k: FakeRT4K, capsys: pytest.
     """`--apply` alone does not say what is to be flashed."""
     assert cli.main(['fwup', 'go', '--apply']) == cli.EXIT_CODES['invalid_argument']
     assert 'name the staged version' in capsys.readouterr().err
-    assert _code(writes.run_fwup_go(True)) == 'invalid_argument'
     assert rt4k.written == b''
     link, _ = session.connect()
     assert _code(writes.fwup_go(link, True)) == 'invalid_argument'
@@ -227,7 +227,7 @@ def test_a_refused_fwup_go_is_refused_and_the_speed_comes_back(
         return f'[COM] Bad Command: {line}\n'.encode() if line.startswith('fwup go') else reply(line)
 
     monkeypatch.setattr(rt4k, '_reply', refused)
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert _code(result) == api.REFUSED
     assert result.data == {'applied': False, 'running': '1.99.21', 'staged': '1.99.27', 'firmware': None}
     assert result.raw[-1] == f'Bad Command: {_flashes(rt4k)[0]}'
@@ -250,7 +250,7 @@ def test_a_unit_that_comes_back_on_the_old_version_is_verify_failed(rt4k: FakeRT
     """Not before a minute has passed, as a unit that has not restarted yet answers the same."""
     rt4k.faults.writes.returns = '1.99.21'
     started = clock.now[0]
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert 60 <= clock.now[0] - started < 80
     assert _code(result) == api.VERIFY
     assert result.data == {'applied': None, 'running': '1.99.21', 'staged': '1.99.27', 'firmware': '1.99.21'}
@@ -270,7 +270,7 @@ def test_a_unit_that_answers_on_the_old_version_first_is_waited_for(
             rt4k.firmware = '1.99.27'
 
     _on_wait(monkeypatch, restarted)
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert result.ok and result.data['firmware'] == '1.99.27'
     assert len(_flashes(rt4k)) == 1
 
@@ -281,7 +281,7 @@ def test_a_unit_that_comes_back_on_another_version_is_verify_failed_at_once(
     """Neither the old version nor the staged one: nothing is waited for."""
     rt4k.faults.writes.returns = '1.99.30'
     started = clock.now[0]
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert clock.now[0] - started < 30
     assert _code(result) == api.VERIFY
     assert result.data['firmware'] == '1.99.30'
@@ -300,7 +300,7 @@ def test_a_failed_flash_prints_no_token(rt4k: FakeRT4K, capsys: pytest.CaptureFi
 def test_a_unit_that_comes_back_below_the_floor_is_unsupported(rt4k: FakeRT4K) -> None:
     """As any command says of such a unit, with what may help."""
     rt4k.faults.writes.returns = '1.98.0'
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert _code(result) == api.UNSUPPORTED
     assert result.data['applied'] is None and result.data['firmware'] == '1.98.0'
     assert _message(result).endswith(_RECOVERY)
@@ -326,7 +326,7 @@ def test_a_version_that_cannot_be_read_is_waited_out(rt4k: FakeRT4K, monkeypatch
             rt4k.firmware = '1.99.27'
 
     _on_wait(monkeypatch, mended)
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert result.ok and result.data['firmware'] == '1.99.27'
     assert len(_flashes(rt4k)) == 1
 
@@ -335,7 +335,7 @@ def test_a_unit_that_never_comes_back_says_how_to_recover(rt4k: FakeRT4K, clock:
     """After five minutes, `no_reply`, with the recovery by hand."""
     rt4k.faults.writes.never_back = True
     started = clock.now[0]
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert 300 <= clock.now[0] - started < 320
     assert _code(result) == api.NO_REPLY
     assert result.data == {'applied': None, 'running': '1.99.21', 'staged': '1.99.27', 'firmware': None}
@@ -346,7 +346,7 @@ def test_a_unit_that_never_comes_back_says_how_to_recover(rt4k: FakeRT4K, clock:
 def test_a_stay_that_cannot_begin_flashes_nothing(rt4k: FakeRT4K) -> None:
     """The unit will not switch speed, so `fwup go` is not sent and nothing is unknown."""
     rt4k.faults.confirm = False
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert _code(result) == api.PROTOCOL
     assert result.data['applied'] is False
     assert 'not known' not in _message(result)
@@ -384,7 +384,7 @@ def test_noise_from_a_restarting_unit_is_not_a_failure(
 
     if noise is not None:
         monkeypatch.setattr(rt4k, '_reply', noisy)
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert result.ok and result.data['applied'] is True
     assert len(_flashes(rt4k)) == 1
     # What was read is kept, however the reply ended.
@@ -424,7 +424,7 @@ def test_a_line_read_before_the_port_is_lost_is_kept(
 
     monkeypatch.setattr(rt4k, '_reply', noisy)
     monkeypatch.setattr(session.Session, '_read', lost)
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert heard
     assert result.ok and result.data['applied'] is True
     assert result.raw[-1] == said
@@ -457,7 +457,7 @@ def test_a_port_that_fails_to_close_after_fwup_go_does_not_end_the_wait(
 
     monkeypatch.setattr(session.Session, 'close', closing)
     _on_wait(monkeypatch, lambda number: held.append(port.lock_holder()))
-    result = writes.run_fwup_go(True, version=rt4k.faults.writes.staged)
+    result = on_card(writes.fwup_go, True, version=rt4k.faults.writes.staged)
     assert failed
     assert result.ok and result.data['applied'] is True
     assert held and set(held) == {os.getpid()}
