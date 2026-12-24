@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 from typing import Callable
 from typing import Iterator
+from typing import Optional
 
 import pytest
 
@@ -422,6 +423,78 @@ def test_take_lock_gives_an_empty_lock_directory_a_grace_period(locks: Path, cas
     assert port.take_lock(0) is case['taken']
     assert port.lock_holder() == (os.getpid() if case['taken'] else None)
     assert _leftovers(locks) == []
+
+
+def _start(locks: Path, pid: int, ticks: str) -> None:
+    """Say in /proc that a process, whose name holds a space and a parenthesis, started so many ticks after boot."""
+    fields = ['S', *(['0'] * 18), ticks, '0']
+    (locks / 'proc' / str(pid)).mkdir(exist_ok=True)
+    (locks / 'proc' / str(pid) / 'stat').write_text(f'{pid} (a) b) {" ".join(fields)}\n')
+
+
+def _claimed_by(locks: Path, monkeypatch: pytest.MonkeyPatch, pid: int, ticks: str) -> None:
+    """Take the lock as a process with this pid and start time, and leave it held."""
+    _start(locks, pid, ticks)
+    with monkeypatch.context() as patch:
+        patch.setattr(port.os, 'getpid', lambda: pid)
+        assert port.take_lock(0) is True
+
+
+def test_a_lock_whose_pid_was_given_to_another_process_is_stale(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A killed run leaves its lock, and its pid goes to another process: the lock is held until then, and then taken."""
+    _claimed_by(locks, monkeypatch, 4242, '100')
+    assert port.lock_holder() == 4242
+    assert port.take_lock(0) is False
+    _start(locks, 4242, '200')
+    assert port.lock_holder() is None
+    assert port.take_lock(0) is True
+    assert port.lock_holder() == os.getpid()
+    assert _leftovers(locks) == []
+
+
+@pytest.mark.parametrize('stat', [None, '', '4242 (a) S 0'], ids=['missing', 'empty', 'short'])
+def test_a_holder_whose_start_cannot_be_read_is_left_alone(
+    locks: Path, monkeypatch: pytest.MonkeyPatch, stat: Optional[str]
+) -> None:
+    """Not knowing when the holder started is no reason to take its lock."""
+    _claimed_by(locks, monkeypatch, 4242, '100')
+    path = locks / 'proc' / '4242' / 'stat'
+    path.unlink()
+    if stat is not None:
+        path.write_text(stat)
+    assert port.take_lock(0) is False
+    assert port.lock_holder() == 4242
+
+
+def test_a_note_about_another_lock_says_nothing_about_this_one(locks: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another tool, which leaves no note, claims with a pid a killed run of this package had: its lock is live."""
+    _claimed_by(locks, monkeypatch, 4242, '100')
+    os.rename(port.LOCK, locks / 'the-old-lock')  # kept, so that its inode is not given to the new one
+    _start(locks, 4242, '200')
+    _hold(locks, 4242, alive=False)
+    assert port.take_lock(0) is False
+    assert port.lock_holder() == 4242
+
+
+def test_the_lock_holds_only_its_pid(locks: Path) -> None:
+    """A tool that shares the lock clears a stale one with rmdir, so nothing but `pid` may be in it."""
+    _start(locks, os.getpid(), '100')
+    assert port.take_lock(0) is True
+    assert os.listdir(port.LOCK) == ['pid']
+    assert (Path(port.LOCK) / 'pid').read_text() == str(os.getpid())
+    assert Path(f'{port.LOCK}-holder').exists()
+    port.drop_lock()
+    assert not Path(port.LOCK).exists()
+
+
+def test_a_note_that_cannot_be_written_does_not_stop_the_claim(locks: Path) -> None:
+    """The lock is taken all the same, and judged by its pid alone."""
+    _start(locks, os.getpid(), '100')
+    Path(f'{port.LOCK}-holder').mkdir()
+    assert port.take_lock(0) is True
+    assert port.lock_holder() == os.getpid()
+    port.drop_lock()
+    assert not Path(port.LOCK).exists()
 
 
 @pytest.mark.usefixtures('locks')

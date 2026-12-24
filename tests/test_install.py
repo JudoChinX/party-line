@@ -378,11 +378,9 @@ def _old_copy(card: Path) -> Path:
 
 
 def test_uninstall_keeps_the_old_copies(install: Install, card: Path) -> None:
-    """What was replaced on the unit's card may be nowhere else: the copies stay, the rest of the folder goes."""
+    """What was replaced on the unit's card may be nowhere else: the copies stay, what was installed goes."""
     install('--with-watcher')
     copy = _old_copy(card)
-    for name in ('.hidden', '..odd'):
-        (card / 'party-line' / name).write_bytes(b'x')
     done = install('--uninstall')
     assert done.returncode == 0, done.stderr
     assert sorted(path.name for path in (card / 'party-line').iterdir()) == ['replaced']
@@ -432,6 +430,46 @@ def test_uninstall_removes_the_folder_with_no_old_copies(install: Install, card:
     assert done.returncode == 0, done.stderr
     assert not (card / 'party-line').exists()
     assert 'kept' not in done.stdout
+
+
+def test_uninstall_keeps_what_it_did_not_install(install: Install, card: Path) -> None:
+    """A file the user put in the folder, or in the package's folder, stays and is named; the installed files go."""
+    install('--with-watcher')
+    folder = card / 'party-line'
+    mine = [folder / name for name in ('.hidden', '..odd', 'my capture.png', 'party_line/notes.txt')]
+    for path in mine:
+        path.write_bytes(b'mine')
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert sorted(path for path in folder.rglob('*') if path.is_file()) == sorted(mine)
+    for name in ('.hidden', '..odd', 'my capture.png', 'party_line'):
+        assert f'kept {folder}/{name}: the installer did not put it there' in done.stdout
+    assert startup_bytes(card) == STOCK.encode()
+
+
+@pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
+def test_a_copy_of_the_repository_in_the_folder_is_never_touched(
+    install: Install, repo: Path, card: Path, args: list[str]
+) -> None:
+    """A clone at /media/fat/party-line is where the package would go: an install is refused, and nothing deletes it."""
+    install()
+    shutil.rmtree(card / 'party-line')
+    clone = card / 'party-line'
+    shutil.copytree(repo, clone)
+    (clone / '.git').mkdir()
+    (clone / '.git' / 'HEAD').write_text('ref: refs/heads/main\n')
+    before = {path: path.read_bytes() for path in clone.rglob('*') if path.is_file()}
+    installed = startup_bytes(card)
+    done = install(*args)
+    assert {path: path.read_bytes() for path in clone.rglob('*') if path.is_file()} == before
+    if args == ['--uninstall']:
+        assert done.returncode == 0, done.stderr
+        assert f'kept {clone}: it is a copy of the repository' in done.stdout
+        assert startup_bytes(card) == STOCK.encode()
+    else:
+        assert done.returncode == 1
+        assert f'mv {clone} {clone}-src && sh {clone}-src/install.sh' in done.stderr
+        assert startup_bytes(card) == installed
 
 
 def test_an_upgrade_leaves_the_old_copies(install: Install, card: Path) -> None:

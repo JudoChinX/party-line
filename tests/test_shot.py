@@ -320,6 +320,9 @@ _rows_text: dict[str, tuple[str, Optional[tuple[int, int]]]] = {
     'a_third_part': ('1:2:3', None),
     'empty_ends': (':', None),
     'a_plus': ('+1:5', None),
+    'nine_digits': ('0:999999999', (0, 999999999)),
+    'ten_digits': ('0:1000000000', None),
+    'more_digits_than_int_takes': ('0:' + '9' * 5000, None),
     'arabic_indic_digits': ('\u0661:\u0662', None),
 }
 

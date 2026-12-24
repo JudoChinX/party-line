@@ -25,7 +25,7 @@ A report is in scope if it shows that the package, `install.sh` or the files in 
 - send the unit a word, a frame type or a field that is not in the audit's list, or write to its card other than through
   `shot` and, with `--apply`, `put`, `mv`, `rm`, `mkdir` and `save`, or replace a file there without `--replace`, or
   replace or remove one (but for the capture `shot --rm` took) without a copy of it kept first, or flash the unit other
-  than through `fwup go --apply`, or with a staged version older than 1.99.0 (button presses sent with `remote` do
+  than through `fwup go --apply`, or with a staged version older than 1.99.0 or other than the one named (button presses sent with `remote` do
   whatever the unit's menu does, and are not a card-write bug in the package);
 - delete or damage something on the MiSTer other than what the audit says it writes, including a way for the installer
   to damage `/media/fat/linux/user-startup.sh` or leave it unbootable;

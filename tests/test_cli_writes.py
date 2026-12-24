@@ -166,12 +166,12 @@ def test_fwup_go_tells_of_the_flash_on_stderr_in_the_text_form_only(
     rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The text form warns before the line goes out; with --json stderr stays empty."""
-    assert cli.main(['fwup', 'go', '--apply']) == 0
+    assert cli.main(['fwup', 'go', '1.99.27', '--apply']) == 0
     said = capsys.readouterr()
     assert said.out == 'the unit came back on 1.99.27\n'
     assert said.err == "rt4k: flashing 1.99.21 to 1.99.27: do not cut the unit's power\n"
     rt4k.faults.writes.staged = '1.99.28'
-    assert cli.main(['--json', 'fwup', 'go', '--apply']) == 0
+    assert cli.main(['--json', 'fwup', 'go', '1.99.28', '--apply']) == 0
     assert capsys.readouterr().err == ''
 
 
@@ -186,7 +186,7 @@ def test_ctrl_c_while_waiting_for_the_unit_frees_the_port(
 
     monkeypatch.setattr(writes, '_sleep', interrupted)
     before = len(os.listdir('/proc/self/fd'))
-    assert cli.main(['fwup', 'go', '--apply']) == 130
+    assert cli.main(['fwup', 'go', '1.99.27', '--apply']) == 130
     clock.settle()
     assert port.lock_holder() is None
     assert len(os.listdir('/proc/self/fd')) == before
@@ -209,6 +209,6 @@ def test_ctrl_c_right_after_fwup_go_sends_nothing_more(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(session.Session, '_write', noted)
     monkeypatch.setattr(session.Session, '_read', interrupted)
-    assert cli.main(['fwup', 'go', '--apply']) == 130
+    assert cli.main(['fwup', 'go', '1.99.27', '--apply']) == 130
     assert sent[-1].startswith(b'fwup go')
     assert port.lock_holder() is None
