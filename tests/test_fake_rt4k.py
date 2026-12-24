@@ -479,6 +479,97 @@ def test_an_ack_for_another_frame_releases_nothing(rt4k: FakeRT4K, client: int) 
     _nothing_else_was_sent(client)
 
 
+def _start_put(client: int, content: bytes, digest: str = '') -> None:
+    """Send a `put` line for content and read the ready line."""
+    digest = digest or hashlib.sha256(content).hexdigest()
+    os.write(client, f'put {len(content)} {digest} /a.bin\r'.encode())
+    ready = f'[COM] put ready nonce=0x{fake_rt4k.NONCE:04X}\n'.encode()
+    assert _read(client, len(ready)) == ready
+
+
+def _data(seq: int, payload: bytes = b'') -> bytes:
+    """One data frame of an upload."""
+    return rtl1.encode_frame(fake_rt4k.NONCE, rtl1.TYPE_DATA, seq, payload)
+
+
+def _naked(said: bytes, seq: int = 0) -> bytes:
+    """A NAK frame, numbered as the frame expected next, with the unit's line behind it, no line break between."""
+    return rtl1.encode_frame(fake_rt4k.NONCE, rtl1.TYPE_NAK, seq, b'\x06') + said
+
+
+_put_cases = {
+    'whole': {'digest': '', 'said': b'[COM] put done\n', 'files': {'/a.bin': b'abc'}},
+    'a_wrong_digest': {'digest': '0' * 64, 'said': b'[COM] put fail: size/sha mismatch\n', 'files': {}},
+}
+
+
+@pytest.mark.parametrize('case', _put_cases.values(), ids=_put_cases.keys())
+def test_a_put_is_checked_when_the_empty_frame_comes(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """The file is stored only if its size and digest are those of the `put` line."""
+    _start_put(client, b'abc', case['digest'])
+    os.write(client, _data(0, b'abc') + _data(1))
+    assert _read(client, len(case['said'])) == case['said']
+    assert rt4k.files == case['files']
+
+
+_broken_put_cases = {
+    'a_frame_out_of_sequence': {'sent': _data(1, b'abc'), 'said': _naked(b'[COM] put fail: seq\n')},
+    'an_abort': {
+        'sent': rtl1.encode_frame(fake_rt4k.NONCE, rtl1.TYPE_ABORT, 0),
+        'said': _naked(b'[COM] put timeout\n'),
+    },
+}
+
+
+@pytest.mark.parametrize('case', _broken_put_cases.values(), ids=_broken_put_cases.keys())
+def test_an_upload_that_ends_badly_says_so_behind_a_nak(rt4k: FakeRT4K, client: int, case: dict) -> None:
+    """The line follows the frame's bytes, and the unit answers the next command."""
+    _start_put(client, b'abc')
+    os.write(client, case['sent'])
+    assert _read(client, len(case['said'])) == case['said']
+    os.write(client, b'no\r')
+    assert _read(client, len(b'[COM] Bad Command: no\n')) == b'[COM] Bad Command: no\n'
+    assert rt4k.files == {}
+
+
+def test_an_upload_that_times_out_numbers_its_nak_as_the_frame_expected(rt4k: FakeRT4K, client: int) -> None:
+    """The captured NAK after two frames carries sequence 2."""
+    rt4k.faults.writes.timeout_after = 2
+    _start_put(client, b'abc')
+    os.write(client, _data(0, b'a') + _data(1, b'b'))
+    expected = _naked(b'[COM] put timeout\n', 2)
+    assert _read(client, len(expected)) == expected
+
+
+def test_a_data_frame_of_another_nonce_is_no_part_of_the_upload(rt4k: FakeRT4K, client: int) -> None:
+    """The unit takes the frames of the nonce it announced and no others."""
+    _start_put(client, b'abc')
+    other = fake_rt4k.NONCE ^ 1
+    os.write(client, rtl1.encode_frame(other, rtl1.TYPE_DATA, 0, b'xyz') + _data(0, b'abc') + _data(1))
+    assert _read(client, len(b'[COM] put done\n')) == b'[COM] put done\n'
+    assert rt4k.files == {'/a.bin': b'abc'}
+
+
+def test_an_upload_swallows_lines_and_a_silent_one_says_nothing(rt4k: FakeRT4K, client: int) -> None:
+    """A line during an upload is not answered; with silent_after_ready no frame is either, the abort included."""
+    rt4k.faults.writes.silent_after_ready = True
+    _start_put(client, b'abc')
+    os.write(client, b'ver\r')
+    os.write(client, _data(0, b'abc') + _data(1) + rtl1.encode_frame(fake_rt4k.NONCE, rtl1.TYPE_ABORT, 2))
+    _wait(lambda: len(rt4k.frames) == 3)
+    _nothing_else_was_sent(client)
+    assert rt4k.files == {}
+
+
+def test_a_data_frame_with_no_upload_costs_the_next_line(rt4k: FakeRT4K, client: int) -> None:
+    """The unit takes it for the start of a command line, as it does a late abort."""
+    os.write(client, rtl1.encode_frame(0x1200, rtl1.TYPE_DATA, 0))
+    _wait(lambda: len(rt4k.frames) == 1)
+    os.write(client, b'ver\r')
+    expected = b'[COM] Bad Command: \xa5Z\n'
+    assert _read(client, len(expected)) == expected
+
+
 def test_peek_serves_the_live_block_in_rows_of_thirty_two(rt4k: FakeRT4K, client: int) -> None:
     """Rows are `peek <5 hex digits> <upper-case hex>`, each address continuing the last; a scripted reply wins."""
     rt4k.block[0x100:0x122] = bytes(range(34))

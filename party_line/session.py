@@ -37,6 +37,10 @@ REPLY_IDLE_S = 0.18
 RUN_BAUD = 2000000
 STALL_S = 2.0
 TRANSFER_BAUD = 1000000
+UPLOAD_DONE_S = 10.0
+# The unit gives up an upload 4.4 to 4.5 s after the last byte (firmware 1.99.26).
+UPLOAD_DRAIN_S = 6.0
+UPLOAD_RATE = 100000
 WAKE_REPLY_S = 2.0
 WINDOW = 262144
 WINDOW_ATTEMPTS = 4
@@ -113,6 +117,31 @@ class _Receiver:
             raise _Retry(f'the unit sent more than {WINDOW} bytes in one window')
         self.seq += 1
         return rtl1.encode_frame(self.nonce, rtl1.TYPE_ACK, frame.seq)
+
+
+class _Upload:
+    """The lines the unit says while a file is going to it."""
+
+    def __init__(self) -> None:
+        """Nothing has been said."""
+        self.others = 0
+
+    def accept(self, text: str, sent: bool) -> bool:
+        """Whether a line is `put done`, once the whole file is sent.
+
+        Raises:
+            RefusedError: If the line is the unit ending the upload any other way.
+            SessionError: If there have been more than MAX_REPLY_LINES other lines.
+        """
+        said = wording.upload_line(text)
+        done = sent and said == 'put done'
+        if said is not None and not done and (sent or not said.startswith('put ready')):
+            raise RefusedError(f'the unit ended the upload: {said}', [said])
+        if not done:
+            self.others += 1
+            if self.others > MAX_REPLY_LINES:
+                raise SessionError(f'the unit said more than {MAX_REPLY_LINES} lines during an upload')
+        return done
 
 
 class _Stay:
@@ -533,6 +562,33 @@ class Session:
             raise _Mismatch('the data does not match the SHA-256 the unit sent')
         return data
 
+    def _give_up(self, abort: bytes) -> None:
+        """End an upload that did not succeed, and wait until the unit has given it up.
+
+        The abort frame is written if there is one; on firmware 1.99.26 it does nothing, and the wait is what ends the
+        upload. A bare line ending then clears what the unit may hold of a line. A port that fails here is let go: the
+        error that ended the upload is the one to report.
+        """
+        try:
+            if abort:
+                self._write(abort)
+            self._drain(UPLOAD_DRAIN_S)
+            self._write(b'\r\n')
+            self._drain(_DRAIN_S)
+        except (OSError, SessionError):
+            pass
+
+    def _hear(self, upload: _Upload, timeout: float, sent: bool) -> bool:
+        """Take in what arrives within timeout seconds, and say whether the unit has said `put done`."""
+        self._buffer = self._buffer[self._pos :] + self._read(timeout)
+        self._pos = 0
+        done = False
+        text = self._next_line()
+        while text is not None and not done:
+            done = upload.accept(text, sent)
+            text = None if done else self._next_line()
+        return done
+
     def _leave(self) -> None:
         """Come back from a stay; only the outermost one changes the speed."""
         self._depth -= 1
@@ -692,6 +748,64 @@ class Session:
                 self._negotiate(RUN_BAUD)
             except (OSError, port.PortError, SessionError) as error:
                 self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
+
+    def _send_file(self, nonce: int, content: bytes) -> None:
+        """Send a file's frames after `put ready`, the empty one last, and wait for `put done`.
+
+        Whatever ends this but success, Ctrl-C included, the upload is given up: with an abort frame unless the unit
+        has already ended it, and not at all on a port that has failed.
+
+        Raises:
+            RefusedError: If the unit ends the upload.
+            NoReplyError: If `put done` does not come in time.
+            SessionError: If the unit says too much, or a line that is too long.
+            OSError: If the port fails.
+        """
+        upload = _Upload()
+        last = -(-len(content) // rtl1.MAX_PAYLOAD)
+        seq = 0
+        try:
+            for seq in range(last + 1):
+                chunk = content[seq * rtl1.MAX_PAYLOAD : (seq + 1) * rtl1.MAX_PAYLOAD]
+                self._write(rtl1.encode_frame(nonce, rtl1.TYPE_DATA, seq, chunk))
+                if seq < last:
+                    self._hear(upload, 0.0, False)
+            end = _now() + max(UPLOAD_DONE_S, len(content) / UPLOAD_RATE)
+            while not self._hear(upload, end - _now(), True):
+                if _now() >= end:
+                    raise NoReplyError('no `put done`: whether the file was stored is not known')
+        except OSError:
+            raise
+        except BaseException as error:
+            refused = isinstance(error, RefusedError)
+            self._give_up(b'' if refused else rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
+            raise
+
+    def _upload_nonce(self, wire: str) -> int:
+        """Send a `put` line and take the nonce of its ready line.
+
+        No frame can be built without it, so a unit that gives none is only waited out. So is one whose line is not a
+        refusal it is known to give: it may be a damaged ready line, with the upload open.
+
+        Raises:
+            MissingError: If the unit says a file is not there.
+            RefusedError: If the unit refuses the line.
+            NoReplyError: If it says nothing.
+            SessionError: If it says something that is neither, or gives no usable nonce.
+            OSError: If the port fails.
+        """
+        try:
+            _, ready = self._ready(wire)
+            return _nonce(ready)
+        except (OSError, MissingError):
+            raise
+        except RefusedError as error:
+            if not wording.refuses_put(error.lines[-1]):
+                self._give_up(b'')
+            raise
+        except BaseException:
+            self._give_up(b'')
+            raise
 
     def _ver(self) -> dict[str, str]:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
@@ -1012,6 +1126,38 @@ class Session:
             TRANSFER_BAUD; the block is then not run.
         """
         return _Stay(self._enter, self._leave)
+
+    def upload(self, command: commands.Command, path: str, content: bytes) -> Reply:
+        """Send a file to the card, at TRANSFER_BAUD. The unit overwrites a file that is there without asking.
+
+        The unit checks the size and SHA-256 of what it received. Its data frames are not acknowledged, and nothing is
+        sent a second time.
+
+        Args:
+            command: The row to send; its kind must be KIND_UPLOAD, and its wire text takes the path, `size` and
+                `digest`.
+            path: Where to put the file, as the row's validation accepts it.
+            content: The whole file.
+
+        Returns:
+            A reply whose lines hold `put done`.
+
+        Raises:
+            commands.ValidationError: If the path or the size is not safe to send; nothing is sent.
+            ValueError: If the command is not an upload; nothing is sent.
+            RefusedError: If the unit refuses the file or ends the upload.
+            NoReplyError: If the unit says nothing.
+            SessionError: If the conversation fails.
+            OSError: If the port fails.
+
+        After any failure but RefusedError once every frame was sent, whether the file was stored is not known.
+        """
+        if command.kind != commands.KIND_UPLOAD:
+            raise ValueError(f'{command.name} is not an upload')
+        wire = command.render(path, size=len(content), digest=hashlib.sha256(content).hexdigest())
+        with self.transfer():
+            self._send_file(self._upload_nonce(wire), content)
+        return Reply(['put done'])
 
     def wake(self) -> Reply:
         """Send `pwr on`, finding the unit first if it answers `ver`; if it answers at no speed, send it blind.

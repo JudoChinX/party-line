@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 from typing import Callable
+from typing import Optional
 
 from party_line import commands
 from party_line import rtl1
@@ -17,6 +18,9 @@ READY = re.compile(r'(\w+) ready .*')
 REPLY_PREFIXES = ('[COM] ', '[MCU] ')
 
 _ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
+_PUT_REFUSED = re.compile(r'Bad Command.*|put(?::| err:| fail:) .*')
+# A NAK frame's bytes may stand before the prefix, with no line break between them.
+_UPLOAD = re.compile(r'(?:.*\[(?:COM|MCU)\] )?(put .*)')
 
 
 def clean(raw: bytes) -> str:
@@ -84,6 +88,18 @@ def is_ready(text: str) -> bool:
     return READY.fullmatch(text) is not None or MISSING.fullmatch(text) is not None or _ERROR.search(text) is not None
 
 
+def refuses_put(text: str) -> bool:
+    """Whether a line is a known refusal of a `put` line, one after which no upload is open.
+
+    Args:
+        text: A reply line, its prefix stripped.
+
+    Returns:
+        True for `Bad Command...`, `put: ...`, `put err: ...` and `put fail: ...`, matched from the start of the line.
+    """
+    return _PUT_REFUSED.fullmatch(text) is not None
+
+
 def says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
     """Whether the last of the lines matches the pattern and names this rate.
 
@@ -97,3 +113,16 @@ def says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
     """
     found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
     return found is not None and int(found.group(1)) == rate
+
+
+def upload_line(text: str) -> Optional[str]:
+    """The unit's word on an upload, if a line holds it.
+
+    Args:
+        text: A reply line, its prefix stripped if it began with one.
+
+    Returns:
+        The `put ...` line, whether it is the whole line or follows a prefix that other bytes stand before; else None.
+    """
+    found = _UPLOAD.fullmatch(text)
+    return found.group(1) if found else None

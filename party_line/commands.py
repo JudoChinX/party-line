@@ -1,9 +1,10 @@
 """The complete set of commands party_line can send to the RT4K.
 
-COMMANDS is the only way to put a word on the wire: the session's wire format
-and the test that only these words reach the tty are derived from it, and so
-are the subcommands of the commands that are one row each. A command made of
-several rows is a function of its own that sends only rows of this table.
+COMMANDS is the only way for a command to put a word on the wire: the
+session's wire format and the test that only these words reach the tty are
+derived from it, and so are the subcommands of the commands that are one row
+each. A command made of several rows is a function of its own that sends only
+rows of this table.
 """
 
 from __future__ import annotations
@@ -18,10 +19,12 @@ from typing import Optional
 from party_line import firmware
 
 DATA_FIELD = 'data'
+DIGEST_FIELD = 'digest'
 KIND_ACKED = 'acked'
 KIND_LISTING = 'listing'
 KIND_RANGED = 'ranged'
 KIND_TEXT = 'text'
+KIND_UPLOAD = 'upload'
 LISTING_ENTRY = 'ent '
 LISTING_TRUNCATED = 'ls truncated'
 MAX_DATA_BYTES = 64
@@ -32,7 +35,7 @@ MAX_PATH_LENGTH = 200
 MAX_PEEK_ROWS = 64
 MAX_VMEAS_BYTES = 4096
 MAX_VMEAS_CHUNK = 256
-NUMBER_FIELDS = frozenset(['length', 'offset'])
+NUMBER_FIELDS = frozenset(['length', 'offset', 'size'])
 PROFILE_SUFFIX = '.rt4'
 REMOTE_KEYS = frozenset(
     ['adc', 'aud', 'back', 'buffer', 'col', 'diag', 'down', 'gain', 'genlock', 'input', 'left', 'menu', 'ok']
@@ -56,6 +59,9 @@ _CURSOR_COLOUR = 0x40
 _FIELD = re.compile(r'(?<!\w)(\w+)=(\S+)')
 _FOOTER_MODE = re.compile(r'v[0-9]+(?:\.[0-9]+)+, Mode: (\S.*)')
 _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
+_HEX_DIGEST = re.compile(r'[0-9a-f]{64}')
+# What each field that is not a number must look like.
+_HEX_FIELDS = {DATA_FIELD: _HEX_DATA, DIGEST_FIELD: _HEX_DIGEST}
 _OVERLAY_MODE = re.compile(r'Detected Mode: +(\S.*)')
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
 _PEEK_ROW = re.compile(r'peek ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
@@ -80,7 +86,7 @@ def _check_field(name: str, field: Any) -> Any:
     if name in NUMBER_FIELDS:
         if not isinstance(field, int) or isinstance(field, bool) or not 0 <= field <= MAX_FIELD_NUMBER:
             raise ValidationError(f'{name} must be an integer from 0 to {MAX_FIELD_NUMBER}: {field!r}')
-    elif name != DATA_FIELD or not isinstance(field, str) or not _HEX_DATA.fullmatch(field):
+    elif name not in _HEX_FIELDS or not isinstance(field, str) or not _HEX_FIELDS[name].fullmatch(field):
         raise ValidationError(f'{name} is not a field the wire text can take, or its value is unsafe: {field!r}')
     return field
 
@@ -552,8 +558,8 @@ class Command:
     Attributes:
         name: The CLI subcommand.
         wire: What is sent, with '{}' where the argument goes.
-        kind: KIND_TEXT, KIND_LISTING, KIND_ACKED (one acknowledged download) or KIND_RANGED
-            (a file read window by window).
+        kind: KIND_TEXT, KIND_LISTING, KIND_ACKED (one acknowledged download), KIND_RANGED
+            (a file read window by window) or KIND_UPLOAD (a file sent to the card).
         help: One line for --help and the README.
         parse: Turns the reply into a result's data: reply lines for text and
             listing rows, (bytes, ready-line fields) for downloads. Pure.
@@ -582,8 +588,8 @@ class Command:
 
         Args:
             value: The argument, or None for commands that take none.
-            **fields: Named parts of the wire text: offset and length (ints in
-                0..0x4000000) and data (2-128 lower-case hex characters).
+            **fields: Named parts of the wire text: offset, length and size (ints in
+                0..0x4000000), data (2-128 lower-case hex characters) and digest (64 of them).
 
         Returns:
             The wire text, without the trailing carriage return.

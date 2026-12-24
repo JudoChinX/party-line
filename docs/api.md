@@ -402,6 +402,32 @@ transfer, the unit told to stop.
 
 `Result.content` holds the bytes of a download; `Result.warning` the text the command line prints on stderr.
 
+### A session of your own
+
+A program that does several things with the unit can take the port once and keep one session. These names are stable
+too:
+
+| Name | What it is |
+|---|---|
+| `api.with_session(name, wait_s, action)` | Takes the lock, finds the unit, runs `action` on the open session and releases both. `action` returns a `Result`; what it raises for the unit, the port or an argument comes back as a failed one. |
+| `api.Action` | The type of `action`: it takes a `session.Session` and returns a `Result`. |
+| `api.Result` | What a command did, as above. |
+| `session.connect()` | Returns a `Session` and the port's warning, if any. It takes no lock: hold `port.take_lock` yourself, and `close()` the session. |
+| `port.take_lock(wait_s)`, `port.drop_lock()` | Claim the port and give it back. |
+| `commands.Command`, `commands.BY_NAME` | A row of the allowlist, and the package's rows by name. |
+| `Session.send(command, value=None)` | One text or listing command. |
+| `Session.download(command)` | One acknowledged download, such as the menu. |
+| `Session.fetch(command, path, offset=0, length=None)` | A file, or a part of it. |
+| `Session.fetch_ranges(command, path, ranges)` | Several parts of a file. |
+| `Session.upload(command, path, content)` | Sends `content` to the card. The unit overwrites a file that is there without asking. No row of the package uploads, so the row is the caller's, of kind `commands.KIND_UPLOAD`, with `{}` for the path, the fields `{size}` and `{digest}`, and an `arg` and a `validate` for the path. It has run against the fake unit only. |
+| `Session.transfer()` | A `with` block at 1,000,000 baud. The transfers inside it share one change of speed, and it may be nested. |
+
+The methods of a session raise rather than return a failed `Result`: `commands.ValidationError` for an argument that is
+not safe to send, `ValueError` for a row of the wrong kind, `session.NoReplyError`, `session.MissingError`,
+`session.RefusedError` or another `session.SessionError` for what the unit did, and `OSError` or `port.PortError` for
+the port. After any failure of an upload but `session.RefusedError` once every frame was sent, whether the file was
+stored is not known.
+
 ## Appendix: the whole of `set list`
 
 ```

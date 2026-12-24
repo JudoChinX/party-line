@@ -127,9 +127,9 @@ def _check_path(path: str) -> None:
 
 ## Adding a command
 
-Nothing can put a word on the wire except a row of `commands.COMMANDS` and the speed change (`baud`), which `session`
-sends itself. A command is **either** a row of that table **or** a function of its own with a subcommand built by hand,
-and the difference is what its result is made of:
+No command can put a word on the wire except through a row of `commands.COMMANDS` and the speed change (`baud`),
+which `session` sends itself. A command is **either** a row of that table **or** a function of its own with a
+subcommand built by hand, and the difference is what its result is made of:
 
 - **A row** when the command sends one line, or runs one transfer, and its result is that reply parsed. `ver`,
   `stat`, `get` and `sget` are rows, and the command line, `api.run(name)` and the tests are derived from the row.

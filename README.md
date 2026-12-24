@@ -203,7 +203,7 @@ next core change. The map is read when the watcher starts; restart it after an e
 - A process ended by SIGTERM or SIGHUP (a closed SSH session, say) cannot clean up: it sends no abort and leaves the lock
   and the unit's speed as they were. The next run takes over a dead holder's lock and finds the unit's speed itself.
 - `osd2`, `sget`, `vmeas`, `mode` and `dv1` only read. `dv1` has no way to change the setting, `mode` presses no key and never opens
-  the menu, and the package still uploads nothing and deletes only the capture a `shot --rm` run took.
+  the menu. No command uploads anything, and the only thing the package deletes is the capture a `shot --rm` run took.
 - There is deliberately **no firmware-flashing tool**.
 - Everything that comes back from the unit is treated as untrusted: replies and transfers have deadlines and size
   caps, and a unit that is silent, unplugged or babbling gives an error, not a hang.

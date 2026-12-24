@@ -370,7 +370,7 @@ def test_the_audits_frame_types_are_the_only_ones_written() -> None:
     listed = {
         int(number) for number in re.findall(r'^\| (\d+) \| ', _section(_audit(), 'Everything it can send'), re.M)
     }
-    assert written == {rtl1.TYPE_ACK, rtl1.TYPE_ABORT} == listed
+    assert written == {rtl1.TYPE_DATA, rtl1.TYPE_ACK, rtl1.TYPE_ABORT} == listed
 
 
 def test_the_audits_imports_are_the_imports_of_the_package() -> None:
