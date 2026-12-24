@@ -42,6 +42,8 @@ WIRE_WORDS = {
     'vmeas',
     'status',
     'put',
+    'mv',
+    'mkdir',
 }
 
 
@@ -167,6 +169,9 @@ _driven = {
     'vmeas': [],
     'mode': [],
     'put': [str(LAUNCHER), '/x.bin', '--apply'],
+    'mv': ['/x.bin', '/y.bin', '--apply'],
+    'rm': ['/y.bin', '--apply'],
+    'mkdir': ['/d', '--apply'],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }
@@ -265,7 +270,7 @@ def test_the_cursor_is_a_row_of_the_screen() -> None:
 
 MEMORY_WORDS = frozenset(['peek', 'poke', 'apply'])
 MEMORY_MODULES = frozenset(['commands.py', 'settings.py'])
-CAPTURE_WORDS = frozenset(['rm', 'snap', 'snap-status', 'snap-take'])
+CAPTURE_WORDS = frozenset(['snap', 'snap-status', 'snap-take'])
 CAPTURE_MODULES = frozenset(['commands.py', 'shot.py'])
 
 
@@ -330,8 +335,8 @@ def test_only_the_commands_table_and_the_settings_module_name_the_memory_command
 
 _capture_scanned = {
     'a_row_name': ('x = BY_NAME["snap-take"]', True),
-    'the_delete': ('x = BY_NAME["rm"]', True),
-    'a_wire_line': ('x = f"rm {path}"', True),
+    'the_delete': ('x = BY_NAME["rm"]', False),
+    'a_wire_line': ('x = f"rm {path}"', False),
     'a_snap_wire_line': ('x = "snap 2"', True),
     'the_status_row': ('x = "snap-status"', True),
     'a_word_later_in_a_string': ('x = "do not rm it"', False),
@@ -347,23 +352,65 @@ def test_the_scan_sees_a_capture_word_however_it_is_quoted(case: tuple[str, bool
 
 
 def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands() -> None:
-    """The words that make the unit write to or delete from its card are the strings of two modules and no other."""
+    """The words that make the unit capture to its card are the strings of two modules and no other."""
     modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
     named = {module.name for module in modules if names_a_capture_word(module.read_text(encoding='utf-8'))}
     assert named == CAPTURE_MODULES
 
 
-WRITE_ROWS = frozenset(['card-put'])
+def takes_the_delete_row(source: str) -> bool:
+    """Whether the source takes the screenshot delete from the table: a subscript `BY_NAME['rm']`."""
+    return any(
+        isinstance(node, ast.Subscript)
+        and getattr(node.value, 'attr', getattr(node.value, 'id', '')) == 'BY_NAME'
+        and isinstance(node.slice, ast.Constant)
+        and node.slice.value == 'rm'
+        for node in ast.walk(ast.parse(source))
+    )
+
+
+_delete_cases = {
+    'the_row_through_its_module': ('x = commands.BY_NAME["rm"]', True),
+    'the_row_by_its_name_alone': ('x = BY_NAME["rm"]', True),
+    'another_row': ('x = commands.BY_NAME["card-rm"]', False),
+    'another_table': ('x = DONE["rm"]', False),
+    'the_bare_word': ('x = "rm"', False),
+}
+
+
+@pytest.mark.parametrize('case', _delete_cases.values(), ids=list(_delete_cases))
+def test_the_scan_sees_the_screenshot_delete(case: tuple[str, bool]) -> None:
+    """The scan below is only worth running if it sees the row taken, and nothing else."""
+    source, found = case
+    assert takes_the_delete_row(source) is found
+
+
+def test_only_the_shot_module_sends_the_screenshot_delete() -> None:
+    """The delete that keeps no copy is taken from the table by one module."""
+    modules = Path(party_line.__file__).parent.glob('*.py')
+    named = {module.name for module in modules if takes_the_delete_row(module.read_text(encoding='utf-8'))}
+    assert named == {'shot.py'}
+
+
+WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir'])
 GATE_MODULE = 'writes.py'
 ROW_MODULES = frozenset(['commands.py', GATE_MODULE])
+
+
+def _sends_another_row(node: ast.AST) -> bool:
+    """Whether a node is a call of `_send` whose row is not one of the write rows, written out."""
+    called = isinstance(node, ast.Call) and getattr(node.func, 'id', '') == '_send'
+    row = node.args[2] if called and len(node.args) > 2 else None  # type: ignore[attr-defined]
+    return called and not (isinstance(row, ast.Constant) and row.value in WRITE_ROWS)
 
 
 def gate_violations(module: str, source: str) -> list[str]:
     """Where a module names a write row, or uploads, other than the gate allows.
 
-    A row's name is a string of the table's module and of writes.py, and in writes.py only the third argument of a
-    call of `_send`. Only writes.py takes `.upload`, called or not, once, inside `_send`. A name reached by
-    `getattr` is not seen.
+    It reports a row's name in any module but commands.py and writes.py, and in writes.py anywhere but as the third
+    argument of a call of `_send`; a call of `_send` there whose third argument is not such a name written out; and
+    every `.upload`, called or not, but the first one inside `_send` of writes.py. It does not see a name reached by
+    `getattr`.
     """
     tree = ast.parse(source)
     gated = {
@@ -378,7 +425,7 @@ def gate_violations(module: str, source: str) -> list[str]:
         for node in ast.walk(function)
         if isinstance(node, ast.Attribute) and node.attr == 'upload'
     ]
-    found = []
+    found = ['sends another row' for node in ast.walk(tree) if module == GATE_MODULE and _sends_another_row(node)]
     for node in ast.walk(tree):
         if isinstance(node, ast.Constant) and node.value in WRITE_ROWS:
             allowed = module in ROW_MODULES and (module != GATE_MODULE or id(node) in gated)
@@ -393,6 +440,8 @@ _gate_cases = {
     'a_row_sent_around_the_gate': ('writes.py', 'link.send(BY_NAME["card-put"])', True),
     'a_row_in_another_argument': ('writes.py', '_send(link, "card-put", row)', True),
     'a_row_in_another_call': ('writes.py', 'send(link, apply, "card-put")', True),
+    'the_screenshot_delete_through_the_gate': ('writes.py', '_send(link, apply, "rm", path)', True),
+    'a_row_the_scan_cannot_read': ('writes.py', '_send(link, apply, row, path)', True),
     'an_upload_elsewhere': ('api.py', 'link.upload(command, path, content)', True),
     'a_row_through_the_gate': ('writes.py', '_send(link, apply, "card-put", path)', False),
     'an_upload_in_the_gate': ('writes.py', 'def _send():\n    link.upload(command, path, content)', False),
@@ -433,11 +482,56 @@ def test_the_gate_raises_without_apply(rt4k: FakeRT4K, row: str) -> None:
     assert rt4k.written == b''
 
 
-# Each write: its arguments with `{file}` for the file to send, the path it changes, and what its line begins with.
+# Each write: its arguments with `{file}` for the file to send; the path it changes, ending in `/` for a folder; what
+# its line begins with; `flags`, what lets it replace a file; and `refused`, whether the target being there (True) or not
+# being there (False) stops it.
 _writes = {
-    'put': {'args': ['put', '{file}', '/scratch/a.bin'], 'target': '/scratch/a.bin', 'wire': 'put '},
+    'put': {
+        'args': ['put', '{file}', '/scratch/a.bin'],
+        'target': '/scratch/a.bin',
+        'wire': 'put ',
+        'flags': ['--replace'],
+        'refused': None,
+    },
+    'mv_onto_an_existing_name': {
+        'args': ['mv', '/scratch/src.bin', '/scratch/a.bin'],
+        'target': '/scratch/a.bin',
+        'wire': 'mv ',
+        'flags': ['--replace'],
+        'refused': None,
+    },
+    'mv_to_a_new_name': {
+        'args': ['mv', '/scratch/src.bin', '/scratch/new.bin'],
+        'target': '/scratch/new.bin',
+        'wire': 'mv ',
+        'flags': ['--replace'],
+        'refused': None,
+    },
+    'rm_a_file': {
+        'args': ['rm', '/scratch/a.bin'],
+        'target': '/scratch/a.bin',
+        'wire': 'rm ',
+        'flags': [],
+        'refused': False,
+    },
+    'rm_a_folder': {
+        'args': ['rm', '/scratch/dir'],
+        'target': '/scratch/dir/',
+        'wire': 'rm ',
+        'flags': [],
+        'refused': False,
+    },
+    'mkdir': {
+        'args': ['mkdir', '/scratch/dir'],
+        'target': '/scratch/dir/',
+        'wire': 'mkdir ',
+        'flags': [],
+        'refused': True,
+    },
 }
-_replacing = {name: case for name, case in _writes.items() if '{file}' in case['args']}
+# The writes that need a flag to replace a file, and the writes that destroy one and so must keep it first.
+_replacing = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name')}
+_keeping = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name', 'rm_a_file')}
 
 
 def _card_for(rt4k: FakeRT4K, tmp_path: Path, case: dict, there: bool) -> list[str]:
@@ -445,8 +539,9 @@ def _card_for(rt4k: FakeRT4K, tmp_path: Path, case: dict, there: bool) -> list[s
     source = tmp_path / 'source'
     source.write_bytes(b'new')
     rt4k.files['/scratch/'] = b''
+    rt4k.files['/scratch/src.bin'] = b'new'
     if there:
-        rt4k.files[case['target']] = b'old'
+        rt4k.files[case['target']] = b'' if case['target'].endswith('/') else b'old'
     return [str(source) if word == '{file}' else word for word in case['args']]
 
 
@@ -456,7 +551,7 @@ def test_a_dry_run_changes_nothing(rt4k: FakeRT4K, tmp_path: Path, case: dict, t
     """Guarantee 2: without --apply only reads go out, no data frame, and the card is as it was."""
     args = _card_for(rt4k, tmp_path, case, there)
     before = dict(rt4k.files)
-    assert cli.main([*args, '--replace']) == 0
+    assert cli.main([*args, *case['flags']]) == (1 if there is case['refused'] else 0)
     lines = [line for line in rt4k.lines if line.split()[0] not in ('ver', 'baud', 'stat')]
     assert [line for line in lines if line != 'fwup check'] == []
     assert rtl1.TYPE_DATA not in [frame.kind for frame in rt4k.frames]
@@ -473,7 +568,7 @@ def test_a_replace_without_the_flag_changes_nothing(rt4k: FakeRT4K, tmp_path: Pa
     assert rt4k.files == before
 
 
-@pytest.mark.parametrize('case', _replacing.values(), ids=list(_replacing))
+@pytest.mark.parametrize('case', _keeping.values(), ids=list(_keeping))
 def test_no_write_goes_out_without_its_copy(
     rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict
 ) -> None:
@@ -482,12 +577,12 @@ def test_no_write_goes_out_without_its_copy(
     monkeypatch.setattr(writes, 'KEPT', str(tmp_path / 'file' / 'replaced'))
     args = _card_for(rt4k, tmp_path, case, True)
     before = dict(rt4k.files)
-    assert cli.main([*args, '--replace', '--apply']) == cli.EXIT_CODES['io']
+    assert cli.main([*args, *case['flags'], '--apply']) == cli.EXIT_CODES['io']
     assert not [line for line in rt4k.lines if line.startswith(case['wire'])]
     assert rt4k.files == before
 
 
-@pytest.mark.parametrize('case', _replacing.values(), ids=list(_replacing))
+@pytest.mark.parametrize('case', _keeping.values(), ids=list(_keeping))
 def test_the_old_file_is_kept_before_the_first_write(
     rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict
 ) -> None:
@@ -510,7 +605,7 @@ def test_the_old_file_is_kept_before_the_first_write(
     monkeypatch.setattr(session.Session, 'upload', noted_upload)
     monkeypatch.setattr(session.Session, 'send', noted_send)
     args = _card_for(rt4k, tmp_path, case, True)
-    assert cli.main([*args, '--replace', '--apply']) == 0
+    assert cli.main([*args, *case['flags'], '--apply']) == 0
     assert seen[0] == [b'old']
 
 

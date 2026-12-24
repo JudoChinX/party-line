@@ -48,6 +48,9 @@ SUBCOMMANDS = {
     'vmeas',
     'mode',
     'put',
+    'mv',
+    'rm',
+    'mkdir',
     'watch',
 }
 

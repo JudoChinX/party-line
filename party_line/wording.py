@@ -23,6 +23,8 @@ _PUT_REFUSED = re.compile(r'Bad Command.*|put(?::| err:| fail:) .*')
 _UPLOAD = re.compile(r'(?:.*\[(?:COM|MCU)\] )?(put .*)')
 # The lines the unit is known to end an upload with when it did not store the file.
 _UPLOAD_END = re.compile(r'(?:.*\[(?:COM|MCU)\] )?(put(?:(?::| err:| fail:) .*| timeout| aborted))')
+# The lines the unit is known to refuse `mv`, `rm` or `mkdir` with; `%s` is the word.
+_WRITE_REFUSED = BAD_COMMAND + r'.*|%s err=\d+ [A-Z_]+'
 
 
 def clean(raw: bytes) -> str:
@@ -103,6 +105,22 @@ def refuses_put(text: str) -> bool:
         True for `Bad Command...`, `put: ...`, `put err: ...` and `put fail: ...`, matched from the start of the line.
     """
     return _PUT_REFUSED.fullmatch(text) is not None
+
+
+def refuses_write(text: str, word: str) -> bool:
+    """Whether a line is a known refusal of a write that is one line of text.
+
+    Nothing was done after one, except that an error line after a forced write (`mv -f`) does not say so: the
+    target may be gone.
+
+    Args:
+        text: A reply line, its prefix stripped.
+        word: The command's first word.
+
+    Returns:
+        True for `Bad Command...` and `<word> err=<number> <NAME>`, matched from the start of the line to its end.
+    """
+    return re.fullmatch(_WRITE_REFUSED % word, text) is not None
 
 
 def says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:

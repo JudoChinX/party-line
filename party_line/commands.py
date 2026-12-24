@@ -52,6 +52,7 @@ REMOTE_KEYS = frozenset(
 SCREENSHOT_DIR = '/screenshots/'
 SCREENSHOT_SUFFIX = '.png'
 SESSION_WORDS = frozenset(['baud'])
+TARGET_FIELD = 'target'
 # The rows `writes` sends without `apply`, as they only read.
 UNGATED: frozenset[str] = frozenset()
 WOKEN = 'Power On Requested'
@@ -89,11 +90,16 @@ class ValidationError(ValueError):
     """An argument that must never reach the RT4K."""
 
 
-def _check_field(name: str, field: Any) -> Any:
-    """Return a named wire field if it is safe to format into the wire text."""
+def _check_field(name: str, field: Any, rule: Optional[Callable[[str], None]]) -> Any:
+    """Return a named wire field if it is safe to format into the wire text.
+
+    A `target` is a second path, held to `rule`, the row's rule for its first.
+    """
     if name in NUMBER_FIELDS:
         if not isinstance(field, int) or isinstance(field, bool) or not 0 <= field <= MAX_FIELD_NUMBER:
             raise ValidationError(f'{name} must be an integer from 0 to {MAX_FIELD_NUMBER}: {field!r}')
+    elif name == TARGET_FIELD and rule is not None and isinstance(field, str):
+        rule(field)
     elif name not in _HEX_FIELDS or not isinstance(field, str) or not _HEX_FIELDS[name].fullmatch(field):
         raise ValidationError(f'{name} is not a field the wire text can take, or its value is unsafe: {field!r}')
     return field
@@ -602,6 +608,34 @@ def validate_write_path(path: str) -> None:
         )
 
 
+def _as_fat_reads(path: str) -> str:
+    """A path without `.` segments and the dots and spaces that end a name, in lower case.
+
+    FAT drivers drop those, so two spellings may name one thing; what the unit does with them was not measured.
+    """
+    names = (name.rstrip(' .') for name in path.split('/'))
+    return ''.join(f'/{name}' for name in names if name).lower()
+
+
+def check_mv(source: str, target: str, replace: bool) -> None:
+    """Check the line that would move a name on the card, without sending it.
+
+    Args:
+        source: The name to move.
+        target: Its new path.
+        replace: Whether the line could be `mv -f`, which is three characters longer.
+
+    Raises:
+        ValidationError: If a path or the length of the line is not safe to send, or the target is the source or lies
+            below it, compared as `_as_fat_reads` gives them: a folder moved below itself may be lost.
+    """
+    validate_write_path(source)
+    validate_write_path(target)
+    if f'{_as_fat_reads(target)}/'.startswith(f'{_as_fat_reads(source)}/'):
+        raise ValidationError(f'a name cannot be moved onto itself or below itself: {source!r} to {target!r}')
+    BY_NAME['card-mv-force' if replace else 'card-mv'].render(source, target=target)
+
+
 def check_put(path: str, content: bytes) -> None:
     """Check the line that would put a file on the card, without sending it.
 
@@ -653,7 +687,8 @@ class Command:
         Args:
             value: The argument, or None for commands that take none.
             **fields: Named parts of the wire text: offset, length and size (ints in
-                0..0x4000000), data (2-128 lower-case hex characters) and digest (64 of them).
+                0..0x4000000), data (2-128 lower-case hex characters), digest (64 of them) and target (a second
+                path, held to the row's own path rule).
 
         Returns:
             The wire text, without the trailing carriage return.
@@ -669,7 +704,7 @@ class Command:
             if value is None or self.validate is None:
                 raise ValidationError(f'{self.name} needs {self.arg}')
             self.validate(value)
-        checked = {name: _check_field(name, field) for name, field in fields.items()}
+        checked = {name: _check_field(name, field, self.validate) for name, field in fields.items()}
         try:
             wire = self.wire.format(value, **checked)
         except KeyError as error:
@@ -830,6 +865,50 @@ COMMANDS = (
         parse_nothing,
         'PATH',
         validate_write_path,
+        internal=True,
+    ),
+    Command(
+        'card-mv',
+        'mv {}|{target}',
+        KIND_TEXT,
+        'Move or rename on the card.',
+        parse_nothing,
+        'FROM',
+        validate_write_path,
+        expect='mv ok',
+        internal=True,
+    ),
+    Command(
+        'card-mv-force',
+        'mv -f {}|{target}',
+        KIND_TEXT,
+        'Move or rename on the card, over a file that is there.',
+        parse_nothing,
+        'FROM',
+        validate_write_path,
+        expect='mv ok',
+        internal=True,
+    ),
+    Command(
+        'card-rm',
+        'rm {}',
+        KIND_TEXT,
+        'Delete a file or an empty folder from the card.',
+        parse_nothing,
+        'PATH',
+        validate_write_path,
+        expect='rm ok',
+        internal=True,
+    ),
+    Command(
+        'card-mkdir',
+        'mkdir {}',
+        KIND_TEXT,
+        'Make a folder on the card.',
+        parse_nothing,
+        'PATH',
+        validate_write_path,
+        expect='mkdir ok',
         internal=True,
     ),
 )

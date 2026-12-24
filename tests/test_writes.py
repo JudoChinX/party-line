@@ -379,8 +379,8 @@ def test_a_copy_that_cannot_be_written_stops_the_write(
 
 
 _unknown_end_cases = {
-    'a_new_file': {'there': False, 'check': f'rt4k stat {CARD}'},
-    'a_replaced_file': {'there': True, 'check': f'the sha256 that rt4k --json get {CARD} gives'},
+    'a_new_file': {'there': False, 'check': f'rt4k stat {CARD} says'},
+    'a_replaced_file': {'there': True, 'check': f'the sha256 that rt4k --json get {CARD} gives says'},
 }
 
 
@@ -401,7 +401,7 @@ def test_a_put_whose_end_is_not_known_says_so(card: FakeRT4K, tmp_path: Path, ca
     if case['there']:
         assert Path(kept).read_bytes() == b'old'
         copy = f'; the old file is kept in {kept}'
-    assert _message(result).endswith(f'; whether it was done is not known: {case["check"]} says{copy}')
+    assert _message(result).endswith(f'; whether it was done is not known: {case["check"]}{copy}')
 
 
 def test_a_path_with_a_space_is_quoted_in_the_check_named(card: FakeRT4K, tmp_path: Path) -> None:
@@ -589,15 +589,465 @@ def test_the_kept_copies_go_where_the_installer_leaves_them() -> None:
 
 
 def test_the_gate_sends_a_row_that_carries_no_file(card: FakeRT4K) -> None:
-    """A write of one line goes through `send`; `stat` stands in for one, as no such row is there yet."""
+    """A write of one line goes through `send`."""
     card.files[CARD] = b'abc'
     result = api.with_session(
-        'put', 0.0, lambda link: api.Result('put', True, raw=getattr(writes, '_send')(link, True, 'stat', CARD))
+        'rm', 0.0, lambda link: api.Result('rm', True, raw=getattr(writes, '_send')(link, True, 'card-rm', CARD))
     )
-    assert result.raw == [f'stat t=F sz=3 mt=1577836800 at=0x20 nm={CARD}']
+    assert result.raw == ['rm ok']
+    assert CARD not in card.files
 
 
 def test_card_put_is_the_row_put_sends() -> None:
     """The row is internal: only the gate sends it."""
     row = commands.BY_NAME['card-put']
     assert (row.internal, row.kind) == (True, commands.KIND_UPLOAD)
+
+
+OTHER = '/scratch/b.bin'
+_RUNS = {
+    'mv': (
+        lambda apply: writes.run_mv(CARD, OTHER, False, apply),
+        f'mv {CARD}|{OTHER}',
+        f'rt4k stat {CARD} says, as the name is gone once it was moved',
+    ),
+    'rm': (lambda apply: writes.run_rm(CARD, apply), f'rm {CARD}', f'rt4k stat {CARD} says'),
+    'mkdir': (lambda apply: writes.run_mkdir(OTHER, apply), f'mkdir {OTHER}', f'rt4k stat {OTHER} says'),
+}
+
+
+def _clause(result: api.Result) -> str:
+    """The whole clause of a message that names what settles an unknown write."""
+    return _message(result).split('; whether it was done is not known: ')[1].split('; the old file is kept in ')[0]
+
+
+def _changes(rt4k: FakeRT4K) -> list[str]:
+    """The lines the unit was sent that change its card."""
+    return [line for line in rt4k.lines if line.split()[0] in ('mv', 'rm', 'mkdir', 'put')]
+
+
+def test_mv_moves_a_file_and_a_folder(card: FakeRT4K) -> None:
+    """A folder takes what is in it; nothing is kept, as nothing is destroyed."""
+    card.files[CARD] = b'abc'
+    result = writes.run_mv(CARD, OTHER, False, True)
+    assert result.ok
+    assert result.data == {'applied': True, 'from': CARD, 'to': OTHER, 'replaced': False, 'kept': None}
+    assert result.raw == ['mv ok']
+    assert writes.run_mv('/scratch', '/moved', False, True).ok
+    assert card.files == {'/moved/': b'', '/moved/b.bin': b'abc'}
+    assert 'get' not in _words(card)
+
+
+def test_mv_onto_a_file_keeps_that_file(card: FakeRT4K, tmp_path: Path) -> None:
+    """`mv -f`, after the target's old bytes are kept, not the source's."""
+    card.files.update({CARD: b'new', OTHER: b'old bytes'})
+    result = writes.run_mv(CARD, OTHER, True, True)
+    assert result.ok
+    assert result.data['replaced'] is True
+    assert Path(result.data['kept']).read_bytes() == b'old bytes'
+    assert result.data['kept'].endswith(OTHER)
+    assert _changes(card) == [f'mv -f {CARD}|{OTHER}']
+    assert card.files == {'/scratch/': b'', OTHER: b'new'}
+    assert len(_copies(tmp_path)) == 1
+
+
+@pytest.mark.parametrize('replace', [False, True], ids=['plain', 'replace'])
+def test_mv_without_an_existing_target_is_sent_plain(card: FakeRT4K, replace: bool) -> None:
+    """Never `-f` when nothing was found at the target."""
+    card.files[CARD] = b'abc'
+    assert writes.run_mv(CARD, OTHER, replace, True).ok
+    assert _changes(card) == [f'mv {CARD}|{OTHER}']
+
+
+@pytest.mark.parametrize('apply', [False, True], ids=['dry', 'applied'])
+def test_mv_onto_a_file_without_replace_is_refused(card: FakeRT4K, apply: bool) -> None:
+    """The message names the file and the flag, and nothing is sent."""
+    card.files.update({CARD: b'new', OTHER: b'old'})
+    result = writes.run_mv(CARD, OTHER, False, apply)
+    assert _code(result) == api.REFUSED
+    assert f'{OTHER} is there: --replace replaces it' == _message(result)
+    assert (result.data['applied'], result.data['kept']) == (False, None)
+    assert not _changes(card) and 'get' not in _words(card)
+
+
+@pytest.mark.parametrize('replace', [False, True], ids=['plain', 'replace'])
+@pytest.mark.parametrize('source', [CARD, '/scratch/dir'], ids=['a_file', 'a_folder'])
+def test_mv_onto_a_folder_is_refused(card: FakeRT4K, source: str, replace: bool) -> None:
+    """A folder is never replaced, whatever is moved onto it."""
+    card.files.update({CARD: b'new', '/scratch/dir/': b'', '/to/': b''})
+    result = writes.run_mv(source, '/to', replace, True)
+    assert _code(result) == api.REFUSED
+    assert 'folder' in _message(result)
+    assert not _changes(card)
+
+
+_itself_cases = {
+    'the_same_name': ('/A.rt4', '/A.rt4'),
+    'the_same_name_in_another_case': ('/A.rt4', '/a.RT4'),
+    'below_itself': ('/a', '/a/b'),
+    'below_itself_in_another_case': ('/A', '/a/b'),
+    'below_itself_past_a_trailing_dot': ('/profile', '/profile./x'),
+    'below_itself_past_a_dot_segment': ('/a', '/./a/b'),
+    'itself_with_a_trailing_dot': ('/a.rt4', '/a.rt4.'),
+    'itself_with_dots_and_spaces_after_it': ('/a', '/a . .'),
+}
+
+
+@pytest.mark.parametrize('case', _itself_cases.values(), ids=list(_itself_cases))
+def test_mv_onto_itself_is_an_invalid_argument(rt4k: FakeRT4K, case: tuple[str, str]) -> None:
+    """Onto itself or, for a folder, below itself: found before the port is opened."""
+    result = writes.run_mv(*case, True, True)
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+
+
+def test_a_name_that_only_begins_as_the_source_does_is_not_below_it(card: FakeRT4K) -> None:
+    """`/a` to `/ab` is a plain rename."""
+    card.files['/a'] = b'abc'
+    assert writes.run_mv('/a', '/ab', False, True).ok
+    assert card.files['/ab'] == b'abc'
+
+
+def test_an_open_session_refuses_a_bad_mv_before_anything_is_sent(rt4k: FakeRT4K) -> None:
+    """A caller of `mv` gets the same check, with nothing left unknown."""
+    result = api.with_session('mv', 0.0, lambda link: writes.mv(link, '/a', '/a/b', False, True))
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert 'not known' not in _message(result)
+    assert not {'stat', 'mv'} & set(_words(rt4k))
+
+
+@pytest.mark.parametrize('apply', [False, True], ids=['dry', 'applied'])
+def test_mv_of_a_missing_source_is_refused(card: FakeRT4K, apply: bool) -> None:
+    """Nothing is sent but `stat`."""
+    result = writes.run_mv(CARD, OTHER, False, apply)
+    assert _code(result) == api.REFUSED
+    assert CARD in _message(result)
+    assert not _changes(card)
+
+
+def test_a_name_that_appears_before_the_mv_is_refused(card: FakeRT4K) -> None:
+    """The plain `mv` leaves it to the unit, which refuses in its own words."""
+    card.files[CARD] = b'abc'
+    card.replies[f'mv {CARD}|{OTHER}'] = ['[COM] mv err=64 EXIST']
+    result = writes.run_mv(CARD, OTHER, False, True)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is False
+    assert result.raw == ['mv err=64 EXIST']
+
+
+_mv_lines = {
+    'plain': {'replace': False, 'target': 100},
+    'force': {'replace': True, 'target': 97},
+}
+
+
+@pytest.mark.parametrize('case', _mv_lines.values(), ids=list(_mv_lines))
+def test_a_mv_line_over_255_characters_is_refused_before_the_port(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """255 characters go out and 256 never do; with --replace the longer `-f` line is the one counted."""
+    source, target = '/' + 'a' * 150, '/' + 'b' * (case['target'] - 1)
+    rt4k.files[source] = b'new'
+    if case['replace']:
+        rt4k.files[target] = b'old'
+    assert writes.run_mv(source, target, case['replace'], True).ok
+    assert [len(line) for line in _changes(rt4k)] == [255]
+    before = rt4k.written
+    result = writes.run_mv(source, target + 'b', case['replace'], True)
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert '255' in _message(result)
+    assert rt4k.written == before
+
+
+def test_a_mv_whose_force_line_alone_is_too_long_works_without_replace(rt4k: FakeRT4K) -> None:
+    """The limit is that of the line that could be sent."""
+    source, target = '/' + 'a' * 150, '/' + 'b' * 98
+    rt4k.files[source] = b'new'
+    result = writes.run_mv(source, target, True, True)
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+    assert writes.run_mv(source, target, False, True).ok
+
+
+def test_rm_keeps_the_file_first(card: FakeRT4K) -> None:
+    """The bytes are on the MiSTer before the `rm` line goes out."""
+    card.files[CARD] = b'old bytes'
+    result = writes.run_rm(CARD, True)
+    assert result.ok
+    assert result.raw == ['rm ok']
+    kept = result.data['kept']
+    assert result.data == {'applied': True, 'path': CARD, 'type': 'F', 'size': 9, 'kept': kept}
+    assert Path(kept).read_bytes() == b'old bytes'
+    words = _words(card)
+    assert words.index('get') < words.index('rm')
+    assert CARD not in card.files
+
+
+def test_a_dry_rm_reads_and_stops(card: FakeRT4K, tmp_path: Path) -> None:
+    """It says what is there and keeps nothing."""
+    card.files[CARD] = b'old'
+    result = writes.run_rm(CARD, False)
+    assert result.ok
+    assert result.data == {'applied': False, 'path': CARD, 'type': 'F', 'size': 3, 'kept': None}
+    assert result.raw == []
+    assert not _changes(card) and not _copies(tmp_path)
+
+
+def test_rm_of_an_empty_folder_keeps_nothing(card: FakeRT4K, tmp_path: Path) -> None:
+    """A folder has no size and no bytes to keep."""
+    result = writes.run_rm('/scratch', True)
+    assert result.ok
+    assert result.data == {'applied': True, 'path': '/scratch', 'type': 'D', 'size': None, 'kept': None}
+    assert card.files == {}
+    assert 'get' not in _words(card) and not _copies(tmp_path)
+
+
+def test_rm_of_a_folder_with_files_is_refused_in_the_units_words(card: FakeRT4K) -> None:
+    """The unit is what knows the folder is not empty."""
+    card.files[CARD] = b'abc'
+    result = writes.run_rm('/scratch', True)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is False
+    assert result.raw == ['rm err=70 NOTEMPTY']
+    assert 'rm err=70 NOTEMPTY' in _message(result)
+    assert card.files[CARD] == b'abc'
+
+
+@pytest.mark.parametrize('apply', [False, True], ids=['dry', 'applied'])
+def test_rm_of_a_missing_name_is_refused_and_not_sent(card: FakeRT4K, apply: bool) -> None:
+    """`stat` says it is not there, and that ends it."""
+    result = writes.run_rm(CARD, apply)
+    assert _code(result) == api.REFUSED
+    assert CARD in _message(result)
+    assert (result.data['type'], result.data['size']) == (None, None)
+    assert not _changes(card)
+
+
+@pytest.mark.parametrize('apply', [False, True], ids=['dry', 'applied'])
+def test_rm_of_a_file_over_the_limit_is_refused(card: FakeRT4K, apply: bool) -> None:
+    """No copy of it could be kept, so it stays."""
+    card.files[CARD] = b'old'
+    card.replies[f'stat {CARD}'] = [f'[COM] stat t=F sz={session.MAX_FILE + 1} nm={CARD}']
+    result = writes.run_rm(CARD, apply)
+    assert _code(result) == api.REFUSED
+    assert 'left as it is' in _message(result)
+    assert not {'get', 'rm'} & set(_words(card))
+
+
+@pytest.mark.parametrize('size', ['', 'sz=1x', 'sz=-1'], ids=['none', 'garbled', 'negative'])
+def test_rm_of_a_file_without_a_usable_size_sends_nothing(card: FakeRT4K, size: str) -> None:
+    """The copy could not be checked, so none is made and nothing is deleted."""
+    card.files[CARD] = b'old'
+    card.replies[f'stat {CARD}'] = [f'[COM] stat t=F {size} nm={CARD}']
+    result = writes.run_rm(CARD, True)
+    assert _code(result) == api.PROTOCOL
+    assert not {'get', 'rm'} & set(_words(card))
+
+
+def test_mkdir_makes_a_folder(card: FakeRT4K) -> None:
+    """A dry run first says it would."""
+    path = '/scratch/My Folder'
+    dry = writes.run_mkdir(path, False)
+    assert dry.ok and dry.data == {'applied': False, 'path': path}
+    assert not _changes(card)
+    result = writes.run_mkdir(path, True)
+    assert result.ok
+    assert result.data == {'applied': True, 'path': path}
+    assert result.raw == ['mkdir ok']
+    assert f'{path}/' in card.files
+
+
+@pytest.mark.parametrize('there', [CARD, f'{CARD}/'], ids=['a_file', 'a_folder'])
+def test_mkdir_of_an_existing_name_is_refused(card: FakeRT4K, there: str) -> None:
+    """Either kind of name is taken."""
+    card.files[there] = b''
+    result = writes.run_mkdir(CARD, True)
+    assert _code(result) == api.REFUSED
+    assert CARD in _message(result)
+    assert not _changes(card)
+
+
+@pytest.mark.usefixtures('rt4k')
+def test_mkdir_without_its_parent_is_refused_by_the_unit() -> None:
+    """Parents are not made."""
+    result = writes.run_mkdir('/gone/a', True)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is False
+    assert result.raw == ['mkdir err=2 NOSUCH']
+
+
+@pytest.mark.parametrize('run', ['rm', 'mkdir'])
+def test_a_bad_path_is_refused_before_the_port(rt4k: FakeRT4K, run: str) -> None:
+    """What may be read may still not be written."""
+    result = writes.run_rm('/a|b', True) if run == 'rm' else writes.run_mkdir('/a|b', True)
+    assert _code(result) == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+
+
+def _answered(rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch, asked: str, data: bytes) -> None:
+    """Send these bytes, which may be none, for one line, and do nothing to the card."""
+    before = getattr(rt4k, '_reply')
+    monkeypatch.setattr(rt4k, '_reply', lambda line: data if line == asked else before(line))
+
+
+_unknown_replies = {
+    'a_damaged_ok': '{word} o\x00',
+    'a_cut_ok': '{word} o',
+    'a_doubled_ok': '{word} ok{word} ok',
+    'another_commands_line': 'put done',
+    'a_late_stat': 'stat err=2 NOSUCH',
+    'another_words_error': 'ls err=64 EXIST',
+    'an_error_without_a_name': '{word} err=64',
+    'a_line_before_the_ok': 'put done\n[COM] {word} ok',
+    'a_refusal_and_a_second_line': '{word} err=64 EXIST\n[COM] {word} ok',
+}
+
+
+@pytest.mark.parametrize('said', _unknown_replies.values(), ids=list(_unknown_replies))
+@pytest.mark.parametrize('name', _RUNS)
+def test_a_reply_that_is_not_the_units_word_leaves_it_unknown(card: FakeRT4K, name: str, said: str) -> None:
+    """Not `refused`: `applied` is null and the message names the command that settles it."""
+    run, line, check = _RUNS[name]
+    card.files[CARD] = b'old'
+    card.replies[line] = [f'[COM] {said.format(word=name)}']
+    result = run(True)
+    assert _code(result) == api.PROTOCOL
+    assert result.data['applied'] is None
+    assert _clause(result) == check
+    assert len(_changes(card)) == 1
+
+
+@pytest.mark.parametrize('name', _RUNS)
+def test_silence_after_a_write_leaves_it_unknown(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    """`no_reply`, and one line: a write is not sent again."""
+    run, line, check = _RUNS[name]
+    card.files[CARD] = b'old'
+    _answered(card, monkeypatch, line, b'')
+    result = run(True)
+    assert _code(result) == api.NO_REPLY
+    assert result.data['applied'] is None
+    assert _message(result).startswith(f'no reply to {name}; ')
+    assert _clause(result) == check
+    assert len(_changes(card)) == 1
+
+
+@pytest.mark.parametrize('said', ['{word} err=64 EXIST', 'Bad Command: {word}'], ids=['an_error', 'a_bad_command'])
+@pytest.mark.parametrize('name', _RUNS)
+def test_a_known_refusal_was_not_applied(card: FakeRT4K, name: str, said: str) -> None:
+    """The unit's own word that nothing was done."""
+    run, line, _check = _RUNS[name]
+    card.files[CARD] = b'old'
+    card.replies[line] = [f'[COM] {said.format(word=name)}']
+    result = run(True)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is False
+    assert result.raw == [said.format(word=name)]
+    assert 'not known' not in _message(result)
+
+
+def test_an_unknown_replace_names_the_check_and_the_copy(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The source tells whether it was moved, the target whether the old file is there; its copy is safe."""
+    card.files.update({CARD: b'new', OTHER: b'old'})
+    _answered(card, monkeypatch, f'mv -f {CARD}|{OTHER}', b'')
+    result = writes.run_mv(CARD, OTHER, True, True)
+    kept = result.data['kept']
+    assert Path(kept).read_bytes() == b'old'
+    assert _message(result).endswith(
+        f'; whether it was done is not known: rt4k stat {CARD} says, as the name is gone once it was moved; '
+        f'the old file at {OTHER} may be gone either way, which rt4k stat {OTHER} says; the old file is kept in {kept}'
+    )
+
+
+def _forced_answer(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch, said: str, lost: bool) -> api.Result:
+    """Run `mv --replace` onto a file against a unit that answers `mv -f` with this, deleting the target if `lost`."""
+    card.files.update({CARD: b'new', OTHER: b'old'})
+    line = f'mv -f {CARD}|{OTHER}'
+    card.replies[line] = [f'[COM] {said}']
+    before = getattr(card, '_reply')
+
+    def answered(asked: str) -> bytes:
+        if asked == line and lost:
+            del card.files[OTHER]
+        return before(asked)
+
+    monkeypatch.setattr(card, '_reply', answered)
+    return writes.run_mv(CARD, OTHER, True, True)
+
+
+def test_an_error_after_a_forced_mv_leaves_it_unknown(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`mv -f` may have deleted the target before the step that failed, so an error line does not say "not done"."""
+    result = _forced_answer(card, monkeypatch, 'mv err=5 IO', True)
+    kept = result.data['kept']
+    assert OTHER not in card.files
+    assert Path(kept).read_bytes() == b'old'
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is None
+    assert result.raw == ['mv err=5 IO']
+    assert _message(result) == (
+        f'the unit answered mv with an error: mv err=5 IO; whether it was done is not known: rt4k stat {CARD} says, '
+        f'as the name is gone once it was moved; the old file at {OTHER} may be gone either way, which rt4k stat '
+        f'{OTHER} says; the old file is kept in {kept}'
+    )
+
+
+def test_a_bad_command_after_a_forced_mv_was_not_applied(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A line the unit did not take changed nothing, forced or not."""
+    result = _forced_answer(card, monkeypatch, 'Bad Command: mv', False)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is False
+    assert 'not known' not in _message(result)
+
+
+_folder_line_cases: dict[str, dict[str, Any]] = {
+    'rm_of_a_folder_with_a_size': {'run': lambda _: writes.run_rm(CARD, True), 'asked': CARD, 'size': 'sz=8 '},
+    'rm_of_a_folder_without_a_size': {'run': lambda _: writes.run_rm(CARD, True), 'asked': CARD, 'size': ''},
+    'put_into_a_folder_with_a_size': {'run': lambda tmp: _put(tmp, path=OTHER), 'asked': '/scratch', 'size': 'sz=8 '},
+    'mkdir_over_a_folder_without_a_size': {'run': lambda _: writes.run_mkdir(CARD, True), 'asked': CARD, 'size': ''},
+}
+
+
+@pytest.mark.parametrize('case', _folder_line_cases.values(), ids=list(_folder_line_cases))
+def test_a_folder_line_without_a_size_of_zero_is_not_believed(
+    card: FakeRT4K, tmp_path: Path, case: dict[str, Any]
+) -> None:
+    """Every folder line seen says `sz=0`; a damaged `t` must not delete a file without its copy."""
+    card.files[CARD] = b'old bytes'
+    said = f'stat t=D {case["size"]}mt=1577836800 at=0x20 nm={case["asked"]}'
+    card.replies[f'stat {case["asked"]}'] = [f'[COM] {said}']
+    result = case['run'](tmp_path)
+    assert _code(result) == api.REFUSED
+    assert _message(result) == f'the unit did not say what {case["asked"]} is: {said}'
+    assert result.raw == [said]
+    assert result.data['applied'] is False
+    assert not _changes(card) and card.files[CARD] == b'old bytes'
+    assert not _copies(tmp_path)
+
+
+def test_a_write_of_one_line_waits_longer_for_its_first(card: FakeRT4K, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A delete of a large file was not timed, and silence leaves it unknown; the reads keep the usual wait."""
+    seen: list[tuple[str, float]] = []
+    send = session.Session.send
+
+    def noted(
+        link: session.Session,
+        command: commands.Command,
+        value: Any = None,
+        first: float = session.REPLY_FIRST_S,
+        **fields: object,
+    ) -> session.Reply:
+        seen.append((command.name, first))
+        return send(link, command, value, first, **fields)
+
+    monkeypatch.setattr(session.Session, 'send', noted)
+    card.files.update({CARD: b'new', OTHER: b'old'})
+    assert writes.run_mv(CARD, '/scratch/c.bin', False, True).ok
+    assert writes.run_mv('/scratch/c.bin', OTHER, True, True).ok
+    assert writes.run_rm(OTHER, True).ok
+    assert writes.run_mkdir(CARD, True).ok
+    waits = dict(seen)
+    assert waits == {
+        'stat': session.REPLY_FIRST_S,
+        'card-mv': writes.WRITE_FIRST_S,
+        'card-mv-force': writes.WRITE_FIRST_S,
+        'card-rm': writes.WRITE_FIRST_S,
+        'card-mkdir': writes.WRITE_FIRST_S,
+    }
+    assert writes.WRITE_FIRST_S == 5.0

@@ -14,6 +14,11 @@ carried since 2026-09-28.
   says what would be done; a file that is there needs `--replace`, and a copy of it is kept under
   `/media/fat/party-line/replaced/` first. `writes.put()` and `writes.run_put()` do the same from Python. The upload was
   measured on firmware 1.99.26 with a separate probe, and `put` has not been run on a unit through the package.
+- `rt4k mv FROM TO [--replace]`, `rt4k rm PATH` and `rt4k mkdir PATH` move or rename, remove and make names on the
+  unit's card, each only with `--apply`. A file that `mv` would move over needs `--replace`; it, and a file that `rm`
+  removes, is copied under `/media/fat/party-line/replaced/` first. `writes.mv()`, `rm()`, `mkdir()` and `run_mv()`,
+  `run_rm()`, `run_mkdir()` do the same from Python. What the unit answers was measured on firmware 1.99.26 with a
+  separate probe, and none of the three has been run on a unit through the package.
 - `stat` and `get` take a path with spaces inside its names, which firmware 1.99.26 takes whole. A command line over 255
   characters, which the unit would drop without a word, is `invalid_argument`.
 - `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded

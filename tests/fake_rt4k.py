@@ -63,6 +63,8 @@ _CAPTURES = {
 }
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
+_MKDIR = re.compile(r'mkdir (.+)')
+_MV = re.compile(r'mv (-f )?([^|]+)\|(.+)')
 _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
 _PUT = re.compile(r'put (\d+) ([0-9a-f]{64}) (.+)')
 _RM = re.compile(r'rm (.+)')
@@ -440,6 +442,21 @@ class FakeRT4K:
             lines = [f'{PREFIX}apply full ok']
         return lines
 
+    def _change(self, line: str) -> list[str]:
+        """What the unit says to `mv`, `rm` and `mkdir`, in its words on firmware 1.99.26, and what each does to the card.
+
+        Nothing for any other line. That `mv` into a folder that is not there is answered `NOSUCH` is assumed; it was
+        not measured.
+        """
+        said = []
+        if moved := _MV.fullmatch(line):
+            said = [f'mv {self._move(moved.group(2), moved.group(3), bool(moved.group(1)))}']
+        elif removed := _RM.fullmatch(line):
+            said = [f'rm {self._remove(removed.group(1))}']
+        elif made := _MKDIR.fullmatch(line):
+            said = [f'mkdir {self._make(made.group(1))}']
+        return [PREFIX + text for text in said]
+
     def _consume(self) -> None:
         """Handle every complete frame or line in the buffer."""
         progress = True
@@ -485,6 +502,11 @@ class FakeRT4K:
                     self._answer(line)
         return progress
 
+    def _has_parent(self, path: str) -> bool:
+        """Whether the folder a name would be in is there; the root always is."""
+        folder = path.rsplit('/', 1)[0]
+        return not folder or f'{folder}/' in self.files
+
     def _heard(self, frame: rtl1.Frame) -> None:
         """React to a frame from the client: an ACK of the last frame sent releases the next one."""
         state = self._link.send
@@ -499,6 +521,30 @@ class FakeRT4K:
         elif state is None and frame.kind in (rtl1.TYPE_ABORT, rtl1.TYPE_DATA):
             # No transfer is running: the frame starts a command line, which the next line written ends.
             self._link.stray = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload).split(b'\x00')[0]
+
+    def _make(self, path: str) -> str:
+        """Make a folder, if the name is free and its parent is there."""
+        if path in self.files or f'{path}/' in self.files:
+            said = 'err=64 EXIST'
+        elif not self._has_parent(path):
+            said = 'err=2 NOSUCH'
+        else:
+            self.files[f'{path}/'] = b''
+            said = 'ok'
+        return said
+
+    def _move(self, source: str, target: str, force: bool) -> str:
+        """Rename a file, or a folder with all that is in it; `force` overwrites a file at the target."""
+        names = [name for name in self.files if name == source or name.startswith(f'{source}/')]
+        if not names or not self._has_parent(target):
+            said = 'err=2 NOSUCH'
+        elif f'{target}/' in self.files or target in self.files and not force:
+            said = 'err=64 EXIST'
+        else:
+            for name in names:
+                self.files[target + name[len(source) :]] = self.files.pop(name)
+            said = 'ok'
+        return said
 
     def _next_frame(self) -> None:
         """Send the next frame of the transfer, or end it when every frame has been sent and acknowledged."""
@@ -545,6 +591,21 @@ class FakeRT4K:
             else:
                 self._send(line)
 
+    def _remove(self, path: str) -> str:
+        """Delete a file, or a folder that is empty."""
+        folder = f'{path}/'
+        if path in self.files:
+            del self.files[path]
+            said = 'ok'
+        elif any(name.startswith(folder) and name != folder for name in self.files):
+            said = 'err=70 NOTEMPTY'
+        elif folder in self.files:
+            del self.files[folder]
+            said = 'ok'
+        else:
+            said = 'err=2 NOSUCH'
+        return said
+
     def _reply(self, line: str) -> bytes:
         """What the unit sends for a line."""
         if line == 'baud ok' or _BAUD.fullmatch(line):
@@ -557,7 +618,7 @@ class FakeRT4K:
             lines = (
                 self.replies[line]
                 if line in self.replies
-                else self._stat(line) or self._block(line) or [f'{PREFIX}Bad Command: {line}']
+                else self._stat(line) or self._change(line) or self._block(line) or [f'{PREFIX}Bad Command: {line}']
             )
         return ('\n'.join(lines) + '\n').encode('latin-1')
 
@@ -616,15 +677,10 @@ class FakeRT4K:
     def _snap(self, line: str) -> list[str]:
         """The unit's capture dialogue.
 
-        `snap 1|2` saves a picture and says its name, `snap` says how far the capture is, and `rm <path>` deletes a
-        file, as the unit answered them.
+        `snap 1|2` saves a picture and says its name and `snap` says how far the capture is, as the unit answered them.
         """
-        removed = _RM.fullmatch(line)
         taken = _SNAP.fullmatch(line)
-        if removed:
-            gone = self.files.pop(removed.group(1), None)
-            lines = [f'{PREFIX}rm ok'] if gone is not None else [f'{PREFIX}rm err: no such file']
-        elif taken:
+        if taken:
             name = f'snap {self._link.snaps}.png'
             width, height = self.faults.snap.size
             self.files[f'/screenshots/{name}'] = pngs.stored_png(pngs.pixels(width, height), self.faults.snap.hdr)
@@ -643,10 +699,10 @@ class FakeRT4K:
     def _snapping(self, line: str) -> bool:
         """Whether a line is answered by the capture dialogue and not from the reply table.
 
-        The `snap` status is, once a capture was taken or the unit is set to be busy; `snap 1|2` and `rm` always are,
-        unless a test has scripted that line.
+        The `snap` status is, once a capture was taken or the unit is set to be busy; `snap 1|2` always is, unless a
+        test has scripted that line.
         """
-        dialogue = bool(_SNAP.fullmatch(line) or _RM.fullmatch(line)) and line not in self.replies
+        dialogue = bool(_SNAP.fullmatch(line)) and line not in self.replies
         return dialogue or line == 'snap' and (self._link.snaps > 0 or self.faults.snap.busy)
 
     def _stat(self, line: str) -> list[str]:

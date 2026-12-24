@@ -155,6 +155,9 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('wake', None): _reply('pwr on', ['[COM] Bad Command: pwr on']),
     ('put SNES.rt4 /profile/DV1/SNES.rt4', None): _new_file,
     ('put SNES.rt4 /profile/DV1/SNES.rt4 --replace --apply', None): _old_file,
+    ('mv /profile/DV1/SNES.rt4 /profile/DV1/OLD.rt4', None): _old_file,
+    ('rm /profile/DV1/SNES.rt4 --apply', None): _old_file,
+    ('mkdir /profile/DV1/mine --apply', None): _new_file,
     ('output', 'busy'): _held,
     ('stat /a/../b', 'invalid_argument'): _plain,
     ('ver', 'io'): _fault('eio'),
@@ -484,8 +487,11 @@ def test_nothing_is_marked_experimental() -> None:
     """No help text, document or table row marks a command experimental."""
     helps = [command.help for command in commands.COMMANDS if not command.internal] + [
         cli.DV1_HELP,
+        cli.MKDIR_HELP,
         cli.MODE_HELP,
+        cli.MV_HELP,
         cli.PUT_HELP,
+        cli.RM_HELP,
         cli.SET_HELP,
         cli.SHOT_HELP,
         cli.STATUS_HELP,
