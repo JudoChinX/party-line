@@ -53,7 +53,7 @@ _data_cases: dict[str, dict[str, Any]] = {
     'remote': {'args': ['remote', 'menu'], 'types': {'key': str}},
     'load': {'args': ['load', 'DV1/MENU.rt4'], 'types': {'profile': str}},
     'wake': {'args': ['wake'], 'types': {'woken': bool}},
-    'osd': {'args': ['osd'], 'types': {'rows': list}},
+    'osd': {'args': ['osd'], 'types': {'rows': list, 'cursor': type(None)}},
     'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str}},
 }
 

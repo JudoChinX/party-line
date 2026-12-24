@@ -168,6 +168,7 @@ _also_driven = [
     ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'],
     ['set', 'get', 'bezel.zoom'],
     ['set', 'get', '--all'],
+    ['osd', '--cursor'],
     ['vmeas', '--source', '3'],
 ]
 
@@ -241,6 +242,16 @@ def test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on(rt4k: FakeRT4
     assert rt4k.written == b'\r\nver\r' * len(session.LADDER) + b'\r\n' + b'pwr on\r'
     assert not rt4k.frames
     assert port.lock_holder() is None
+
+
+def test_the_cursor_is_a_row_of_the_screen() -> None:
+    """Guarantee 5: a colour row past the 256 rows a screen can have gives no cursor."""
+    ready = {'rows': '300', 'width': '1', 'stride': '1', 'cells': '300'}
+    for marked, cursor in ((270, None), (255, 255)):
+        colours = bytearray(300)
+        colours[marked] = 0x40
+        result = commands.parse_osd(b'A' * 300 + colours, ready)
+        assert (len(result['rows']), result['cursor']) == (256, cursor)
 
 
 MEMORY_WORDS = frozenset(['peek', 'poke', 'apply'])

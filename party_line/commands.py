@@ -51,6 +51,8 @@ Data = dict[str, Any]
 Parser = Callable[..., Data]
 
 _BUILD = re.compile(r'Build tag: (\S+)')
+# The first colour byte of the row the menu's cursor is on. Exact: the status lines' 0x55 holds this bit too.
+_CURSOR_COLOUR = 0x40
 _FIELD = re.compile(r'(?<!\w)(\w+)=(\S+)')
 _FOOTER_MODE = re.compile(r'v[0-9]+(?:\.[0-9]+)+, Mode: (\S.*)')
 _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
@@ -206,23 +208,29 @@ def parse_osd(data: bytes, ready: dict[str, str]) -> Data:
     """Turn an osd download (character cells, then colours) into text rows.
 
     Args:
-        data: The downloaded cells.
-        ready: The ready line's fields: rows, width and stride.
+        data: The downloaded cells and colours.
+        ready: The ready line's fields: rows, width, stride and cells, where the colours start.
 
     Returns:
         rows: one string per row, cut by stride and trimmed to width. NUL is a
         space and any other unprintable cell a dot. Without a usable width and
         stride, or with rows wider than their stride, there are no rows, and
         never more rows than the data holds or MAX_OSD_ROWS.
+        cursor: the index in rows of the first row whose first colour byte is
+        _CURSOR_COLOUR. None when no row has it, or when cells is not rows
+        times stride, which leaves the colours unplaced.
     """
-    rows, width, stride = (_number(ready, key) for key in ('rows', 'width', 'stride'))
+    rows, width, stride, colours = (_number(ready, key) for key in ('rows', 'width', 'stride', 'cells'))
     count = min(rows, MAX_OSD_ROWS, (len(data) + stride - 1) // stride) if 0 < width <= stride else 0
     text = []
     for row in range(count):
         cells = data[row * stride : row * stride + width]
         line = ''.join(chr(cell) if cell in _PRINTABLE_CELLS else ('.' if cell else ' ') for cell in cells)
         text.append(line.rstrip())
-    return {'rows': text}
+    cursor = -1
+    if text and colours == rows * stride:
+        cursor = data[colours : colours + len(text) * stride : stride].find(_CURSOR_COLOUR)
+    return {'rows': text, 'cursor': None if cursor < 0 else cursor}
 
 
 def parse_peek(lines: list[str]) -> Data:
