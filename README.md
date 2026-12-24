@@ -8,7 +8,7 @@ microcontroller, a Raspberry Pi or any other extra computer, because the MiSTer 
 
 ## What it does
 
-- **Reads the unit**: its firmware, the loaded profile, the input and output, its on-screen menu as text, and the files
+- **Reads the unit**: its firmware, the loaded profile, the input and output, its on-screen menu as text, the files
   on its SD card, and the unit's own counters (`counters`: lost bytes, uptime, loop times). On firmware 1.99.26 it also
   reads the unit's second text plane (`osd2`), the unit's live settings block whole (`sget`), the unit's own measurement
   of an input with its line and frame timing decoded (`vmeas`), the input mode the unit is in (`mode`) and whether Auto
@@ -16,7 +16,7 @@ microcontroller, a Raspberry Pi or any other extra computer, because the MiSTer 
 - **Controls it**: loads a profile, presses a remote button, wakes it, and changes named settings.
 - **Takes screenshots** of what it is scaling, and fetches them.
 - **Changes its card**: puts a file on it (`put`), moves or renames (`mv`), removes (`rm`), makes a folder (`mkdir`)
-  and saves the unit's live settings as a profile (`save`), only with `--apply`, and only over a file that is there with
+  and saves the unit's live settings as a profile (`save`), only with `--apply`, and over a file that is there only with
   `--replace`. A file that is replaced or removed is copied to the MiSTer first. None of the five has been run on a unit
   through the package.
 - **Says which firmware is staged** on its card (`fwup check`), which changes nothing, and **flashes it** (`fwup go`),
@@ -112,8 +112,9 @@ The RT4K ships with serial over USB at **2,000,000 baud** (firmware 1.75.0 and l
 | `wake` | `rt4k wake` | Wake the unit from sleep, even though a sleeping unit answers nothing to the probe every other command starts with. The unit then loads its own start-up profile, not the one it had loaded before it slept: load the profile you want afterwards. |
 | `watch` | `rt4k watch [--once]` | The optional watcher; see [below](#the-optional-watcher). |
 
-A command that fails prints `rt4k: <code>: <message>` on stderr and exits non-zero; the codes and statuses are in
-[docs/api.md](docs/api.md#error-codes-and-exit-statuses). `rt4k --help` and `rt4k COMMAND --help` say the rest.
+A command that fails prints `rt4k: <code>: <message>` on stderr (with `--json` the error is in the JSON, on stdout) and
+exits non-zero; the codes and statuses are in [docs/api.md](docs/api.md#error-codes-and-exit-statuses). `rt4k --help`
+and `rt4k COMMAND --help` say the rest.
 
 ## Settings
 
@@ -218,7 +219,8 @@ rt4k save mine/now.rt4 --apply                              # the live settings 
 
 - **`put FILE PATH`** sends `FILE`, a regular file of 64 MiB at most, to `PATH`. The folder of a new file must already
   be there.
-- **`mv FROM TO`** moves or renames a file or a folder. A folder is not moved onto itself or below itself.
+- **`mv FROM TO`** moves or renames a file or a folder. Nothing is moved onto itself or below itself. Names are compared
+  without case for this, so a rename that changes only the case of letters is refused.
 - **`rm PATH`** removes a file of at most 64 MiB, or a folder. The unit refuses a folder that is not empty, and a dry
   run cannot tell whether it is.
 - **`mkdir PATH`** makes one folder; its parent must be there.
@@ -231,24 +233,27 @@ rt4k save mine/now.rt4 --apply                              # the live settings 
 A file that is at the target of `put`, `mv` or `save` is replaced only with `--replace`, a folder never.
 
 A path starts with `/`, is at most 200 printable ASCII characters, may hold spaces inside names, and may hold no `|`,
-backslash, `..`, empty name or space at either end of a name. The unit drops a command line of more than 255 characters
-without a word, so for `put` a path is at most 185 characters less the digits of the file's size, and for `mv` the two
-paths together at most 251 characters, 248 with `--replace`; a longer one is refused before anything is sent.
+backslash, `..` segment, empty name or space at either end of a name. The unit drops a command line of more than 255
+characters without a word, so for `put` a path is at most 185 characters less the digits of the file's size, and for
+`mv` the two paths together at most 251 characters, 248 with `--replace`; a longer one is refused before anything is
+sent.
 
 **The old file is kept first.** A file that `put`, `mv` or `save` is about to replace, or that `rm` is about to remove,
 is copied to `/media/fat/party-line/replaced/<time>/<path on the card>`, the time in UTC. If the copy cannot be made,
-nothing is sent. Nothing empties that folder: delete the folders in it that you no longer want
+nothing is sent that changes the card. Nothing empties that folder: delete the folders in it that you no longer want
 (`rm -r /media/fat/party-line/replaced/<time>`); they may be the only copies of what was on the card.
 
-**A write is never retried.** If the unit's answer is lost or cannot be read, or is a `put err: ...` for a file that was
-being replaced (the unit may delete the old file before the rename that failed: inferred, not measured), or is
-`prof save fail` for a profile that was being replaced, `rt4k` says that it is not known whether the write was done, and
-names the command that settles it: `rt4k stat FROM` for `mv` (the name is gone once it was moved; for a `mv` over a
-file also `rt4k stat TO`, as the old file may be gone even after an error from the unit, and its copy is where the
-message says), and `rt4k stat PATH` for `rm`, `mkdir`, and a `put` or a `save` where nothing was before
+**A write is never retried.** If the unit's answer is lost or cannot be read, or is a `put err: ...` or an `mv err=...`
+for a file that was being replaced (the unit may delete the old file before the rename that failed: inferred, not
+measured), or is `prof save fail` for a profile that was being replaced, `rt4k` says that it is not known whether the
+write was done, and names the command that settles it: `rt4k stat FROM` for `mv` (the name is gone once it was moved;
+for a `mv` over a file also `rt4k stat TO`, as the old file may be gone even after an error from the unit, and its copy
+is where the message says), and `rt4k stat PATH` for `rm`, `mkdir`, and a `put` or a `save` where nothing was before
 (`PATH` being `/profile/NAME` for `save`). For a `put` that replaced a file it is the `sha256` that
 `rt4k --json get PATH` gives, to compare with that of `FILE`: `stat` gives no more than type, size and time, so it
-cannot tell two files of one size apart, and the time of a file written this way says nothing.
+cannot tell two files of one size apart, and the time of a file written this way says nothing. After Ctrl-C or a closed
+session `rt4k` says nothing about the write, so ask in the same way. If the old file had been copied by then, the copy
+is in the newest folder under `/media/fat/party-line/replaced/`.
 
 For a `save` over a profile, whatever left it unknown (a lost or unreadable answer, or `prof save fail`), compare the
 `sha256` that `rt4k --json get /profile/NAME` gives with that of the kept copy, which the message names (`sha256sum` on
@@ -268,8 +273,8 @@ that 256 KiB took on firmware 1.99.21).
 
 ### Flashing the staged firmware
 
-A `put` (or a `mv`) to `/rt4kup.bin` already arms the unit: it installs that file when told to check the card or when it
-restarts with the reset button. `rt4k fwup go` has the unit install it now.
+A `put` (or a `mv`) to `/rt4kup.bin` already arms the unit: it installs that file when told to check the card, or when
+it is plugged in with its blue reset button held. `rt4k fwup go` has the unit install it now.
 
 ```sh
 rt4k fwup check            # which version is staged, and which the unit runs
@@ -278,18 +283,18 @@ rt4k fwup go --apply       # flash it; do not cut the unit's power
 
 `fwup go --apply` asks `fwup check` again, says on stderr what it is flashing (the text form only), sends `fwup go` and
 looks for the unit until it answers on the staged version, for five minutes at most. The port is held all that time, so
-other commands find it `busy` and the watcher does not load a profile. A unit that comes back on any other version ends
-the wait with `verify_failed` (`unsupported` below 1.99.0), and the old version does so only after a minute. Ctrl-C or a
-closed session ends the waiting and not the flash, so the power must stay on. A staged version older than 1.99.0 is not
-flashed, as `rt4k` could not talk to the unit afterwards. When the staged version is the one the unit runs, an answer on
-it does not show that a flash took place.
+another `rt4k` command waits for it, 90 s at most, before it fails with `busy`, and the watcher does not load a profile.
+A unit that comes back on any other version ends the wait with `verify_failed` (`unsupported` below 1.99.0), and the old
+version does so only after a minute. Ctrl-C or a closed session ends the waiting and not the flash, so the power must
+stay on. A staged version older than 1.99.0 is not flashed, as `rt4k` could not talk to the unit afterwards. When the
+staged version is the one the unit runs, an answer on it does not show that a flash took place.
 
 If the unit does not answer, leave its power on: it may still be working. A blinking red LED means that the install
 failed; then unplug the power, hold the blue reset button and plug it in again.
 
 `fwup go` does not do the rest of an update: it does not stage the file, compare the settings layout (`rt4k struct`),
 check that Auto Load DV1 is still On, load the profile of the running core again, or choose a good moment. The unit
-restarts, so it comes back on its start-up profile.
+restarts, and is expected to come back on its start-up profile; which profile it is on after a flash was not recorded.
 
 ## The optional watcher
 
@@ -315,14 +320,16 @@ next core change. The map is read when the watcher starts; restart it after an e
 - File content, renames, deletes, folder creation, profile saves and flashing are sent only by `put`, `mv`, `rm`,
   `mkdir`, `save` and `fwup go`, only with `--apply`, never over an existing file without `--replace`, and the old copy
   is kept first. The one other delete is `shot --rm`, of the capture it just took. A `put` or a `mv` to `/rt4kup.bin`
-  puts an updater on the card, which the unit installs when told to check the card or when it restarts with the reset
-  button; `rt4k rm /rt4kup.bin --apply` removes it again.
-- By themselves, only `snap` (the unit saves a capture), `shot --rm`, `put`, `mv`, `rm`, `mkdir` and `save` are meant to
+  puts an updater on the card, which the unit installs when told to check the card, or when it is plugged in with its
+  blue reset button held; `rt4k rm /rt4kup.bin --apply` removes it again.
+- By themselves, only `shot` (the unit saves a capture), `shot --rm`, `put`, `mv`, `rm`, `mkdir` and `save` are meant to
   change the unit's card. `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever
   the unit's menu can, including saving a profile. `shot --rm` of a path containing a space was accepted on firmware
   1.99.26, and `apply full` answered `apply full ok` there.
-- A process ended by SIGTERM or SIGHUP (a closed SSH session, say) cannot clean up: it sends no abort and leaves the lock
-  and the unit's speed as they were. The next run takes over a dead holder's lock and finds the unit's speed itself.
+- A process ended by SIGTERM or SIGHUP (a closed SSH session, say) cannot clean up: it sends no abort and leaves the
+  lock and the unit's speed as they were. The next run takes over a dead holder's lock and finds the unit's speed
+  itself; started at once after a `put` that was ended while it was sending, it may be `no_reply`, until the unit has
+  given the upload up.
 - `osd2`, `sget`, `vmeas`, `mode` and `dv1` only read. `dv1` has no way to change the setting, `mode` presses no key and never opens
   the menu.
 - Everything that comes back from the unit is treated as untrusted: replies and transfers have deadlines and size
@@ -334,7 +341,7 @@ next core change. The map is read when the watcher starts; restart it after an e
 | | |
 |---|---|
 | RT4K | **One RT4K Pro.** Everything tested now was run on **firmware 1.99.26** (build `b1203d`). 1.99.21 remains as what was recorded on 2026-12-04, before the unit was updated. |
-| Other firmware | Reads are expected to work from 1.99.0, the oldest the package talks to, but have **not been run** on 1.99.0 to 1.99.20 or on anything later than 1.99.26. `set` works only on a listed firmware layout, two today (1.99.21 and 1.99.26). `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered on 1.99.26 only, where they were measured, and are `unsupported` on any other firmware, 1.99.21 included. |
+| Other firmware | Reads are expected to work from 1.99.0, the oldest the package talks to, but have **not been run** on any firmware but 1.99.21 and 1.99.26. `set` works only on a listed firmware layout, two today (1.99.21 and 1.99.26). `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered on 1.99.26 only, where they were measured, and are `unsupported` on any other firmware, 1.99.21 included. |
 | Confirmed on 1.99.26 | `wake` on a sleeping unit: after `rt4k remote pwr` the unit answers nothing to `ver` at any speed; a bare line ending and `pwr on` at 2,000,000 baud get `Power On Requested`, and about 8 s later `ver` answers again. Awake, `pwr on` is answered `Bad Command: pwr on`. **After waking the unit has loaded its own start-up profile**, not the one it had before it slept. `set NAME VALUE`: `poke 0x25b4 01` answered `poke ok 1 @ 9652`, `apply full` answered `apply full ok`, `peek` read the byte back, and the unit's own menu then read "Tube Shape: Cylindrical"; loading the profile put it back to "Flat". With the package installed on the MiSTer, `rt4k wake` returned `woken` true and `ver` answered 12 s later, `rt4k set advanced.crt_effects.tube.shape Cylindrical` was read back by `set get` and shown by the menu, and `shot input -o FILE --rm --step 4` removed its capture. The unit's menu, stepped one notch at a time, put Tube Shape at offset 0x25b4 and Bezel Style at 0x25b5, as the catalog has them, and all 45 rows the catalog then held decode identically from the live block and from a loaded profile. The menu was stepped to both ends of seventeen numbers with the live block read at each end, which gave the ranges `set` takes. In each of four input modes (HDMI. 1080p, MiSTer 240p, MiSTer 480i and MiSTer Gen.) one notch of Top, Bottom, Left and Right Trim on the unit's own menu moved one stored word, the one of the trim row for that mode; the starting points of the trim arrays, and so the slot numbers, are inferred from their spacing. An abort frame during a ranged `get` (after 0, 3, 3 and 40 acknowledged frames) was answered `get aborted` (the unit does not echo it); one sent with no transfer running got no reply and made the next command answer `Bad Command: ` and the frame's bytes up to their first NUL. `sget -a` (the whole 22,876-byte block, closed by `get done`), `vmeas` for each of its four sources (224 bytes, read at 1,000,000 baud, and with four cores loaded to decode the timing), the mode text the unit's menu page and status overlay show, the mode number in the `vmeas` block, and the word `rt4k dv1` reads (On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed it), all seen first with another serial client. Then, with the package installed on the MiSTer, `rt4k sget` gave the same block as that client but for bytes at its end that the unit keeps updating; `rt4k vmeas` gave the same header and the same 224 bytes for sources 0 and 3, with the menu core and with the SNES core loaded; `rt4k mode` gave 113 and 120 with the menu closed, and the footer's and the overlay's text with them open; `rt4k dv1` followed the setting from On to Off and back; and `rt4k set get` read the four trims of those two modes as the unit's menu showed them (0 on all four, and -21, -9, -103 and -57). `shot ... --rm` (`snap 1\|2`, `rm` of a path with a space), `remote menu`, `down` and `pwr`, `load`, `ls`, `stat`, `get`, `osd`, `struct` and `status`. The watcher: `ps w` on the MiSTer (BusyBox 1.33.1) shows `python3 /media/fat/party-line/rt4k.py watch`, and it holds 11,148 kB. Also with the package installed on the MiSTer: `rt4k set get --all` read the 59 settings in 15.6 s, each value equal to the one `set get NAME` read alone and to another serial client's; `rt4k osd` and `osd --cursor` gave `cursor` `null` and marked no row with the menu closed and with the status overlay up, 14 (`Manage Profiles`) with the main menu open and the menu core loaded, and 15 (`Save Current Profile`) after the `down` key, with the same rows (but for the overlay's running figures) and the same row marked as that client showed; `rt4k osd2`, in those four states, gave `on=0 osk=0` and the rows `Profile Loaded`, `MENU` and two empty ones, equal to that client's, and the unit answered the next command at once; `rt4k shot output -o FILE --sdr --rm`, whole and with `--step 4`, saved an HDR capture and its viewing copy and removed the capture, and every row of each copy was equal to the one another implementation of the same conversion makes of the same picture; `status`, `osd`, `mode`, `dv1`, `set get bezel.zoom` and `watch --once` answered as before. |
 | Not yet confirmed | The `cursor` of `rt4k osd` on any firmware but 1.99.26 (1.99.21 included), and with a confirm dialog up; an `on` of `osd2` other than 0 (it was 0 with the menu closed, with it open, one page deeper and with the status overlay up, so what `on` says is not known), what `osk` means, and `osd2` on any other firmware; `rt4k shot ... --sdr` on a capture of the input, and on one that is not HDR (both run on pictures the tests make only); `rt4k mode`, `rt4k vmeas` and the trim rows through the package on the `MiSTer 480i` and `MiSTer Gen.` input modes, and `rt4k vmeas --source 1` and `2` (those were seen only with another serial client); a `vmeas` block of more than 256 bytes, which no 1.99.26 unit gave, so the package's reading of one in requests of 256 follows its own rule; the pixel clock `vmeas` gives on the `MiSTer Gen.` input mode, which gave a rate that is not believable; the mode number being the trim slot plus 110 for any mode but the four measured; the Auto Load DV1 word on 1.99.21; reads on other firmware; a range for any trim (the menu did not stop Left Trim or Right Trim in 2,500 presses, and Top and Bottom Trim were not walked); the trim slots of any input mode but the four measured, and the starting points of the trim arrays, from which the slots are inferred; the ranges, Refl. Inset's base and the trim rows on firmware 1.99.21 (measured on 1.99.26 only, applied there because the layout line is the same); the remote keys other than `menu`, `down` and `pwr`; whether the unit waits for the acknowledgement of a damaged response frame (if not, the abort that follows is late and costs the retry's `get`); the line an aborted `osd` or `osd2` transfer prints; that a core switch that loads a profile discards a `set` change; that a profile `rt4k save` writes holds a `set` change, or the whole live block; the installer's live steps on a real MiSTer (udev reload and trigger, stopping and starting the watcher), tested only against a fake card and through stubs. `rt4k put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package: what they follow of the upload and of the unit's answers was measured with a separate probe on firmware 1.99.26 only. `rt4k fwup check` has not been run on a unit through the package either: its replies were recorded with a separate probe, on firmware 1.99.26. `rt4k fwup go` has not been run on a unit at all, and what the unit prints for it is not recorded. `rt4k counters` has not been run on a unit through the package: the reply it reads was recorded with a separate probe, on firmware 1.99.26 only (not on 1.99.21). See [docs/protocol.md](docs/protocol.md#not-confirmed). |
 | RT4K CE | **Untested.** |

@@ -46,7 +46,7 @@ fake's block, which is all zeros; they are not a unit's.
 | Field | Type | Meaning |
 |---|---|---|
 | `schema` | number | The version of this shape; today `1`. |
-| `command` | string | The command's name as the command line spells it: `ver`, `get`, `shot`, `status`, and for `set` one of `set list`, `set get` or `set`. |
+| `command` | string | The command's name as the command line spells it: `ver`, `get`, `shot`, `status`, for `set` one of `set list`, `set get` or `set`, and for `fwup` either `fwup check` or `fwup go`. |
 | `ok` | boolean | True only if the command did what it says. |
 | `data` | object | The reply parsed into fields. Its keys and their types are fixed for each command; see below. A failed result may carry what is known (the fields of a refusal, the settings a stopped write left, the path of a capture). |
 | `raw` | list of strings | What the unit said, a line each, with its `[COM] ` or `[MCU] ` prefix and trailing spaces removed. For a download it holds the unit's ready line, for a file read nothing, and for `shot` the path of the capture, and for `set list`, `set get`, `set` and `dv1` the package's own lines (`name = value`, or one line a setting for `set list`, or `Auto Load DV1: On` for `dv1`). For `mode` it holds the `vmeas` header line, the `osd` ready line and, only when one was found, the row of the screen the shown text came from, which the package decoded from the screen and the unit did not say as a line. |
@@ -78,11 +78,11 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | Code | Exit | Meaning |
 |---|---|---|
 | `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
-| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent (for a [card command](#commands-that-change-the-card), a path that may not be written or a line over 255 characters; for `put` also a `FILE` that is not a readable regular file of 64 MiB at most; for `mv` also a new path that is the old one or lies below it; for `save` a `NAME` that does not end in `.rt4`, is not relative to `/profile`, starts with `-` or is over 191 characters), with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
+| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent (for a [card command](#commands-that-change-the-card), a path that may not be written or a line over 255 characters; for `put` also a `FILE` that is not a readable regular file of 64 MiB at most; for `mv` also a new path that is the old one or lies below it, compared without case, `.` segments and the dots that end a name; for `save` a `NAME` that does not end in `.rt4`, is not relative to `/profile`, starts with `-` or is over 191 characters), with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For a [card command](#commands-that-change-the-card), the copy of the file it would replace or remove, or its folder under `replaced/`, cannot be written; nothing was sent to change the card. If the port fails once the write has begun, `applied` is `null`. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. After the write of a [card command](#commands-that-change-the-card) has begun, `applied` is `null`. Also a `fwup go` after which the unit does not answer within 300 s (see [The staged firmware](#the-staged-firmware)); `applied` is `null`. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `fwup check`, a `fwup ok` line without a version and a token of 1 to 16 hex digits; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `put`, `mv`, `rm` and `save`, a `stat` that gives no usable size for the file to be kept, or a size that does not agree with what the download said and gave; for `put`, an end of the upload that cannot be read, and for `mv`, `rm`, `mkdir` and `save`, an answer to the write that is neither its `ok` line nor a known refusal (`applied` is `null`); for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `fwup check` and `fwup go`, a `fwup ok` line without a version and a token of 1 to 16 hex digits; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `put`, `mv`, `rm` and `save`, a `stat` that gives no usable size for the file to be kept, or a size that does not agree with what the download said and gave; for `put`, an end of the upload that cannot be read, and for `mv`, `rm`, `mkdir` and `save`, an answer to the write that is neither its `ok` line nor a known refusal (`applied` is `null`); for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. For a [card command](#commands-that-change-the-card) also: a file at the target of `put`, `mv` or `save` without `--replace`, or a folder there; a folder for a new `put` that is not there; a name `mv` or `rm` needs that is not there; a name `mkdir` would make that is there; a file over 64 MiB that would have to be kept; a `stat` that says neither a file, a folder nor nothing; or a write the unit refuses; `data` then holds the command's own keys. For `fwup go` also: a staged version older than 1.99.0, or a whole reply of one `Bad Command...` line to `fwup go`. An upload over a file that the unit ends with `put err: ...` leaves `applied` `null`, as the unit may delete the old file before a rename that fails (inferred, not measured); the message then names what settles it, as for `no_reply`, and the copy at `kept`. A `prof save fail` over a profile leaves `applied` `null` too: its folder is there, so the unit failed for a reason that was not measured (a full card, for one) and may have damaged the old file. |
 | `unsupported` | 2 | The firmware is older than 1.99.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. Or after `fwup go` the unit answers with a version older than 1.99.0; `applied` is `null`. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. Or after `fwup go` the unit answers on another version than the staged one; `applied` is `null`. |
@@ -141,14 +141,16 @@ lock throughout:
 
 1. It sends `fwup check`. A staged version older than 1.99.0 is `refused`, with or without `--apply`, and nothing more
    is sent.
-2. The text form says on stderr `flashing <running> to <staged>: do not cut the unit's power`.
-3. It sends `fwup go <token>` at 1,000,000 baud. A reply of exactly one `Bad Command...` line is `refused` (the
-   message leaves out the echoed line, which holds the token; it is in `raw`). After anything else, silence and a port
-   that goes away included, the line counts as sent, the port is closed and nothing more is sent on that connection.
-4. After 10 s it looks for the unit every 5 s on a new connection, until 300 s after the sending: a bare line ending and
-   `ver` at each speed, and a unit that answers below 2,000,000 baud is brought back to it. A unit that cannot be found,
-   or whose version cannot be read, is not an answer. Neither is, for the first 60 s, the version it ran before when
-   that is not the staged one, as a unit that has not restarted yet gives it.
+2. The text form says on stderr `rt4k: flashing <running> to <staged>: do not cut the unit's power`.
+3. It sends `fwup go <token>` at 1,000,000 baud and waits up to 29 s for the first line. A reply of exactly one
+   `Bad Command...` line is `refused` (the message leaves out the echoed line, which holds the token; it is in `raw`).
+   After anything else, silence and a port that goes away included, the line counts as sent, the port is closed and
+   nothing more is sent on that connection.
+4. 10 s after that reply, or the wait for it, has ended it looks for the unit, with 5 s between two looks, each on a new
+   connection, until 300 s after the sending: a bare line ending and `ver` at each speed, and a unit that answers below
+   2,000,000 baud is brought back to it. A unit that cannot be found, or whose version cannot be read, is not an answer.
+   Neither is, for the first 60 s after the sending, the version it ran before when that is not the staged one, as a
+   unit that has not restarted yet gives it.
 
 It succeeds when the unit answers on the staged version. Any other version is `verify_failed` (one older than 1.99.0 is
 `unsupported`), and no answer in time is `no_reply`; both leave `applied` `null`, and the message says that the unit may
@@ -158,7 +160,7 @@ still be working, what a blinking red LED means and how to recover.
 may not have restarted yet. `applied` is true all the same, and means no more than that the unit answers on that
 version.
 
-`fwup go` has not been run on a unit, and what the unit prints for it is not recorded.
+`fwup go` has not been run on a unit through the package, and what the unit prints for it is not recorded.
 
 ## What `data` holds, per command
 
@@ -433,7 +435,7 @@ $ rt4k --json fwup go --apply
 ```
 
 `fwup check` has not been run on a unit through the package either: the fake answers it in the words a separate probe
-recorded. `fwup go` has not been run on a unit at all; how the fake answers it is invented.
+recorded. Nor has `fwup go`, and what the unit prints for it is not recorded, so how the fake answers it is invented.
 
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
 and exits 0; both print nothing.
@@ -560,7 +562,7 @@ each return a `Result`, take the port lock, find the unit, do their work and giv
 | `writes.run_fwup_check(wait_s=90.0)` | `fwup check`. |
 | `writes.fwup_check(link)` | The same on an open session. |
 | `writes.run_fwup_go(apply, told=None, wait_s=90.0)` | `fwup go`: `told`, if given, is called with the one notice before `fwup go` is sent; the module prints nothing. |
-| `writes.fwup_go(link, apply, told=None)` | The same on an open session, which it closes once `fwup go` has gone; the caller holds the lock until it returns. |
+| `writes.fwup_go(link, apply, told=None)` | The same on an open session, which it closes once `fwup go` has gone, unless the unit refused it; the caller holds the lock until it returns. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
@@ -571,8 +573,9 @@ unknown command name, or an internal one (`peek`, `poke`, `apply`, `snap-status`
 `vmeas-chunk`, `card-put`, `card-mv`, `card-mv-force`, `card-rm`, `card-mkdir`, `prof-save`, `fwup-check`, `fwup-go`),
 given to `api.run` is a programmer's mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C
 (`KeyboardInterrupt`) passes through, after the port is closed, the lock released and, in a transfer, the unit told to
-stop. A flash is the exception: once
-`fwup go` has been sent, Ctrl-C ends the waiting and not the flash, and nothing tells the unit to stop.
+stop (in an upload firmware 1.99.26 does not heed that, so the package then waits 6 s, which ends it). A write that has
+been sent is not taken back: after the line of a `mv`, `rm`, `mkdir`, `save` or `fwup go`, or the last frame of a `put`,
+Ctrl-C ends the waiting and not the work, and no `Result` says whether it was done.
 
 `Result.content` holds the bytes of a download; `Result.warning` the text the command line prints on stderr.
 
@@ -586,7 +589,7 @@ too:
 | `api.with_session(name, wait_s, action)` | Takes the lock, finds the unit, runs `action` on the open session and releases both. `action` returns a `Result`; what it raises for the unit, the port or an argument comes back as a failed one. |
 | `api.Action` | The type of `action`: it takes a `session.Session` and returns a `Result`. |
 | `api.Result` | What a command did, as above. |
-| `session.connect()` | Returns a `Session` and the port's warning, if any. It takes no lock: hold `port.take_lock` yourself, and `close()` the session. |
+| `session.connect()` | Returns a `Session` and the port's warning, if any. It takes no lock: hold `port.take_lock` yourself, and `close()` the session. It raises `port.NotFoundError` when no unit is attached, `session.NoReplyError` when it answers at no speed, `session.UnsupportedError` for firmware older than 1.99.0, and its subclass `session.UnreadableVersionError` for a version that cannot be read. |
 | `port.take_lock(wait_s)`, `port.drop_lock()` | Claim the port and give it back. |
 | `commands.Command`, `commands.BY_NAME` | A row of the allowlist, and the package's rows by name. |
 | `Session.send(command, value=None)` | One text or listing command. `counters` can lose bytes at the run speed: send it inside `with link.transfer():`, as `api.run` does. |
