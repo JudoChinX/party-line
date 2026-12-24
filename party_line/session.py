@@ -17,6 +17,7 @@ from typing import Optional
 
 from party_line import answers
 from party_line import commands
+from party_line import errors
 from party_line import firmware
 from party_line import port
 from party_line import rtl1
@@ -66,31 +67,11 @@ _WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
 
 Ranged = answers.Ranged
 Reply = answers.Reply
-
-
-class SessionError(RuntimeError):
-    """The conversation with the unit failed."""
-
-
-class NoReplyError(SessionError):
-    """The unit answered nothing at any speed."""
-
-
-class MissingError(SessionError):
-    """The unit says the file or folder is not on its card."""
-
-
-class RefusedError(SessionError):
-    """The unit refused a command, or answered it with something else.
-
-    Attributes:
-        lines: What the unit said, prefixes stripped.
-    """
-
-    def __init__(self, message: str, lines: list[str]) -> None:
-        """Keep what the unit said with the message."""
-        super().__init__(message)
-        self.lines = lines
+SessionError = errors.SessionError
+MissingError = errors.MissingError
+NoReplyError = errors.NoReplyError
+RefusedError = errors.RefusedError
+UnsupportedError = errors.UnsupportedError
 
 
 class _Mismatch(SessionError):
@@ -99,10 +80,6 @@ class _Mismatch(SessionError):
 
 class _Retry(SessionError):
     """One attempt at a window failed in a way another attempt may not."""
-
-
-class UnsupportedError(SessionError):
-    """The unit's firmware is too old to talk to, or did not say what it is."""
 
 
 class _Receiver:
