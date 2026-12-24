@@ -384,6 +384,21 @@ def read(names: list[str], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
     return api.with_session(READ, wait_s, act)
 
 
+def read_all(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Read the live value of every setting the package knows, in the catalog's order.
+
+    It is one conversation, `struct` and then a `peek` for each setting, with the port held throughout; it is not a
+    snapshot.
+
+    Args:
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `read` with every name of `catalog.SETTINGS`; a failure holds no settings.
+    """
+    return read([row.name for row in catalog.SETTINGS], wait_s)
+
+
 def write(pairs: list[tuple[str, str]], wait_s: float = api.LOCK_WAIT_S) -> api.Result:
     """Set live settings and read each back.
 

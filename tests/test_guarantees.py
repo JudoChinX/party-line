@@ -167,6 +167,7 @@ _also_driven = [
     ['set', 'list'],
     ['set', 'bezel.style', 'pvm', 'bezel.zoom', '-5'],
     ['set', 'get', 'bezel.zoom'],
+    ['set', 'get', '--all'],
     ['vmeas', '--source', '3'],
 ]
 

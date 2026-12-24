@@ -8,6 +8,15 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Added
+
+- `rt4k set get --all` reads every named setting in one call, in the order of `set list`, and
+  `settings.read_all()` does the same from Python. The result is that of `set get`, and a failure holds no settings. It
+  takes at least 12.6 s, calculated and not timed on a unit, with the port held throughout, so the optional
+  watcher cannot load a profile meanwhile: a core in its map that is started during the read keeps the old profile
+  until the next core change. It is not a snapshot, and a profile the unit loads itself (DV1) during the read can leave
+  values of two profiles in one result.
+
 ## [0.4.0] - 2026-12-17
 
 ### Added

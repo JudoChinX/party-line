@@ -242,6 +242,61 @@ def test_a_reply_that_is_not_the_settings_bytes_is_a_protocol_error_naming_it(rt
     assert BEZEL in (result.error or {})['message']
 
 
+def _peek_line(row: catalog.Setting) -> str:
+    """The line that reads a setting."""
+    return f'peek 0x{row.offset:x} {catalog.width(row)}'
+
+
+def test_read_all_reads_every_setting_in_catalog_order(rt4k: FakeRT4K) -> None:
+    """Every name of the catalog is read, in its order, after one `struct`."""
+    result = settings.read_all(1.0)
+    assert (result.command, result.ok, result.error) == ('set get', True, None)
+    assert list(result.data['settings']) == [row.name for row in catalog.SETTINGS]
+    assert _words(rt4k) == ['struct', *['peek'] * 59]
+
+
+def test_read_all_with_one_garbled_reply_names_the_setting_and_gives_none(rt4k: FakeRT4K) -> None:
+    """One bad reply, even the last, fails the whole call: no partial settings."""
+    row = catalog.SETTINGS[-1]
+    rt4k.replies[_peek_line(row)] = _garbled['not_a_peek_row']
+    result = settings.read_all(1.0)
+    assert (result.ok, _code(result)) == (False, 'protocol')
+    assert row.name in (result.error or {})['message']
+    assert result.data == {}
+
+
+@pytest.mark.parametrize('how', ['silent', 'unplugged'])
+def test_read_all_that_loses_the_unit_partway_gives_none_and_frees_the_port(
+    rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """The unit goes away at the 30th read: a failure with no partial settings, and the lock is released."""
+    row = catalog.SETTINGS[29]
+    send = session.Session.send
+
+    def failing(link: session.Session, command: Any, value: Any = None, **fields: Any) -> Any:
+        if command.name == 'peek' and fields['offset'] == row.offset:
+            raise OSError('gone')
+        return send(link, command, value, **fields)
+
+    if how == 'silent':
+        rt4k.replies[_peek_line(row)] = []
+    else:
+        monkeypatch.setattr(session.Session, 'send', failing)
+    result = settings.read_all(1.0)
+    assert (result.ok, _code(result)) == (False, {'silent': 'no_reply', 'unplugged': 'io'}[how])
+    assert result.data == {}
+    assert _words(rt4k).count('peek') == {'silent': 30, 'unplugged': 29}[how]
+    assert port.lock_holder() is None
+
+
+def test_read_all_on_an_unknown_layout_sends_no_peek(rt4k: FakeRT4K) -> None:
+    """The layout gate comes first, as for any read."""
+    rt4k.replies['struct'] = [STRUCT_MOVED]
+    result = settings.read_all(1.0)
+    assert (result.ok, _code(result)) == (False, 'unsupported')
+    assert 'peek' not in _words(rt4k)
+
+
 def test_a_setting_past_the_layouts_poke_limit_is_refused_before_it_is_read(
     rt4k: FakeRT4K, monkeypatch: pytest.MonkeyPatch
 ) -> None:
