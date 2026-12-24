@@ -57,6 +57,7 @@ _gate_cases = {
     'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured': {'text': '1.99.21', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured_later': {'text': '1.99.26', 'reads': True, 'shot': True, 'measured_reads': True},
+    'measured_last': {'text': '1.99.34', 'reads': True, 'shot': True, 'measured_reads': True},
     'just_after_measured': {'text': '1.99.27', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured_with_a_fourth_part': {'text': '1.99.26.0', 'reads': True, 'shot': True, 'measured_reads': False},
     'two_parts_below': {'text': '1.98', 'reads': False, 'shot': False, 'measured_reads': False},
@@ -73,7 +74,8 @@ _layout_cases = {
     'measured': {'firmware': '1.99.21', 'line': _MEASURED, 'matches': True},
     'measured_later': {'firmware': '1.99.26', 'line': _MEASURED, 'matches': True},
     'between_the_two': {'firmware': '1.99.22', 'line': _MEASURED, 'matches': False},
-    'later_than_both': {'firmware': '1.99.27', 'line': _MEASURED, 'matches': False},
+    'measured_last': {'firmware': '1.99.34', 'line': _MEASURED, 'matches': True},
+    'between_two': {'firmware': '1.99.27', 'line': _MEASURED, 'matches': False},
     'later_other_pad': {'firmware': '1.99.26', 'line': _MEASURED.replace('pad0=9696', 'pad0=9692'), 'matches': False},
     'other_pad': {'firmware': '1.99.21', 'line': _MEASURED.replace('pad0=9696', 'pad0=9692'), 'matches': False},
     'other_firmware': {'firmware': '1.99.19', 'line': _MEASURED, 'matches': False},
@@ -119,11 +121,12 @@ def test_layout_for(case: dict) -> None:
         assert layout == next(row for row in firmware.LAYOUTS if row.firmware == case['firmware'])
 
 
-def test_the_table_holds_the_two_measured_layouts() -> None:
-    """1.99.21 and 1.99.26 printed the same `struct` line, and each has its own row."""
+def test_the_table_holds_the_three_measured_layouts() -> None:
+    """1.99.21, 1.99.26 and 1.99.34 printed the same `struct` line, and each has its own row."""
     assert [(row.firmware, row.struct) for row in firmware.LAYOUTS] == [
         ('1.99.21', _MEASURED),
         ('1.99.26', _MEASURED),
+        ('1.99.34', _MEASURED),
     ]
 
 
@@ -137,13 +140,14 @@ def test_layout_numbers_agree_with_struct_line(layout: firmware.Layout) -> None:
 
 
 def test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on() -> None:
-    """The gate for reads measured on one firmware names that firmware, and it is a version the package can parse."""
-    assert firmware.MEASURED_READS == ('1.99.26',)
+    """The gate for the measured reads names each firmware they ran on, versions the package can parse."""
+    assert firmware.MEASURED_READS == ('1.99.26', '1.99.34')
     assert all(firmware.parse_version(version) is not None for version in firmware.MEASURED_READS)
 
 
 _vmeas_layout_cases = {
     'the_measured_one': {'args': ('1.99.26', 224, '109'), 'matches': True},
+    'the_last_one': {'args': ('1.99.34', 224, '109'), 'matches': True},
     'another_firmware': {'args': ('1.99.21', 224, '109'), 'matches': False},
     'a_fourth_part': {'args': ('1.99.26.0', 224, '109'), 'matches': False},
     'another_size': {'args': ('1.99.26', 540, '109'), 'matches': False},
@@ -157,7 +161,7 @@ def test_vmeas_layout_matches_only_its_own_numbers(case: dict) -> None:
     layout = firmware.vmeas_layout_for(*case['args'])
     assert (layout is not None) is case['matches']
     if case['matches']:
-        assert layout == firmware.VMEAS_LAYOUTS[0]
+        assert layout == next(row for row in firmware.VMEAS_LAYOUTS if row.firmware == case['args'][0])
 
 
 @pytest.mark.parametrize('layout', firmware.VMEAS_LAYOUTS, ids=[row.firmware for row in firmware.VMEAS_LAYOUTS])

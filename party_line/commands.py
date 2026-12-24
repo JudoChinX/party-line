@@ -775,7 +775,7 @@ COMMANDS = (
         'osd2',
         'osd2 -a',
         KIND_ACKED,
-        "The unit's second text plane, with its on and osk values (firmware 1.99.26).",
+        "The unit's second text plane, with its on and osk values (firmware 1.99.26 and 1.99.34).",
         parse_osd2,
     ),
     Command(
@@ -806,7 +806,11 @@ COMMANDS = (
         validate_readable_path,
     ),
     Command(
-        'sget', 'sget -a', KIND_ACKED, "Copy the unit's live settings block to stdout (firmware 1.99.26).", parse_sget
+        'sget',
+        'sget -a',
+        KIND_ACKED,
+        "Copy the unit's live settings block to stdout (firmware 1.99.26 and 1.99.34).",
+        parse_sget,
     ),
     Command('struct', 'struct', KIND_TEXT, "The layout of the unit's settings block.", parse_fields),
     Command(

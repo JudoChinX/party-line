@@ -22,8 +22,8 @@ from party_line import session
 from party_line import wording
 
 # The wait after `fwup go`, in seconds: from the end of the wait for its reply to the first look for the unit; from
-# the sending, how long it may still answer with the version it ran before (it was back 41 s after the last flash made
-# with another client); between two looks; and from the sending, in all.
+# the sending, how long it may still answer with the version it ran before (it was back within 45 s of the one flash
+# made with the package); between two looks; and from the sending, in all.
 FLASH_FIRST_S = 10.0
 FLASH_OLD_S = 60.0
 FLASH_POLL_S = 5.0
@@ -180,8 +180,8 @@ def _content(source: str) -> bytes:
 def _flash(link: session.Session, apply: bool, token: str, data: commands.Data, said: list[str]) -> None:
     """Send `fwup go` through the gate, at the transfer speed, and leave the port to a unit that may be flashing.
 
-    What the unit prints for it is not recorded. The one reply that is taken for a refusal is a whole reply of one
-    `Bad Command...` line. After every other end, silence, a lost port and Ctrl-C included, the line counts as sent:
+    A unit that took it printed one line, `fwup: flashing ...`, and then NUL bytes. What it prints when it refuses is not
+    recorded: the one reply that is taken for a refusal is a whole reply of one `Bad Command...` line. After every other end, silence, a lost port and Ctrl-C included, the line counts as sent:
     the session is closed inside the stay, so that no speed change follows it on this session. What was read of the
     reply goes into `said` however it ended.
 

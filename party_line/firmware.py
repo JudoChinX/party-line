@@ -9,7 +9,8 @@ offered them. A firmware older than `MIN_READ`, 1.99.0, is not talked to past
 the probe `ver`, and a staged firmware older than it is not flashed.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
-1.99.26 only, where the block is 224 bytes. Its pixel clock field was
+1.99.26, where the block is 224 bytes. On 1.99.34 the block of a 1080p input was
+read the same way and gave the same numbers. Its pixel clock field was
 confirmed by the rates it gives on three input modes (67.500 kHz and 60.000 Hz
 at 1080p; 15.746 kHz and 60.098 Hz, and 15.732 kHz and 60.045 Hz, on the two
 15 kHz modes) and is doubtful on the `MiSTer Gen.` mode, where it gives
@@ -29,7 +30,7 @@ from typing import Optional
 
 MAX_PART_DIGITS = 9
 MAX_PARTS = 4
-MEASURED_READS = ('1.99.26',)
+MEASURED_READS = ('1.99.26', '1.99.34')
 MIN_PARTS = 2
 MIN_READ = (1, 99, 0)
 MIN_SHOT = (1, 99, 9)
@@ -93,10 +94,25 @@ class VmeasLayout:
 LAYOUTS = (
     Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
     Layout('1.99.26', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
+    Layout('1.99.34', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
 )
 VMEAS_LAYOUTS = (
     VmeasLayout(
         '1.99.26',
+        224,
+        '109',
+        mode=0x18,
+        htotal=0x6E,
+        hactive=0x70,
+        hfront=0x72,
+        hsync=0x74,
+        hback=0x76,
+        vactive=0x78,
+        vtotal=0x7A,
+        pixel_clock=0x9C,
+    ),
+    VmeasLayout(
+        '1.99.34',
         224,
         '109',
         mode=0x18,

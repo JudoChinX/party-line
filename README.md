@@ -97,10 +97,10 @@ rt4k --json status                         # one line of JSON, for scripts
 
 | | |
 |---|---|
-| RT4K | One RT4K Pro, on firmware **1.99.26**; earlier, some of it on 1.99.21. The RT4K CE is **untested**. |
+| RT4K | One RT4K Pro, on firmware **1.99.34** and 1.99.26; earlier, some of it on 1.99.21. The RT4K CE is **untested**. |
 | Other firmware | 1.99.0 is the oldest it talks to. Reads should work on others but have not been run. |
-| Settings | `set` works on 1.99.21 and 1.99.26 only. New firmware turns it off until someone has measured it. |
-| Flashing | `rt4k fwup go --apply` has **never been run on a unit**. Use the RT4K's own updater for now. |
+| Settings | `set` works on 1.99.21, 1.99.26 and 1.99.34 only. New firmware turns it off until someone has measured it. |
+| Flashing | `rt4k fwup go --apply` has flashed one unit **once**, from 1.99.26 to 1.99.34. A failed flash was never seen. |
 | MiSTer | Python 3.9.6. |
 
 Reports from other setups are the most useful contribution right now: see [CONTRIBUTING.md](CONTRIBUTING.md).

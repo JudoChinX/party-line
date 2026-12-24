@@ -638,7 +638,8 @@ class FakeRT4K:
         if line == 'baud ok' or _BAUD.fullmatch(line):
             lines = self._baud(line)
         elif self._link.token and line == f'fwup go {self._link.token}':
-            # What the unit prints for `fwup go` is not recorded. Invented: it says nothing and restarts.
+            # Invented: it says nothing and its port goes. A unit printed a line and NULs, and its port stayed: that is
+            # a case of its own in test_writes_fwup.py.
             self._restart()
             lines = []
         elif self._snapping(line):

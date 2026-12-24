@@ -353,8 +353,11 @@ def test_a_stay_that_cannot_begin_flashes_nothing(rt4k: FakeRT4K) -> None:
     assert not _flashes(rt4k)
 
 
-# What the old port says after `fwup go`, all of it invented; None leaves the fake to take the port away.
+# What the unit printed for `fwup go` when it was flashed from 1.99.26 to 1.99.34: a line, then NULs, on a port that stayed.
+_RECORDED = b'[COM] fwup: flashing /rt4kup.bin (bootloader console: FTDI only)\n' + bytes(400)
+# What the old port says after `fwup go`, invented but for the recorded one; None leaves the fake to take the port away.
 _noise_cases: dict[str, Any] = {
+    'as_recorded': _RECORDED,
     'silence': b'',
     'a_line': b'[COM] flashing\n',
     'binary_without_a_line_end': b'\xff' * 5000,
@@ -387,6 +390,8 @@ def test_noise_from_a_restarting_unit_is_not_a_failure(
     # What was read is kept, however the reply ended.
     if noise in (b'[COM] flashing\n', b'x\n' * 2000):
         assert result.raw[-1] in ('flashing', 'x')
+    if noise == _RECORDED:
+        assert 'fwup: flashing /rt4kup.bin (bootloader console: FTDI only)' in result.raw
     if noise and noise.startswith(b'[COM] Bad Command: x\n'):
         assert 'Bad Command: x' in result.raw
 

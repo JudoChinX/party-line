@@ -16,11 +16,13 @@ carried since 2026-09-28.
   and downloads nothing. Each version tag now makes a GitHub Release with this file and its
   SHA-256. On the MiSTer's screen it leaves its messages up for 15 seconds.
 - `rt4k --version` says which Party Line is installed.
+- Firmware 1.99.34: `set`, `osd2`, `sget`, `vmeas`, `mode` and `dv1` work on it, each measured on a unit.
 - The installer warns when a second USB serial device uses the RT4K's chip, as the two cannot be told apart.
 - A [user guide](https://github.com/JudoChinX/party-line/blob/main/docs/user-guide.md), with a troubleshooting table.
 
 ### Changed
 
+- `rt4k fwup go --apply` has flashed a unit, once, from 1.99.26 to 1.99.34. What the unit prints is in the documents.
 - `rt4k fwup go --apply` needs the version to flash, `rt4k fwup go 1.99.27 --apply`, and refuses if another one is staged
   by then. `writes.run_fwup_go()` and `writes.fwup_go()` take it as `version`, and refuse to flash without it.
 - Running the installer again keeps the watcher if it was on. Before, a run without `--with-watcher` took it off; now
@@ -34,6 +36,8 @@ carried since 2026-09-28.
 
 ### Fixed
 
+- The composite Encoding setting has the four values of the RT4K's menu, `Off`, `Y/C Separate`, `Simple` and `Full`. Before,
+  it had `On`, which since firmware 1.99.24 is not the composite simulation but `Y/C Separate`: use `Full` for that.
 - A lock left by a killed `rt4k` no longer keeps the port `busy` when another process has since been given its process id.
 - The installer starts the watcher in a session of its own. Before, one started from the Scripts menu was killed when the
   menu's console closed, and none ran until the next boot.
