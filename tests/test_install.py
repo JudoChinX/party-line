@@ -739,22 +739,25 @@ def test_waiting_for_the_old_watcher_to_exit(
     assert int(count.read_text()) == calls
 
 
-def test_stopping_a_process_kills_only_the_matches(live: Live, stub: Callable[[str, str], None]) -> None:
-    """The ps scan kills the processes whose line matches the pattern and leaves the rest."""
+def test_stopping_a_process_kills_every_match_and_nothing_else(live: Live, stub: Callable[[str, str], None]) -> None:
+    """The ps scan kills all the processes whose line matches the pattern and leaves the rest to end."""
     stub(
         'ps',
-        'echo "  $(cat victim) root 9000 S    python3 /media/fat/party-line/rt4k.py watch"\n'
-        'echo "  $(cat bystander) root 100 S    sleep 30"\n',
+        'echo "  $(cat first) root 9000 S    python3 /media/fat/party-line/rt4k.py watch"\n'
+        'echo "  $(cat bystander) root 100 S    sleep 30"\n'
+        'echo "  $(cat second) root 9000 S    python3 /media/fat/party-line/rt4k.py watch"\n',
     )
     done = live(
-        'sleep 30 &\necho $! >victim\nsleep 30 &\necho $! >bystander\n'
-        'stop_process "$WATCH_RUNNING"\nwait "$(cat victim)" 2>/dev/null || true\n'
-        'kill -0 "$(cat victim)" 2>/dev/null && echo victim-alive || echo victim-dead\n'
-        'kill -0 "$(cat bystander)" 2>/dev/null && echo bystander-alive || echo bystander-dead\n'
-        'kill "$(cat bystander)"\n'
+        'for name in first bystander second; do sleep 5 >/dev/null 2>&1 & echo $! >$name; done\n'
+        'stop_process "$WATCH_RUNNING"\n'
+        'for name in first second bystander; do\n'
+        '    status=0\n'
+        '    wait "$(cat $name)" 2>/dev/null || status=$?\n'
+        '    echo "$name=$status"\n'
+        'done\n'
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout.split() == ['victim-dead', 'bystander-alive']
+    assert done.stdout.split() == ['first=143', 'second=143', 'bystander=0']
 
 
 WATCH_LINE = 'python3 /media/fat/party-line/rt4k.py watch'
