@@ -169,6 +169,51 @@ def test_a_unit_that_gives_up_midway_is_refused_without_an_abort(rt4k: FakeRT4K,
     assert link.send(VER).lines[0].startswith('RT4KPRO')
 
 
+_damaged_end_cases = {
+    'a_byte_lost': 'put d\x00ne',
+    'more_after_done': 'put done x',
+    'a_cut_off_refusal': 'put fai',
+    'a_second_ready': 'put ready nonce=0x5B16',
+}
+
+
+@pytest.mark.parametrize('said', _damaged_end_cases.values(), ids=list(_damaged_end_cases))
+def test_a_damaged_end_of_an_upload_is_not_a_refusal(
+    rt4k: FakeRT4K, link: session.Session, writes: list[tuple[float, bytes]], said: str
+) -> None:
+    """The unit may have stored the file, so the outcome is unknown; it has ended the upload, so nothing aborts it."""
+    rt4k.faults.writes.done_says = said
+    with pytest.raises(session.SessionError, match='whether the file was stored is not known') as caught:
+        link.upload(PUT, '/a.bin', b'abc')
+    assert not isinstance(caught.value, session.RefusedError)
+    assert rt4k.files['/a.bin'] == b'abc'
+    assert _kinds(rt4k) == [rtl1.TYPE_DATA] * 2
+    frame = max(at for at, (_, data) in enumerate(writes) if data[:2] == rtl1.MAGIC)
+    assert writes[frame + 1][1] == b'\r\n'
+    assert writes[frame + 1][0] - writes[frame][0] >= session.UPLOAD_DRAIN_S
+    assert (rt4k.baud, link.baud) == (session.RUN_BAUD,) * 2
+    assert link.send(VER).lines[0].startswith('RT4KPRO')
+
+
+_known_end_cases = {
+    'a_failure': 'put fail: size/sha mismatch',
+    'an_error': 'put err: rename failed (upload kept at 0:/.rtl1up.tmp)',
+    'a_timeout': 'put timeout',
+    'an_abort': 'put aborted',
+    'a_usage_line': 'put: bad sha',
+}
+
+
+@pytest.mark.parametrize('said', _known_end_cases.values(), ids=list(_known_end_cases))
+def test_a_known_end_after_the_last_frame_is_a_refusal(rt4k: FakeRT4K, link: session.Session, said: str) -> None:
+    """These are the lines the unit ends an upload with, so the file was not stored."""
+    rt4k.faults.writes.done_says = said
+    with pytest.raises(session.RefusedError) as caught:
+        link.upload(PUT, '/a.bin', b'abc')
+    assert caught.value.lines == [said]
+    assert _kinds(rt4k) == [rtl1.TYPE_DATA] * 2
+
+
 _refused_line_cases = {
     'a_refusal': {'said': 'put: bad sha', 'error': session.RefusedError},
     'a_file_that_is_not_there': {'said': 'get err: cannot open /a.bin', 'error': session.MissingError},

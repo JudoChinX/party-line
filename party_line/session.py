@@ -124,19 +124,26 @@ class _Upload:
 
     def __init__(self) -> None:
         """Nothing has been said."""
+        self.ended = False
         self.others = 0
 
     def accept(self, text: str, sent: bool) -> bool:
         """Whether a line is `put done`, once the whole file is sent.
 
         Raises:
-            RefusedError: If the line is the unit ending the upload any other way.
-            SessionError: If there have been more than MAX_REPLY_LINES other lines.
+            RefusedError: If it refuses the file: before the last frame any `put ...` line but `put ready`, after it a
+                known ending.
+            SessionError: For another `put ...` line after the last frame, or more than MAX_REPLY_LINES other lines.
         """
         said = wording.upload_line(text)
         done = sent and said == 'put done'
-        if said is not None and not done and (sent or not said.startswith('put ready')):
-            raise RefusedError(f'the unit ended the upload: {said}', [said])
+        refusal = wording.upload_end(text) if sent else said
+        if refusal is not None and (sent or not refusal.startswith('put ready')):
+            self.ended = True
+            raise RefusedError(f'the unit ended the upload: {refusal}', [refusal])
+        if sent and said is not None and not done:
+            self.ended = True
+            raise SessionError(f'whether the file was stored is not known: after the last frame the unit said {said!r}')
         if not done:
             self.others += 1
             if self.others > MAX_REPLY_LINES:
@@ -758,7 +765,7 @@ class Session:
         Raises:
             RefusedError: If the unit ends the upload.
             NoReplyError: If `put done` does not come in time.
-            SessionError: If the unit says too much, or a line that is too long.
+            SessionError: If the unit says too much, a line that is too long, or ends the upload unreadably.
             OSError: If the port fails.
         """
         upload = _Upload()
@@ -776,9 +783,8 @@ class Session:
                     raise NoReplyError('no `put done`: whether the file was stored is not known')
         except OSError:
             raise
-        except BaseException as error:
-            refused = isinstance(error, RefusedError)
-            self._give_up(b'' if refused else rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
+        except BaseException:
+            self._give_up(b'' if upload.ended else rtl1.encode_frame(nonce, rtl1.TYPE_ABORT, seq))
             raise
 
     def _upload_nonce(self, wire: str) -> int:
@@ -1150,7 +1156,7 @@ class Session:
             SessionError: If the conversation fails.
             OSError: If the port fails.
 
-        After any failure but RefusedError once every frame was sent, whether the file was stored is not known.
+        If every frame was sent and the failure is not RefusedError, whether the file was stored is not known.
         """
         if command.kind != commands.KIND_UPLOAD:
             raise ValueError(f'{command.name} is not an upload')

@@ -543,7 +543,7 @@ def test_an_upload_that_times_out_numbers_its_nak_as_the_frame_expected(rt4k: Fa
 
 
 def test_a_data_frame_of_another_nonce_is_no_part_of_the_upload(rt4k: FakeRT4K, client: int) -> None:
-    """The unit takes the frames of the nonce it announced and no others."""
+    """The fake takes the frames of the nonce it announced and no others; what the unit does was not measured."""
     _start_put(client, b'abc')
     other = fake_rt4k.NONCE ^ 1
     os.write(client, rtl1.encode_frame(other, rtl1.TYPE_DATA, 0, b'xyz') + _data(0, b'abc') + _data(1))

@@ -151,6 +151,8 @@ class Writes:
             count and not a clock, so that no test races the virtual one.
         nak_at: When set, the unit takes the data frame of this number, counting from 1, to be out of sequence.
         no_done: When true the empty frame that ends a file draws no line, and the upload stays open.
+        done_says: When set, what the unit says to the empty frame instead of its own word, the file being stored or
+            not as it would be: a line that arrives damaged, or an ending a test wants to see.
         unplug: When true the unit is unplugged at the first data frame. `Faults.eio` would do it at the reply to
             `baud`, before there is an upload.
     """
@@ -159,6 +161,7 @@ class Writes:
     timeout_after: Optional[int] = None
     nak_at: Optional[int] = None
     no_done: bool = False
+    done_says: Optional[str] = None
     unplug: bool = False
 
 
@@ -292,7 +295,8 @@ class FakeRT4K:
     `[COM] put fail: seq` on the same line. Lines sent during an upload are swallowed. An abort does nothing on the
     unit (firmware 1.99.26), which then gives up as it does after silence, with a NAK frame (payload 06) and
     `[COM] put timeout` on the same line; the fake, which has no clock, says that at once. A data frame that comes
-    when no upload runs is taken as a late abort is, which for this frame type is an assumption.
+    when no upload runs is taken as a late abort is, which for this frame type is an assumption. What the unit does
+    with a data frame of another nonce during an upload was not measured: the fake ignores it.
 
     An abort frame (type 6) is answered as an RT4K Pro on firmware 1.99.26 answered it (measured on 2026-12-11, on a
     ranged `get` of a large file at 1,000,000 baud, aborted after 0, 3, 3 and 40 acknowledged frames):
@@ -690,7 +694,7 @@ class FakeRT4K:
                 whole = len(put.data) == put.size and hashlib.sha256(put.data).hexdigest() == put.digest
                 if whole:
                     self.files[put.path] = bytes(put.data)
-                self._end_upload('put done' if whole else 'put fail: size/sha mismatch')
+                self._end_upload(faults.done_says or ('put done' if whole else 'put fail: size/sha mismatch'))
 
     def sleep(self, says: str = POWER_ON) -> None:
         """Put the unit to sleep: it answers nothing, whatever the speed, but `pwr on`, which it answers with `says`."""

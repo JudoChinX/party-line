@@ -434,7 +434,7 @@ too:
 The methods of a session raise rather than return a failed `Result`: `commands.ValidationError` for an argument that is
 not safe to send, `ValueError` for a row of the wrong kind, `session.NoReplyError`, `session.MissingError`,
 `session.RefusedError` or another `session.SessionError` for what the unit did, and `OSError` or `port.PortError` for
-the port. After any failure of an upload but `session.RefusedError` once every frame was sent, whether the file was
+the port. If every frame of an upload was sent and the failure is not `session.RefusedError`, whether the file was
 stored is not known.
 
 ## Appendix: the whole of `set list`
