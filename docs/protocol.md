@@ -8,8 +8,7 @@ what the `party_line` package sends and expects, and says for each part how much
 [Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas`,
 the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in `tests/fixtures/` too (see
 [below](#seen-on-19926)). The reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`, `osd2`) were measured with
-another serial client. All but `osd2` were then run through the package on the unit, which gave the same replies;
-`osd2` has not been run through the package on a unit.
+another serial client, and then run through the package on the unit, which gave the same replies.
 
 ## Contents
 
@@ -211,9 +210,10 @@ So the bit alone would mark the status lines too, and the package takes the firs
 exactly `0x40`. The same byte was seen on the cursor's row on 1.75.0, with another serial client.
 
 `osd2 -a` returns the unit's second text plane in the same way: 2,048 character cells then 2,048 colour bytes, in rows
-of a stride of 64, of which the ready line's `rows` (4) are used and the package keeps `cols` (32) of each. What
-follows was seen on 1.99.26 with a separate probe. It came as two data frames of 2,048 bytes and the response frame. Sent no
-acknowledgement, the unit sent one data frame and then `[COM] osd timeout` about 4 s after the command. The package turns the cells into text rows, takes `on` and `osk` from
+of a stride of 64, of which the ready line's `rows` (4) are used and the package keeps `cols` (32) of each. What follows
+was seen on 1.99.26 with a separate probe; `rt4k osd2` then gave the same rows on the unit. It came as two data frames
+of 2,048 bytes and the response frame. Sent no acknowledgement, the unit sent one data frame and then
+`[COM] osd timeout` about 4 s after the command. The package turns the cells into text rows, takes `on` and `osk` from
 the ready line, and reads nothing from the colours. It does not send `osd2 state`. The plane held the same bytes with
 the menu closed and with it open, ` Profile Loaded ` and ` MENU `, while `on` was 0: it reads as the text of the last
 pop-up (inferred; no pop-up was watched), so the rows do not show that anything is on the screen.
@@ -267,7 +267,8 @@ its own bound on time (30 s) and size (262,144 bytes), so nothing the unit sends
 can start anywhere, which is what lets a screenshot be read by rows without reading all of it.
 
 Measured on one RT4K Pro on firmware 1.99.21: one window of 262,144 bytes takes about 6.6 s. A 1920x1080 screenshot is read in 24
-windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes.
+windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes. On 1.99.26, `rt4k shot output -o FILE
+--sdr --rm` of a 4K HDR capture took 12 min 6 s, with the capture and the viewing copy.
 
 ## The settings block
 
@@ -447,10 +448,28 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   with the status overlay up (`HDMI. 1080p (113)`, `MiSTer 240p (SNES) (120)`). `rt4k dv1` gave On, then Off
   after the setting was turned off, then On again. `rt4k set get` read the four trims of each of the two modes as
   the unit's Scaling/Cropping page showed them: 0 on all four, and -21, -9, -103 and -57.
-- On 2026-12-23, with a separate probe and not through this package: `osd2 -a` was acknowledged, and answered
+- On 2026-12-23, with a separate probe: `osd2 -a` was acknowledged, and answered
   `osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x...`, 4,096 bytes in two data frames, the SHA-256
   response frame and `[COM] osd done`. `osd2 state` answered `osd2 on=0 osk=0 rows=4 cols=32 stride=64` with the menu
   closed, with the main menu open, one page deeper and with the status overlay up: `on` and `osk` were 0 in all four.
+- On 2026-12-23, with the package installed on the MiSTer, the menu core loaded, a 1080p input and a 4K60 HDR
+  output:
+  - `rt4k set get --all` read the 59 settings in 15.6 s, starting `rt4k` included. Every value was equal to the same
+    setting read alone with `set get NAME`, and to another serial client's.
+  - `rt4k osd` and `rt4k osd --cursor` gave `cursor` `null` and marked no row with the menu closed and with the status
+    overlay up, 14 (`. Manage Profiles`) with the main menu open, and 15 (`. Save Current Profile`) after the `down`
+    key. The rows and the marked row were those another serial client showed, but for the running figures of the
+    status overlay (clocks, load, uptime), which change between two reads.
+  - `rt4k osd2`, in those four states, gave `on=0 osk=0` and the rows ` Profile Loaded`, ` MENU` and two empty ones,
+    equal to that client's. The unit answered the next command at once each time.
+  - `rt4k shot output -o FILE --step 4 --sdr --rm` saved an HDR 960x540 picture and its viewing copy in 5 min 13 s,
+    the capture included, and removed the capture.
+  - `rt4k shot output -o FILE --sdr --rm` of a whole capture (24,896,239 bytes, 3840x2160, HDR) took 12 min 6 s in
+    all. The copy was there 11.6 s after the port was given back, the process used at most 85,520 kB of memory, and the
+    capture was removed.
+  - In both, every row of the copy was equal to the one another implementation of the same conversion makes of the
+    same picture.
+  - `status`, `osd`, `mode`, `dv1`, `set get bezel.zoom` and `watch --once` answered as before.
 
 ## Not confirmed
 
@@ -459,7 +478,7 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - The remote keys other than `menu`, `down` and `pwr`.
-- `rt4k osd2` through the package on a unit, and `osd2` on any firmware but 1.99.26.
+- `osd2` on any firmware but 1.99.26.
 - What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
   in every state tried too.
 - `rt4k vmeas` on any firmware but 1.99.26, where nothing about it was measured; a block of more than 256 bytes,
@@ -470,6 +489,8 @@ The package sends the following, but it has not been run on hardware, or only on
   no name or slot.
 - `rt4k dv1` on any firmware but 1.99.26: the word was read on one unit and one firmware, and the offset was not
   measured on 1.99.21.
+- `rt4k shot ... --sdr` on a capture of the input, and on one that is not HDR (which gets no copy): both were run on
+  pictures the tests make only.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
 - The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
