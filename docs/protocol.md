@@ -671,8 +671,8 @@ The package sends the following, but it has not been run on hardware, or only on
   pictures the tests make only.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
-- The installer's udev reload and trigger, a first install and `--uninstall` on a real MiSTer: they are tested only
-  against a fake card and through stub tools.
+- The installer's rename of a port that is still `/dev/ttyUSB<n>`: on the one MiSTer it was run on, an earlier rule had
+  renamed the port already. Nor has it been run from the Scripts menu of a MiSTer without Zaparoo.
 - The ranges of the Input Crop trims: 2,500 presses to the right of Left Trim and Right Trim reached +2500 with no
   stop, and 2,500 presses to the left came back to +0 with no stop; the negative side was not reached, and Top and
   Bottom Trim were not walked. So there is no range to take and the sixteen trim rows are read-only.
