@@ -534,14 +534,14 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `catalog.py` | 770 | 94 |
 | `cli.py` | 356 | 191 |
 | `commands.py` | 751 | 238 |
-| `firmware.py` | 174 | 54 |
+| `firmware.py` | 175 | 54 |
 | `port.py` | 354 | 175 |
 | `rtl1.py` | 151 | 62 |
 | `session.py` | 1,112 | 538 |
 | `settings.py` | 436 | 195 |
 | `shot.py` | 720 | 315 |
 | `watch.py` | 193 | 105 |
-| **Total** | **5,550** | **2,201** |
+| **Total** | **5,551** | **2,201** |
 
 ## Verification
 
