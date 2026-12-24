@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-24
+
 ### Added
 
 - `party-line.sh`, one file that installs or updates Party Line from the MiSTer's Scripts menu. It holds the whole package
@@ -15,7 +17,7 @@ carried since 2026-09-28.
   SHA-256. On the MiSTer's screen it leaves its messages up for 15 seconds.
 - `rt4k --version` says which Party Line is installed.
 - The installer warns when a second USB serial device uses the RT4K's chip, as the two cannot be told apart.
-- A [user guide](docs/user-guide.md), with a troubleshooting table.
+- A [user guide](https://github.com/JudoChinX/party-line/blob/main/docs/user-guide.md), with a troubleshooting table.
 
 ### Changed
 
