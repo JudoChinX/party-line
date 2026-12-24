@@ -79,3 +79,20 @@ def test_only_the_units_known_lines_refuse_a_write(case: tuple[str, bool]) -> No
     """Anything else leaves it unknown whether the write was done."""
     text, refused = case
     assert wording.refuses_write(text, 'mv') is refused
+
+
+_save_refusals = {
+    'its_own_refusal': ('prof save fail', True),
+    'a_bad_command': ('Bad Command: prof save a.rt4', True),
+    'an_error_never_seen': ('prof save err=5 IO', False),
+    'more_after_it': ('prof save fail ok', False),
+    'another_commands_failure': ('put fail: seq', False),
+    'the_ok_line': ('prof save ok', False),
+}
+
+
+@pytest.mark.parametrize('case', _save_refusals.values(), ids=list(_save_refusals))
+def test_only_the_units_known_lines_refuse_a_save(case: tuple[str, bool]) -> None:
+    """`prof save` has one refusal of its own, not the form of the file words."""
+    text, refused = case
+    assert wording.refuses_write(text, 'prof save') is refused

@@ -51,6 +51,7 @@ SUBCOMMANDS = {
     'mv',
     'rm',
     'mkdir',
+    'save',
     'watch',
 }
 

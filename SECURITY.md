@@ -22,8 +22,8 @@ imports are listed and pinned by `test_no_module_imports_or_calls_what_the_audit
 
 A report is in scope if it shows that the package, `install.sh` or the files in `mister/` can be made to:
 
-- send the unit a word, a frame type or a field that is not in the audit's list, or write to its card other than
-  through `shot` and, with `--apply`, `put`, `mv`, `rm` and `mkdir`, or replace a file there without `--replace`, or
+- send the unit a word, a frame type or a field that is not in the audit's list, or write to its card other than through
+  `shot` and, with `--apply`, `put`, `mv`, `rm`, `mkdir` and `save`, or replace a file there without `--replace`, or
   replace or remove one (but for the capture `shot --rm` took) without a copy of it kept first (button presses sent with
   `remote` do whatever the unit's menu does, and are not a card-write bug in the package);
 - delete or damage something on the MiSTer other than what the audit says it writes, including a way for the installer
@@ -31,7 +31,7 @@ A report is in scope if it shows that the package, `install.sh` or the files in 
 - run a command, open a network connection or read the environment;
 - hang, crash, or use unbounded time or memory on bytes the unit, the map file or the command line can supply;
 - skip the port lock, or leave it held;
-- write outside the folder a `-o` names and, for the copies `put`, `mv` and `rm` keep,
+- write outside the folder a `-o` names and, for the copies `put`, `mv`, `rm` and `save` keep,
   `/media/fat/party-line/replaced/`.
 
 ## What is not

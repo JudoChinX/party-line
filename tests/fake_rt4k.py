@@ -26,6 +26,8 @@ NONCE = 0x5B16
 PREFIX = '[COM] '
 # What a sleeping unit says to `pwr on`, recorded from an RT4K Pro on firmware 1.99.26.
 POWER_ON = 'Power On Requested'
+# The size of the profile `prof save` wrote on firmware 1.99.26.
+PROFILE_BYTES = 23004
 
 # Each capture holds only what the unit sent, so each is named by the wire line that drew it out: the `sent`
 # value recorded for a text step, or the line the capture script sent. Then how many leading lines to skip.
@@ -66,6 +68,7 @@ _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
 _MKDIR = re.compile(r'mkdir (.+)')
 _MV = re.compile(r'mv (-f )?([^|]+)\|(.+)')
 _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
+_PROF_SAVE = re.compile(r'prof save (.+)')
 _PUT = re.compile(r'put (\d+) ([0-9a-f]{64}) (.+)')
 _RM = re.compile(r'rm (.+)')
 _SNAP = re.compile(r'snap ([12])')
@@ -443,7 +446,7 @@ class FakeRT4K:
         return lines
 
     def _change(self, line: str) -> list[str]:
-        """What the unit says to `mv`, `rm` and `mkdir`, in its words on firmware 1.99.26, and what each does to the card.
+        """What the unit says to `mv`, `rm`, `mkdir` and `prof save`, in its words on 1.99.26, and what each does.
 
         Nothing for any other line. That `mv` into a folder that is not there is answered `NOSUCH` is assumed; it was
         not measured.
@@ -455,6 +458,8 @@ class FakeRT4K:
             said = [f'rm {self._remove(removed.group(1))}']
         elif made := _MKDIR.fullmatch(line):
             said = [f'mkdir {self._make(made.group(1))}']
+        elif saved := _PROF_SAVE.fullmatch(line):
+            said = [f'prof save {self._save(saved.group(1))}']
         return [PREFIX + text for text in said]
 
     def _consume(self) -> None:
@@ -621,6 +626,14 @@ class FakeRT4K:
                 else self._stat(line) or self._change(line) or self._block(line) or [f'{PREFIX}Bad Command: {line}']
             )
         return ('\n'.join(lines) + '\n').encode('latin-1')
+
+    def _save(self, name: str) -> str:
+        """Write a profile of the size one had on 1.99.26, over a file of that name, if its folder is there."""
+        path = f'/profile/{name}'
+        there = self._has_parent(path)
+        if there:
+            self.files[path] = bytes(PROFILE_BYTES)
+        return 'ok' if there else 'fail'
 
     def _send(self, data: bytes) -> None:
         """Write to the client, waiting for it to read when the pty is full, but not past stop()."""

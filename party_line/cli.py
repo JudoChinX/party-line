@@ -46,6 +46,10 @@ RM_HELP = (
     "Remove a file or an empty folder from the unit's card; a file is copied to the MiSTer first. The unit refuses a "
     'folder that is not empty. Without --apply it only says what would be done.'
 )
+SAVE_HELP = (
+    "Save all the unit's live settings as a profile, /profile/NAME; a profile that --replace writes over is copied to "
+    'the MiSTer first. Without --apply it only says what would be done.'
+)
 SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set get --all`, '
     '`set NAME VALUE [NAME VALUE ...]`.'
@@ -71,6 +75,7 @@ _SAID = {
     'mv': ('{from} moved to {to}', '{from} would be moved to {to}'),
     'put': ('{path} written, {size} bytes', '{path} would be written, {size} bytes'),
     'rm': ('{path} removed', '{path} would be removed'),
+    'save': ('the live settings are saved as {path}', 'the live settings would be saved as {path}'),
 }
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
 # The commands that change the card: each is `writes.run_<name>`, with the arguments `_add_writes` gives it.
@@ -79,6 +84,7 @@ _WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
     'mv': lambda args: writes.run_mv(args.source, args.target, args.replace, args.apply, api.LOCK_WAIT_S),
     'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
     'rm': lambda args: writes.run_rm(args.path, args.apply, api.LOCK_WAIT_S),
+    'save': lambda args: writes.run_save(args.name, args.replace, args.apply, api.LOCK_WAIT_S),
 }
 
 
@@ -124,7 +130,12 @@ def _add_writes(subparsers: Any) -> None:
     rm.add_argument('path', metavar='PATH', help='the file or empty folder to remove')
     mkdir = subparsers.add_parser('mkdir', help=MKDIR_HELP, description=MKDIR_HELP)
     mkdir.add_argument('path', metavar='PATH', help='the folder to make; its parent must be there')
-    for parser in (put, mv, rm, mkdir):
+    save = subparsers.add_parser('save', help=SAVE_HELP, description=SAVE_HELP)
+    save.add_argument(
+        'name', metavar='NAME', help='the profile, relative to /profile, ending in .rt4; its folder must be there'
+    )
+    save.add_argument('--replace', action='store_true', help='save over a profile that is there, keeping a copy of it')
+    for parser in (put, mv, rm, mkdir, save):
         parser.add_argument('--apply', action='store_true', help='do it; without this, only say what would be done')
 
 
