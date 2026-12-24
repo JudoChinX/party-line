@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
 ### Added
 
 - `rt4k put FILE PATH [--replace] [--apply]` puts a file of at most 64 MiB on the unit's card. Without `--apply` it only
