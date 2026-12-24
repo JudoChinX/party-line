@@ -143,40 +143,6 @@ def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: C
     return result
 
 
-def _check_named(apply: bool, version: Optional[str]) -> None:
-    """Refuse to flash without the version that is to be flashed.
-
-    Raises:
-        commands.ValidationError: If a flash is asked for and no version is named.
-    """
-    if apply and version is None:
-        raise commands.ValidationError('to flash, name the staged version, which rt4k fwup check says')
-
-
-def _content(source: str) -> bytes:
-    """The bytes of the file to send, which must be a regular file of MAX_FILE bytes at most.
-
-    Its kind and size are looked at before it is opened, so that a FIFO or a device never is.
-
-    Raises:
-        commands.ValidationError: If it is not there, is not such a file or cannot be read.
-    """
-    too_big = f'{source} is over the {session.MAX_FILE} bytes a file may be'
-    try:
-        found = os.stat(source)
-        if not stat.S_ISREG(found.st_mode):
-            raise commands.ValidationError(f'not a regular file: {source}')
-        if found.st_size > session.MAX_FILE:
-            raise commands.ValidationError(too_big)
-        with open(source, 'rb') as handle:
-            content = handle.read(session.MAX_FILE + 1)
-    except OSError as error:
-        raise commands.ValidationError(f'cannot read {source}: {error}') from None
-    if len(content) > session.MAX_FILE:
-        raise commands.ValidationError(too_big)
-    return content
-
-
 def _flash(link: session.Session, apply: bool, token: str, data: commands.Data, said: list[str]) -> None:
     """Send `fwup go` through the gate, at the transfer speed, and leave the port to a unit that may be flashing.
 
@@ -461,6 +427,20 @@ def _there(link: session.Session, path: str) -> dict[str, str]:
     return found
 
 
+def check_flash(apply: bool, version: Optional[str]) -> None:
+    """Refuse to flash without the version that is to be flashed.
+
+    Args:
+        apply: Whether a flash is asked for.
+        version: The version named, if one was.
+
+    Raises:
+        commands.ValidationError: If a flash is asked for and no version is named.
+    """
+    if apply and version is None:
+        raise commands.ValidationError('to flash, name the staged version, which rt4k fwup check says')
+
+
 def fwup_check(link: session.Session) -> api.Result:
     """Say which firmware is staged on the card and which the unit runs, on an open session. Nothing is changed.
 
@@ -507,7 +487,7 @@ def fwup_go(
     said: list[str] = []
 
     def work() -> list[str]:
-        _check_named(apply, version)
+        check_flash(apply, version)
         token = _staged(link, data, said)
         if not firmware.supports_reads(data['staged']):
             raise session.RefusedError(
@@ -666,6 +646,36 @@ def put(link: session.Session, content: bytes, path: str, replace: bool, apply: 
     return _carried('put', data, settles, work)
 
 
+def read_file(source: str) -> bytes:
+    """Read the file to send, which must be a regular file of MAX_FILE bytes at most.
+
+    Its kind and size are looked at before it is opened, so that a FIFO or a device never is.
+
+    Args:
+        source: The file.
+
+    Returns:
+        Its bytes, for `put`.
+
+    Raises:
+        commands.ValidationError: If it is not there, is not such a file or cannot be read.
+    """
+    too_big = f'{source} is over the {session.MAX_FILE} bytes a file may be'
+    try:
+        found = os.stat(source)
+        if not stat.S_ISREG(found.st_mode):
+            raise commands.ValidationError(f'not a regular file: {source}')
+        if found.st_size > session.MAX_FILE:
+            raise commands.ValidationError(too_big)
+        with open(source, 'rb') as handle:
+            content = handle.read(session.MAX_FILE + 1)
+    except OSError as error:
+        raise commands.ValidationError(f'cannot read {source}: {error}') from None
+    if len(content) > session.MAX_FILE:
+        raise commands.ValidationError(too_big)
+    return content
+
+
 def rm(link: session.Session, path: str, apply: bool) -> api.Result:
     """Remove a file or an empty folder from the card, on an open session; a file is kept under KEPT first.
 
@@ -694,138 +704,6 @@ def rm(link: session.Session, path: str, apply: bool) -> api.Result:
         return lines
 
     return _carried('rm', data, lambda: f'rt4k stat {_pasteable(path)} says', work)
-
-
-def run_fwup_check(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Say which firmware is staged: take the lock, find the unit, and do as `fwup_check` does.
-
-    Args:
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `fwup_check`.
-    """
-    return api.with_session('fwup check', wait_s, fwup_check)
-
-
-def run_fwup_go(
-    apply: bool,
-    told: Optional[Callable[[str], None]] = None,
-    wait_s: float = api.LOCK_WAIT_S,
-    version: Optional[str] = None,
-) -> api.Result:
-    """Flash the staged firmware: take the lock, find the unit, and do as `fwup_go` does, the lock held throughout.
-
-    Args:
-        apply: Whether to do it.
-        told: Given one notice before `fwup go` is sent.
-        wait_s: How long to wait for another tool to finish with the port.
-        version: The version that is to be flashed; needed with `apply`.
-
-    Returns:
-        The Result of `fwup_go`; a flash without a version is `invalid_argument` and nothing is sent.
-    """
-    try:
-        _check_named(apply, version)
-    except commands.ValidationError as error:
-        return api.failure('fwup go', error)
-    return api.with_session('fwup go', wait_s, lambda link: fwup_go(link, apply, told, version))
-
-
-def run_mkdir(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Make a folder on the card: take the lock, find the unit, and do as `mkdir` does.
-
-    Args:
-        path: The folder to make.
-        apply: Whether to do it.
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `mkdir`; a path that cannot be used is `invalid_argument` and nothing is sent.
-    """
-    try:
-        commands.validate_write_path(path)
-    except commands.ValidationError as error:
-        return api.failure('mkdir', error)
-    return api.with_session('mkdir', wait_s, lambda link: mkdir(link, path, apply))
-
-
-def run_mv(source: str, target: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Move or rename on the card: take the lock, find the unit, and do as `mv` does.
-
-    Args:
-        source: The name to move.
-        target: Its new path.
-        replace: Whether a file at the target may be replaced.
-        apply: Whether to do it.
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `mv`; paths that cannot be used are `invalid_argument` and nothing is sent.
-    """
-    try:
-        commands.check_mv(source, target, replace)
-    except commands.ValidationError as error:
-        return api.failure('mv', error)
-    return api.with_session('mv', wait_s, lambda link: mv(link, source, target, replace, apply))
-
-
-def run_put(source: str, path: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Put a file on the card: take the lock, find the unit, and do as `put` does.
-
-    Args:
-        source: The file to send, a regular file of 64 MiB at most; it is read whole before the port is touched.
-        path: Where on the card.
-        replace: Whether a file that is there may be replaced.
-        apply: Whether to do it.
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `put`; a source or path that cannot be used is `invalid_argument` and nothing is sent.
-    """
-    try:
-        content = _content(source)
-        commands.check_put(path, content)
-    except commands.ValidationError as error:
-        return api.failure('put', error)
-    return api.with_session('put', wait_s, lambda link: put(link, content, path, replace, apply))
-
-
-def run_rm(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Remove a file or an empty folder from the card: take the lock, find the unit, and do as `rm` does.
-
-    Args:
-        path: What to remove.
-        apply: Whether to do it.
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `rm`; a path that cannot be used is `invalid_argument` and nothing is sent.
-    """
-    try:
-        commands.validate_write_path(path)
-    except commands.ValidationError as error:
-        return api.failure('rm', error)
-    return api.with_session('rm', wait_s, lambda link: rm(link, path, apply))
-
-
-def run_save(name: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
-    """Save the live settings as a profile: take the lock, find the unit, and do as `save` does.
-
-    Args:
-        name: The profile's path, relative to /profile.
-        replace: Whether a profile that is there may be replaced.
-        apply: Whether to do it.
-        wait_s: How long to wait for another tool to finish with the port.
-
-    Returns:
-        The Result of `save`; a name that cannot be used is `invalid_argument` and nothing is sent.
-    """
-    try:
-        commands.validate_save_name(name)
-    except commands.ValidationError as error:
-        return api.failure('save', error)
-    return api.with_session('save', wait_s, lambda link: save(link, name, replace, apply))
 
 
 def save(link: session.Session, name: str, replace: bool, apply: bool) -> api.Result:

@@ -19,6 +19,7 @@ from party_line import session
 from party_line import watch
 from party_line import writes
 from tests.fake_rt4k import FakeRT4K
+from tests.on_card import on_card
 from tests.test_cli import subcommands
 
 WIRE_WORDS = {
@@ -749,7 +750,7 @@ def test_a_version_below_the_floor_is_never_flashed(rt4k: FakeRT4K, apply: list[
     rt4k.faults.writes.staged = '1.98.0'
     assert cli.main(['fwup', 'go', *apply]) == cli.EXIT_CODES['refused']
     assert not [line for line in rt4k.lines if line.startswith('fwup go')]
-    result = writes.run_fwup_go(bool(apply), version='1.98.0')
+    result = on_card(writes.fwup_go, bool(apply), version='1.98.0')
     assert result.error == {
         'code': 'refused',
         'message': 'the staged firmware 1.98.0 is older than 1.99.0, which rt4k does not talk to, so it is not flashed',

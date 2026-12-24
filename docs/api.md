@@ -532,9 +532,9 @@ above were each measured on one unit, on firmware 1.99.26, and the rows are read
 
 The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.mode`,
 `api.vmeas`, `settings.dv1`, `settings.read`, `settings.read_all`, `settings.write`, `shot.take`, `shot.get`,
-`writes.run_put`, `writes.run_mv`, `writes.run_rm`, `writes.run_mkdir`, `writes.run_save`,
-`writes.run_fwup_check`, `writes.run_fwup_go`)
-each return a `Result`, take the port lock, find the unit, do their work and give both back, however it ends.
+and `api.with_session`) each return a `Result`, take the port lock, find the unit, do their work and give both back,
+however it ends. The functions of `writes` that change the card, `fwup_check` and `fwup_go` return one too, but work on
+a session that is open: `api.with_session` opens it, as in [the example below](#a-session-of-your-own).
 `settings.listing()` does not touch the unit or take the lock, and `api.save` returns nothing.
 
 | Call | What it does |
@@ -550,18 +550,14 @@ each return a `Result`, take the port lock, find the unit, do their work and giv
 | `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |
 | `shot.take(source, out, rows, step, remove, wait_s=90.0, sdr=False)` | `shot`: `source` is `'input'` or `'output'`; `out` a file or `None`; `sdr` also saves the viewing copy, and needs a file. |
 | `shot.get(path, rows, step, wait_s=90.0)` | `get` of a screenshot, whole, as a band of rows or scaled down. |
-| `writes.run_put(source, path, replace, apply, wait_s=90.0)` | `put`: `source` is the file to send, read whole before the port is opened. |
-| `writes.put(link, content, path, replace, apply)` | `put` on an open session, with the file's bytes, so that a caller with many files reads each when it wants to. |
-| `writes.run_mv(source, target, replace, apply, wait_s=90.0)` | `mv`. |
-| `writes.run_rm(path, apply, wait_s=90.0)` | `rm`. |
-| `writes.run_mkdir(path, apply, wait_s=90.0)` | `mkdir`. |
-| `writes.mv(link, source, target, replace, apply)`, `writes.rm(link, path, apply)`, `writes.mkdir(link, path, apply)` | The same on an open session. |
-| `writes.run_save(name, replace, apply, wait_s=90.0)` | `save`: `name` is relative to `/profile`. |
-| `writes.save(link, name, replace, apply)` | The same on an open session. |
-| `writes.run_fwup_check(wait_s=90.0)` | `fwup check`. |
-| `writes.fwup_check(link)` | The same on an open session. |
-| `writes.run_fwup_go(apply, told=None, wait_s=90.0, version=None)` | `fwup go`: `version` is the staged version to flash, needed with `apply`; `told`, if given, is called with the one notice before `fwup go` is sent; the module prints nothing. |
-| `writes.fwup_go(link, apply, told=None, version=None)` | The same on an open session, which it closes once `fwup go` has gone, unless the unit refused it; the caller holds the lock until it returns. |
+| `writes.read_file(source)` | The bytes of a file to send. Raises `commands.ValidationError` unless it is a regular file of 64 MiB at most. |
+| `writes.put(link, content, path, replace, apply)` | `put`, with the file's bytes. |
+| `writes.mv(link, source, target, replace, apply)` | `mv`. |
+| `writes.rm(link, path, apply)` | `rm`. |
+| `writes.mkdir(link, path, apply)` | `mkdir`. |
+| `writes.save(link, name, replace, apply)` | `save`: `name` is relative to `/profile`. |
+| `writes.fwup_check(link)` | `fwup check`. |
+| `writes.fwup_go(link, apply, told=None, version=None)` | `fwup go`: `version` is the staged version to flash, needed with `apply`; `told`, if given, is called with the one notice before `fwup go` is sent; the module prints nothing. It closes the session once `fwup go` has gone, unless the unit refused it; the caller holds the lock until it returns. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
@@ -580,8 +576,15 @@ Ctrl-C ends the waiting and not the work, and no `Result` says whether it was do
 
 ### A session of your own
 
-A program that does several things with the unit can take the port once and keep one session. These names are stable
-too:
+A program that does several things with the unit can take the port once and keep one session. This puts one file on the
+card:
+
+```python
+content = writes.read_file('/media/fat/SNES.rt4')
+result = api.with_session('put', 90.0, lambda link: writes.put(link, content, '/profile/SNES.rt4', False, True))
+```
+
+These names are stable too:
 
 | Name | What it is |
 |---|---|

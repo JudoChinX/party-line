@@ -85,24 +85,55 @@ _SAID = {
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
 
 
-def _fwup(args: argparse.Namespace) -> api.Result:
-    """Run `fwup check` or `fwup go`; only the text form is told, on stderr, that a flash begins."""
+def _flashed(args: argparse.Namespace) -> api.Action:
+    """What `fwup check` or `fwup go` does; only the text form is told, on stderr, that a flash begins."""
     if args.action == 'check':
-        result = writes.run_fwup_check(api.LOCK_WAIT_S)
-    else:
-        told = None if args.json else lambda notice: print(f'{PROG}: {notice}', file=sys.stderr)
-        result = writes.run_fwup_go(args.apply, told, api.LOCK_WAIT_S, args.version)
-    return result
+        return writes.fwup_check
+    writes.check_flash(args.apply, args.version)
+    told = None if args.json else lambda notice: print(f'{PROG}: {notice}', file=sys.stderr)
+    return lambda link: writes.fwup_go(link, args.apply, told, args.version)
 
 
-# The commands of `writes`, those that change the card and `fwup`, with the arguments `_add_writes` gives each.
-_WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
-    'fwup': _fwup,
-    'mkdir': lambda args: writes.run_mkdir(args.path, args.apply, api.LOCK_WAIT_S),
-    'mv': lambda args: writes.run_mv(args.source, args.target, args.replace, args.apply, api.LOCK_WAIT_S),
-    'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
-    'rm': lambda args: writes.run_rm(args.path, args.apply, api.LOCK_WAIT_S),
-    'save': lambda args: writes.run_save(args.name, args.replace, args.apply, api.LOCK_WAIT_S),
+def _made(args: argparse.Namespace) -> api.Action:
+    """What `mkdir` does."""
+    commands.validate_write_path(args.path)
+    return lambda link: writes.mkdir(link, args.path, args.apply)
+
+
+def _moved(args: argparse.Namespace) -> api.Action:
+    """What `mv` does."""
+    commands.check_mv(args.source, args.target, args.replace)
+    return lambda link: writes.mv(link, args.source, args.target, args.replace, args.apply)
+
+
+def _put(args: argparse.Namespace) -> api.Action:
+    """What `put` does; the file is read whole here, before the port is opened."""
+    content = writes.read_file(args.file)
+    commands.check_put(args.path, content)
+    return lambda link: writes.put(link, content, args.path, args.replace, args.apply)
+
+
+def _removed(args: argparse.Namespace) -> api.Action:
+    """What `rm` does."""
+    commands.validate_write_path(args.path)
+    return lambda link: writes.rm(link, args.path, args.apply)
+
+
+def _stored(args: argparse.Namespace) -> api.Action:
+    """What `save` does."""
+    commands.validate_save_name(args.name)
+    return lambda link: writes.save(link, args.name, args.replace, args.apply)
+
+
+# The commands of `writes`, those that change the card and `fwup`. Each checks the arguments `_add_writes` gives it, and
+# raises ValidationError before the port is opened if they cannot be used, then gives what to do on the open session.
+_WRITES: dict[str, Callable[[argparse.Namespace], api.Action]] = {
+    'fwup': _flashed,
+    'mkdir': _made,
+    'mv': _moved,
+    'put': _put,
+    'rm': _removed,
+    'save': _stored,
 }
 
 
@@ -177,7 +208,7 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     if args.command == 'set':
         return _set(args.plan)
     other = _screenshot if args.command == 'shot' or _picture_asked(args) else _plain
-    return _WRITES.get(args.command, other)(args)
+    return (_write if args.command in _WRITES else other)(args)
 
 
 def _exit_code(args: argparse.Namespace) -> int:
@@ -382,6 +413,16 @@ def _watch(args: argparse.Namespace) -> int:
         return watch.run(args.once)
     except KeyboardInterrupt:
         return 0
+
+
+def _write(args: argparse.Namespace) -> api.Result:
+    """Run a command of `writes`; arguments that cannot be used are refused before the lock or the port is touched."""
+    name = f'fwup {args.action}' if args.command == 'fwup' else args.command
+    try:
+        action = _WRITES[args.command](args)
+    except commands.ValidationError as error:
+        return api.failure(name, error)
+    return api.with_session(name, api.LOCK_WAIT_S, action)
 
 
 def _write_lines(result: api.Result) -> list[str]:

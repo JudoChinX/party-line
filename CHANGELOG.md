@@ -12,6 +12,9 @@ carried since 2026-09-28.
 
 - The installer no longer cleans up after the version of this project that was called retrothink, which no release
   held. To update from it, install 0.7.0 first.
+- `writes.run_put()`, `run_mv()`, `run_rm()`, `run_mkdir()`, `run_save()`, `run_fwup_check()` and `run_fwup_go()`. Call
+  `writes.put()` and the others through `api.with_session()`, as `rt4k` now does; `writes.read_file()` reads the file to
+  send. The commands are as they were.
 
 ## [0.7.0] - 2026-12-24
 

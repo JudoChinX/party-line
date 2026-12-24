@@ -8,10 +8,12 @@ from typing import Any
 import pytest
 
 from party_line import api
+from party_line import cli
 from party_line import commands
 from party_line import session
 from party_line import writes
 from tests.fake_rt4k import FakeRT4K
+from tests.on_card import on_card
 
 SAVED = '/profile/mine.rt4'
 _SAVE_LINE = 'prof save mine.rt4'
@@ -66,7 +68,7 @@ def _words(rt4k: FakeRT4K) -> list[str]:
 
 def test_save_writes_a_new_profile(profiles: FakeRT4K, tmp_path: Path) -> None:
     """Nothing was there, so nothing is read from the card or kept."""
-    result = writes.run_save('mine.rt4', False, True)
+    result = on_card(writes.save, 'mine.rt4', False, True)
     assert result.ok
     assert result.data == {'applied': True, 'path': SAVED, 'replaced': False, 'kept': None}
     assert result.raw == ['prof save ok']
@@ -78,7 +80,7 @@ def test_save_writes_a_new_profile(profiles: FakeRT4K, tmp_path: Path) -> None:
 def test_save_onto_a_profile_keeps_the_old_one(profiles: FakeRT4K) -> None:
     """The old bytes are on the MiSTer before the `prof save` line goes out."""
     profiles.files[SAVED] = b'old bytes'
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     assert result.ok
     kept = result.data['kept']
     assert result.data == {'applied': True, 'path': SAVED, 'replaced': True, 'kept': kept}
@@ -92,7 +94,7 @@ def test_save_onto_a_profile_keeps_the_old_one(profiles: FakeRT4K) -> None:
 def test_save_onto_a_profile_needs_replace(profiles: FakeRT4K, apply: bool) -> None:
     """Without --replace a profile that is there is not touched."""
     profiles.files[SAVED] = b'old'
-    result = writes.run_save('mine.rt4', False, apply)
+    result = on_card(writes.save, 'mine.rt4', False, apply)
     assert _code(result) == api.REFUSED
     assert _message(result) == f'{SAVED} is there: --replace replaces it'
     assert (result.data['applied'], result.data['kept']) == (False, None)
@@ -104,7 +106,7 @@ def test_save_onto_a_file_over_the_limit_is_refused(profiles: FakeRT4K) -> None:
     """No copy of it could be kept, so it is not written over."""
     profiles.files[SAVED] = b'old'
     profiles.replies[f'stat {SAVED}'] = [f'[COM] stat t=F sz={session.MAX_FILE + 1} nm={SAVED}']
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     assert _code(result) == api.REFUSED
     assert 'left as it is' in _message(result)
     assert not _changes(profiles) and 'get' not in _words(profiles)
@@ -113,7 +115,7 @@ def test_save_onto_a_file_over_the_limit_is_refused(profiles: FakeRT4K) -> None:
 def test_save_onto_a_folder_is_refused(profiles: FakeRT4K) -> None:
     """A folder is never replaced."""
     profiles.files[f'{SAVED}/'] = b''
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     assert _code(result) == api.REFUSED
     assert 'folder' in _message(result)
     assert not _changes(profiles)
@@ -125,7 +127,7 @@ def test_a_dry_save_reads_and_stops(profiles: FakeRT4K, tmp_path: Path, there: b
     if there:
         profiles.files[SAVED] = b'old'
     before = dict(profiles.files)
-    result = writes.run_save('mine.rt4', True, False)
+    result = on_card(writes.save, 'mine.rt4', True, False)
     assert result.ok
     assert result.data == {'applied': False, 'path': SAVED, 'replaced': there, 'kept': None}
     assert result.raw == []
@@ -136,7 +138,7 @@ def test_a_dry_save_reads_and_stops(profiles: FakeRT4K, tmp_path: Path, there: b
 def test_a_save_into_a_folder_that_is_not_there_is_not_applied(profiles: FakeRT4K) -> None:
     """The folder is not asked for first: the unit refuses at once and makes nothing."""
     before = dict(profiles.files)
-    result = writes.run_save('gone/a.rt4', True, True)
+    result = on_card(writes.save, 'gone/a.rt4', True, True)
     assert _code(result) == api.REFUSED
     assert result.data['applied'] is False
     assert result.raw == ['prof save fail']
@@ -149,7 +151,7 @@ def test_a_failed_save_over_a_profile_is_not_called_undone(profiles: FakeRT4K) -
     """Its folder is there, so the unit failed for a reason not measured and may have damaged the old file."""
     profiles.files[SAVED] = b'old bytes'
     profiles.replies[_SAVE_LINE] = ['[COM] prof save fail']
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     kept = result.data['kept']
     assert _code(result) == api.REFUSED
     assert result.data['applied'] is None
@@ -168,7 +170,7 @@ def test_a_bad_command_to_a_save_over_a_profile_was_not_applied(profiles: FakeRT
     """A line the unit did not take changed nothing."""
     profiles.files[SAVED] = b'old'
     profiles.replies[_SAVE_LINE] = [f'[COM] Bad Command: {_SAVE_LINE}']
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     assert _code(result) == api.REFUSED
     assert result.data['applied'] is False
     assert 'not known' not in _message(result)
@@ -178,7 +180,7 @@ def test_a_bad_command_to_a_save_over_a_profile_was_not_applied(profiles: FakeRT
 def test_a_save_answered_by_another_line_is_not_known(profiles: FakeRT4K, said: str) -> None:
     """Only the unit's own ok or refusal is believed."""
     profiles.replies[_SAVE_LINE] = [f'[COM] {said}']
-    result = writes.run_save('mine.rt4', False, True)
+    result = on_card(writes.save, 'mine.rt4', False, True)
     assert _code(result) == api.PROTOCOL
     assert result.data['applied'] is None
     assert _clause(result) == f'rt4k stat {SAVED} says'
@@ -193,7 +195,7 @@ def test_a_save_the_unit_does_not_answer_is_not_known(
     if there:
         profiles.files[SAVED] = b'old'
     _answered(profiles, monkeypatch, _SAVE_LINE, b'')
-    result = writes.run_save('mine.rt4', True, True)
+    result = on_card(writes.save, 'mine.rt4', True, True)
     assert _code(result) == api.NO_REPLY
     assert result.data['applied'] is None
     assert _message(result).startswith('no reply to prof save; ')
@@ -222,13 +224,13 @@ def test_save_waits_as_long_as_the_unit_takes(profiles: FakeRT4K, monkeypatch: p
         return send(link, command, value, first, **fields)
 
     monkeypatch.setattr(session.Session, 'send', noted)
-    assert writes.run_save('mine.rt4', False, True).ok
+    assert on_card(writes.save, 'mine.rt4', False, True).ok
     assert dict(seen)['prof-save'] == writes.WRITE_FIRST_S == 5.0
     assert profiles.files[SAVED]
 
 
-def test_a_bad_name_is_refused_before_the_port(rt4k: FakeRT4K) -> None:
+def test_a_bad_name_is_refused_before_the_port(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
     """What may be loaded may still not be saved under."""
-    result = writes.run_save('a|b.rt4', True, True)
-    assert _code(result) == api.INVALID_ARGUMENT
+    assert cli.main(['save', 'a|b.rt4', '--replace', '--apply']) == cli.EXIT_CODES[api.INVALID_ARGUMENT]
+    assert capsys.readouterr().err.startswith(f'rt4k: {api.INVALID_ARGUMENT}: ')
     assert rt4k.written == b''
