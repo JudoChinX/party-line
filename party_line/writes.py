@@ -271,8 +271,11 @@ def put(link: session.Session, content: bytes, path: str, replace: bool, apply: 
                 data['applied'] = None
                 try:
                     lines = _send(link, apply, 'card-put', path, content)
-                except session.RefusedError:
-                    data['applied'] = False
+                except session.RefusedError as error:
+                    # To replace a file the unit may delete it and then fail to rename the upload (inferred).
+                    last = error.lines[-1] if error.lines else ''
+                    if not (data['replaced'] and last.startswith('put err: ')):
+                        data['applied'] = False
                     raise
                 data['applied'] = True
         return lines

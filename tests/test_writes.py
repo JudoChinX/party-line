@@ -434,6 +434,42 @@ def test_a_put_the_unit_refuses_was_not_applied(card: FakeRT4K, tmp_path: Path) 
     assert _message(result).endswith(f'; the old file is kept in {result.data["kept"]}')
 
 
+_RENAME_FAILED = 'put err: rename failed (upload kept at 0:/.rtl1up.tmp)'
+_upload_error_cases = {
+    'a_rename_that_fails_in_a_replace': {'there': True, 'said': _RENAME_FAILED, 'applied': None},
+    'a_rename_that_fails_for_a_new_file': {'there': False, 'said': _RENAME_FAILED, 'applied': False},
+    'a_digest_that_fails_in_a_replace': {'there': True, 'said': 'put fail: size/sha mismatch', 'applied': False},
+}
+
+
+@pytest.mark.parametrize('case', _upload_error_cases.values(), ids=list(_upload_error_cases))
+def test_an_error_after_the_upload_of_a_replace_leaves_it_unknown(
+    card: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict[str, Any]
+) -> None:
+    """The unit may delete the old file before a rename that fails (inferred), so `put err` there is not "not done"."""
+    if case['there']:
+        card.files[CARD] = b'old'
+
+    def store(_sent: object) -> str:
+        if case['said'] == _RENAME_FAILED:
+            card.files.pop(CARD, None)
+        return case['said']
+
+    monkeypatch.setattr(card, '_store', store)
+    result = _put(tmp_path, replace=True)
+    assert _code(result) == api.REFUSED
+    assert result.data['applied'] is case['applied']
+    assert result.raw == [case['said']]
+    message = f'the unit ended the upload: {case["said"]}'
+    if case['applied'] is None:
+        message += f'; whether it was done is not known: the sha256 that rt4k --json get {CARD} gives says'
+    if case['there']:
+        kept = result.data['kept']
+        assert Path(kept).read_bytes() == b'old'
+        message += f'; the old file is kept in {kept}'
+    assert _message(result) == message
+
+
 _fault_cases: dict[str, tuple[str, object]] = {
     'silent_after_ready': ('silent_after_ready', True),
     'a_timeout': ('timeout_after', 1),
