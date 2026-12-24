@@ -5,6 +5,7 @@ from `CHANGELOG.md`.
 
 1. On a branch, set the version in `pyproject.toml` and `party_line/__init__.py`. A test fails if the two differ.
 2. In `CHANGELOG.md`, move everything under `[Unreleased]` into a new `## [X.Y.Z] - YYYY-MM-DD` section.
+   `sh utils/release-notes.sh X.Y.Z` prints them as the release will have them.
 3. Check that the README's [Tested on](../README.md#tested-on) table is still true.
 4. Try the installer on a real MiSTer: `sh utils/build-installer.sh`, copy `dist/party-line.sh` to the card's `Scripts`
    folder, run it from the Scripts menu, then run `rt4k --version` and `rt4k status`.
