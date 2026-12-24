@@ -225,12 +225,16 @@ _field_refuse_cases = {
     'bool_length': {'offset': 0, 'length': True},
     'float_length': {'offset': 0, 'length': 1.5},
     'unknown_field': {'offset': 0, 'length': 64, 'extra': 1},
+    'size_over_64_mib': {'offset': 0, 'length': 64, 'size': 0x4000001},
+    'digest_too_short': {'offset': 0, 'length': 64, 'digest': 'a' * 63},
+    'digest_too_long': {'offset': 0, 'length': 64, 'digest': 'a' * 65},
+    'digest_in_upper_case': {'offset': 0, 'length': 64, 'digest': 'A' * 64},
 }
 
 
 @pytest.mark.parametrize('fields', list(_field_refuse_cases.values()), ids=list(_field_refuse_cases))
 def test_render_refuses_unsafe_fields(fields: dict[str, object]) -> None:
-    """Test only an int in 0..0x4000000 reaches the wire as offset or length, and no other name does."""
+    """Test a number is an int in 0..0x4000000 (offset, length, size), a digest 64 hex digits; no other name."""
     with pytest.raises(commands.ValidationError):
         _peek.render(**fields)
 

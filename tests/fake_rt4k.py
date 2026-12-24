@@ -63,6 +63,7 @@ _CAPTURES = {
 _BAUD = re.compile(r'baud (\d+)')
 _GET = re.compile(r'get -a -o (\d+) -l (\d+) -- (.+)')
 _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
+_PUT = re.compile(r'put (\d+) ([0-9a-f]{64}) (.+)')
 _RM = re.compile(r'rm (.+)')
 _SNAP = re.compile(r'snap ([12])')
 _POKE = re.compile(r'poke 0x([0-9a-f]+) ((?:[0-9a-f]{2})+)')
@@ -139,6 +140,28 @@ class Done:
 
 
 @dataclass
+class Writes:
+    """What goes wrong while a file is being sent to the unit, set per test.
+
+    Attributes:
+        silent_after_ready: When true the unit says `put ready` and then nothing, whatever frames it is sent; an abort
+            ends the upload, silently.
+        timeout_after: When set, the unit gives up after this many data frames, as it does after silence. It is a
+            count and not a clock, so that no test races the virtual one.
+        nak_at: When set, the unit takes the data frame of this number, counting from 1, to be out of sequence.
+        no_done: When true the empty frame that ends a file draws no line, and the upload stays open.
+        unplug: When true the unit is unplugged at the first data frame. `Faults.eio` would do it at the reply to
+            `baud`, before there is an upload.
+    """
+
+    silent_after_ready: bool = False
+    timeout_after: Optional[int] = None
+    nak_at: Optional[int] = None
+    no_done: bool = False
+    unplug: bool = False
+
+
+@dataclass
 class Faults:
     """What a test can make go wrong; each is off until the test turns it on.
 
@@ -162,6 +185,7 @@ class Faults:
         snap: How the unit's captures go; see `Snap`.
         poke_sticks: When false a `poke` is acknowledged but leaves the block as it was, like a write that fails;
             it is true, not false, until a test turns it off.
+        writes: What goes wrong with a file being sent to the unit; see `Writes`.
     """
 
     confirm: bool = True
@@ -178,6 +202,18 @@ class Faults:
     done: Done = field(default_factory=Done)
     frames: Frames = field(default_factory=Frames)
     poke_sticks: bool = True
+    writes: Writes = field(default_factory=Writes)
+
+
+@dataclass
+class _Put:
+    """A file on its way to the unit: what the `put` line promised, and what has come."""
+
+    size: int
+    digest: str
+    path: str
+    data: bytearray = field(default_factory=bytearray)
+    frames: int = 0
 
 
 @dataclass
@@ -193,6 +229,7 @@ class _Link:
     busy: bool = False
     polls: int = 0
     snaps: int = 0
+    put: Optional[_Put] = None
 
 
 @dataclass
@@ -247,6 +284,14 @@ def _osd_capture(stem: str = 'osd-acked-1M') -> tuple[str, list[rtl1.Frame]]:
 
 class FakeRT4K:
     """The unit as the package sees it: a tty that answers lines from a table and records what it is sent.
+
+    `put <size> <sha256> <path>` is answered `put ready nonce=0x...`, and data frames (type 3) are then taken in
+    sequence until an empty one, when the size and digest are checked: the file is stored and the unit says
+    `put done`, or it says `put fail: size/sha mismatch`. A frame out of sequence draws a NAK frame with
+    `[COM] put fail: seq` on the same line. Lines sent during an upload are swallowed. An abort does nothing on the
+    unit (firmware 1.99.26), which then gives up as it does after silence, with a NAK frame (payload 06) and
+    `[COM] put timeout` on the same line; the fake, which has no clock, says that at once. A data frame that comes
+    when no upload runs is taken as a late abort is, which for this frame type is an assumption.
 
     An abort frame (type 6) is answered as an RT4K Pro on firmware 1.99.26 answered it (measured on 2026-12-11, on a
     ranged `get` of a large file at 1,000,000 baud, aborted after 0, 3, 3 and 40 acknowledged frames):
@@ -428,20 +473,22 @@ class FakeRT4K:
                     self.release()  # the line is dropped: the unit was busy closing the transfer
                 elif self._link.stray:
                     self._swallow()
-                else:
+                elif self._link.put is None:  # a unit in the middle of an upload swallows a line
                     self._answer(line)
         return progress
 
     def _heard(self, frame: rtl1.Frame) -> None:
         """React to a frame from the client: an ACK of the last frame sent releases the next one."""
         state = self._link.send
-        if state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
+        if self._link.put is not None:
+            self._uploading(self._link.put, frame)
+        elif state is not None and frame.kind == rtl1.TYPE_ACK and frame.nonce == state.nonce:
             if frame.seq == state.frames[state.sent - 1].seq:
                 self._next_frame()
         elif frame.kind == rtl1.TYPE_ABORT and state is not None:
             self._link.send = None
             self._send(f'{PREFIX}{state.verb} aborted\n'.encode('latin-1'))
-        elif frame.kind == rtl1.TYPE_ABORT:
+        elif state is None and frame.kind in (rtl1.TYPE_ABORT, rtl1.TYPE_DATA):
             # No transfer is running: the frame starts a command line, which the next line written ends.
             self._link.stray = rtl1.encode_frame(frame.nonce, frame.kind, frame.seq, frame.payload).split(b'\x00')[0]
 
@@ -468,6 +515,18 @@ class FakeRT4K:
         else:
             self._link.send = None
             self._finish(state)
+
+    def _end_upload(self, said: str, expected: Optional[int] = None) -> None:
+        """End the upload with a line.
+
+        Args:
+            said: The line.
+            expected: When set, a NAK frame numbered with this, the frame expected next, stands before the line.
+        """
+        # The payload 06 was measured for a timeout; what a sequence error carries was not.
+        head = b'' if expected is None else rtl1.encode_frame(NONCE, rtl1.TYPE_NAK, expected & 0xFF, b'\x06')
+        self._link.put = None
+        self._send(head + f'{PREFIX}{said}\n'.encode('latin-1'))
 
     def _finish(self, state: Optional[_Send]) -> None:
         """Close a completed transfer with the unit's `<verb> done` line, as recorded after its last frame."""
@@ -527,6 +586,11 @@ class FakeRT4K:
         else:
             self._send(f'{PREFIX}get err: cannot open {path}\n'.encode('latin-1'))
 
+    def _serve_put(self, size: int, digest: str, path: str) -> None:
+        """Answer a `put` line and wait for the file's frames."""
+        self._link.put = _Put(size, digest, path)
+        self._send(f'{PREFIX}put ready nonce=0x{NONCE:04X}\n'.encode('latin-1'))
+
     def _serve_sget(self) -> None:
         """Answer `sget -a` with the live block whole; the unit closes and aborts it as it does a `get`."""
         size = len(self.block) if self.faults.claim_total is None else self.faults.claim_total
@@ -582,9 +646,13 @@ class FakeRT4K:
 
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
-        found = _GET.fullmatch(line)
-        started = line not in self.replies and (line in ('osd -a', 'osd2 -a', 'sget -a') or found is not None)
-        if started and line == 'sget -a':
+        found, put = _GET.fullmatch(line), _PUT.fullmatch(line)
+        started = line not in self.replies and (
+            line in ('osd -a', 'osd2 -a', 'sget -a') or found is not None or put is not None
+        )
+        if started and put is not None:
+            self._serve_put(int(put.group(1)), put.group(2), put.group(3))
+        elif started and line == 'sget -a':
             self._serve_sget()
         elif started and found is None:
             # The unit names `osd` in the line that closes an `osd2 -a` too.
@@ -598,6 +666,30 @@ class FakeRT4K:
         """Close the master end of the pty, so the client's reads fail with EIO."""
         os.close(self._master)
         self._master = -1
+
+    def _uploading(self, put: _Put, frame: rtl1.Frame) -> None:
+        """Take one frame of a file, or what comes instead of one."""
+        faults = self.faults.writes
+        if faults.unplug:
+            self._link.put = None
+            self._unplug()
+        elif frame.kind == rtl1.TYPE_ABORT and faults.silent_after_ready:
+            self._link.put = None
+        elif frame.kind == rtl1.TYPE_ABORT:
+            self._end_upload('put timeout', put.frames)
+        elif frame.kind == rtl1.TYPE_DATA and frame.nonce == NONCE and not faults.silent_after_ready:
+            put.frames += 1
+            if put.frames == faults.nak_at or frame.seq != (put.frames - 1) & 0xFF or not frame.crc_ok:
+                self._end_upload('put fail: seq', put.frames - 1)
+            elif put.frames == faults.timeout_after:
+                self._end_upload('put timeout', put.frames)
+            elif frame.payload:
+                put.data += frame.payload
+            elif not faults.no_done:
+                whole = len(put.data) == put.size and hashlib.sha256(put.data).hexdigest() == put.digest
+                if whole:
+                    self.files[put.path] = bytes(put.data)
+                self._end_upload('put done' if whole else 'put fail: size/sha mismatch')
 
     def sleep(self, says: str = POWER_ON) -> None:
         """Put the unit to sleep: it answers nothing, whatever the speed, but `pwr on`, which it answers with `says`."""

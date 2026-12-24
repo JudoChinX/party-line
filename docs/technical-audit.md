@@ -37,8 +37,9 @@ trust what comes back, and does not fight other tools for the port.
 - It opens no network connection and starts no process. There is no `socket`, `subprocess`, `urllib` or `http` in
   the package, and no `eval`, `exec`, `compile` or `__import__` (guarantee 1).
 - It reads no environment variable. Paths and clocks that tests change are module constants.
-- It does not flash firmware, and it does not upload files. `fwup`, `put`, `mv`, `i2cr`, `i2cw` and `fpga`
-  are never sent, and neither is any word not in the table below.
+- It does not flash firmware, and no command of it uploads a file. No command sends `fwup`, `put`, `mv`, `i2cr`,
+  `i2cw` or `fpga`, or any word not in the table below. `Session.upload()`, for a program that imports the package,
+  sends a file's bytes after a line that program builds; no row of the table is such a line.
 - No command it sends carries file content or a rename. By themselves, only `snap` (the unit saves a capture) and `rm`
   (sent only for the capture the same run took, after it was fetched and saved) are meant to change the unit's card.
   `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu can,
@@ -98,10 +99,10 @@ to talk.
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set` and `watch`, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
 | `firmware` | Version parsing, the minimum versions (reads 1.99.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
-| `wording` | What a line from the unit says: its prefix and trailing spaces taken off, whether it ends a reply, answers a transfer command, confirms a speed or echoes a late abort. Pure. |
+| `wording` | What a line from the unit says: its prefix and trailing spaces taken off, whether it ends a reply, answers a transfer command, confirms a speed or echoes a late abort, gives the unit's word on an upload, or refuses a `put` line. Pure. |
 | `answers` | The shapes of what the unit answered, `Reply` and `Ranged`, which `session` gives out under the same names. Pure. |
 | `errors` | The errors of a conversation with the unit, `SessionError` and the kinds of it that a caller tells apart, which `session` gives out under the same names. |
-| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
+| `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers, ranged reads and uploads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
@@ -111,7 +112,7 @@ to talk.
 
 ## Everything it can send
 
-The first word of every line that can reach the unit is one of these 20, which is `commands.wire_words()`: the first
+The first word of every line a command sends is one of these 20, which is `commands.wire_words()`: the first
 word of each row of the table in `commands.py`, plus the word the session sends for itself (`baud`).
 
 | First word | What is sent | What it does to the unit |
@@ -138,23 +139,24 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `vmeas` | `vmeas -s <source>`; `vmeas -s <source> <offset> <length>` | Reads the unit's measurement of an input: a one-line header, then its block, in requests of at most 256 bytes. The source is one digit from 0 to 3. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. `rt4k mode` reads source 0 with it, for the byte that holds the input mode number. |
 
 Besides these, the session writes the two bytes `\r\n` once for each speed it tries at connect, to clear a
-half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing), and the terminator `\r` after each line.
+half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing, and once after an upload that did not succeed, when the unit has been left 6 s to give it up), and the terminator `\r` after each line.
 
 Every argument is checked before it is formatted into a line: a card path is printable ASCII, up to 200 characters,
 with no `..` segment and, except for `/screenshots/<name>.png`, no space; a profile path (`prof load`) has the same
 characters, length and `..` rule, is relative to `/profile`, ends in `.rt4` and may hold spaces; a field is an integer
-in `0..0x4000000` or 2 to 128 lower-case hex characters; a button is on the list. A string with a `\r` in it cannot get
-through any of them.
+in `0..0x4000000`, 2 to 128 lower-case hex characters or a digest of exactly 64; a button is on the list. A string
+with a `\r` in it cannot get through any of them.
 
-**The only binary frames it writes** are two types of RTL1 frame:
+**The only binary frames it writes** are three types of RTL1 frame:
 
 | Type | Name | When |
 |---|---|---|
+| 3 | data | A piece of a file, at most 2,048 bytes, in an upload; an empty one ends it. Only `Session.upload()` writes it, and no command calls that. |
 | 4 | acknowledgement | After each data or response frame it has checked, in a download. |
-| 6 | abort | To stop a transfer that stalled, was damaged, exceeded its bounds or was interrupted. |
+| 6 | abort | To stop a transfer that stalled, was damaged, exceeded its bounds or was interrupted, or after an upload that did not succeed. |
 
-A frame carries no file content from the MiSTer: nothing is ever uploaded. The tests that pin the words and the frame
-types are named in [guarantee 2](#the-five-guarantees).
+Only a data frame carries file content from the MiSTer, and no command writes one. The tests that pin the words and the
+frame types are named in [guarantee 2](#the-five-guarantees).
 
 ## Everything it writes on the MiSTer
 
@@ -217,9 +219,10 @@ syntax; an attribute looked up by name at run time (`getattr`), or `os` given an
   each forbidden thing, and passes the look-alikes (`re.compile`, `os.replace`).
 - `bandit -r party_line/ -lll` runs in CI as well.
 
-**2. Only audited words and frame types reach the unit; it never sends file content, a rename or a delete outside its own
-screenshots.** The first word of every line sent is in the table above, and the only frames written are
-acknowledgements and aborts. By themselves, only `snap` and `rm` are meant to change the unit's card, and both are named in `commands.py` and
+**2. Only audited words and frame types reach the unit; no command sends file content, a rename or a delete outside its
+own screenshots.** The first word of every line a command sends is in the table above, and the only frames a command
+writes are acknowledgements and aborts. By themselves, only `snap` and `rm` are meant to change the unit's card, and
+both are named in `commands.py` and
 `shot.py` and nowhere else. (`remote` presses buttons as the physical remote does, so a sequence of presses can do
 whatever the unit's menu can, including saving a profile.)
 - `test_wire_words_are_the_audited_set` pins the set of words.
@@ -323,6 +326,14 @@ rows, a number 9 digits, 16,384 ranges. The reads added since add these:
   `test_a_picture_of_many_data_chunks_is_refused_without_keeping_them`,
   `test_a_stream_that_is_not_the_rows_its_header_gives_is_refused`, `test_a_damaged_stream_is_a_zlib_error` and
   `test_a_copy_that_cannot_be_made_is_a_protocol_error`.
+- **An upload** (`Session.upload()`) sends at most 64 MiB, waits for `put done` for 10 s, or 1 s for each 100,000 bytes
+  if that is longer, and counts at most 1,024 other lines in all. One that does not succeed is followed by 6 s of
+  reading and throwing away, and nothing is sent a second time. Sending the frames has no deadline of its own: it is
+  bounded by the file's size and by 30 s for each wait for the port to take more. `test_render_refuses_unsafe_fields`,
+  `test_the_wait_for_the_end_grows_with_the_size`, `test_silence_after_the_last_frame_is_no_reply`,
+  `test_a_unit_that_babbles_during_an_upload_is_cut_off`, `test_a_ready_line_without_a_nonce_sends_no_frame`,
+  `test_a_damaged_ready_line_is_waited_out` and
+  `test_a_refusal_behind_the_bytes_of_a_nak_ends_the_upload`.
 - `test_a_babbling_unit_is_cut_off_by_the_line_cap`, `test_a_babbling_unit_is_cut_off_by_the_clock` and
   `test_a_line_that_is_far_too_long_is_an_error`.
 - `test_a_unit_that_stops_sending_is_an_error`, `test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline`
@@ -465,8 +476,8 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 ## Design decisions
 
 - **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`, except the speed change
-  (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way to
-  put a word on the wire. A command is a row, a fake reply, a line wherever the README lists the commands and an example in
+  (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way for a
+  command to put a word on the wire (a program that imports the package can bring a row of its own). A command is a row, a fake reply, a line wherever the README lists the commands and an example in
   [api.md](api.md); one that is made of several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`; `watch` loops
   over `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output
   (see the [style guide](style-guide.md#adding-a-command)).
@@ -499,6 +510,7 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card, on which the
   pictures a capture makes, HDR ones included, are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is
   in the tree), and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes.
+  It takes an upload's frames, checks their order, size and digest, and can give up, refuse or fall silent part way.
   The package runs against it through a real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
   stalls are decided by what the unit does, never by how fast the machine is; no test sleeps to decide an outcome.

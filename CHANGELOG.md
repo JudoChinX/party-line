@@ -8,6 +8,12 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Added
+
+- For a program that imports the package: `Session.transfer()`, a `with` block at the transfer speed that may be
+  nested, and `Session.upload()`, which sends a file to the card. No command uploads anything, and the
+  upload has run against the fake unit only.
+
 ### Changed
 
 - The oldest firmware the package talks to is now 1.99.0. Firmware 1.75.0 to 1.98.x, which 0.5.0 and earlier accepted,

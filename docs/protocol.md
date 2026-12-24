@@ -19,6 +19,7 @@ another serial client, and then run through the package on the unit, which gave 
 - [RTL1 frames](#rtl1-frames)
 - [Acknowledged transfers](#acknowledged-transfers)
 - [Ranged reads of a file](#ranged-reads-of-a-file)
+- [Uploads](#uploads)
 - [The settings block](#the-settings-block)
 - [Screenshots](#screenshots)
 - [Seen on 1.99.26](#seen-on-19926)
@@ -132,7 +133,7 @@ A5 5A | nonce (2, little-endian) | length (2, little-endian) | type (1) | sequen
   the payload. It is `binascii.crc_hqx(data, 0xFFFF)`.
 - The sequence number counts from 0 and wraps at 256.
 - The types the package knows: 2 response (carries the SHA-256 of the whole transfer), 3 data, 4 acknowledgement,
-  5 negative acknowledgement, 6 abort. The package **writes only types 4 and 6**. It never sends type 5, and a frame of
+  5 negative acknowledgement, 6 abort. The package **writes only types 3, 4 and 6**, type 3 in an [upload](#uploads) only. It never sends type 5, and a frame of
   any type but 2 or 3 fails the window it arrives in.
 - The decoder reads a stream, skips noise between frames, resynchronises on the next magic, and flags a frame whose
   CRC does not match without raising.
@@ -269,6 +270,45 @@ can start anywhere, which is what lets a screenshot be read by rows without read
 Measured on one RT4K Pro on firmware 1.99.21: one window of 262,144 bytes takes about 6.6 s. A 1920x1080 screenshot is read in 24
 windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes. On 1.99.26, `rt4k shot output -o FILE
 --sdr --rm` of a 4K HDR capture took 12 min 6 s, with the capture and the viewing copy.
+
+## Uploads
+
+`Session.upload()` sends a file to the card. No command of the package calls it, and `put` is not among the words
+above: a program that uses the method builds the line itself. What the unit does, as below, was measured on firmware
+1.99.26 on 2026-12-23 with a separate probe, not through the package.
+
+| Sent | Reply |
+|---|---|
+| `put <size> <sha256 in hex> <path>` | `put ready nonce=0x<4 hex digits>` |
+| data frames (type 3) of at most 2,048 bytes, sequence from 0, then an empty one | `put done`, or `put fail: size/sha mismatch` |
+
+- **No frame is acknowledged**, and none is sent twice. The unit checks the size and the SHA-256 itself once the empty
+  frame has come. A file of 0 bytes is the empty frame alone.
+- **`put` overwrites a file that is there, without asking.**
+- **`put done` came 0.44 to 0.45 s after the last byte**, for 0, 102, 23,004 and 600,000 bytes alike. The package waits
+  10 s, or 1 s for each 100,000 bytes if that is longer. A larger file was not timed on 1.99.26.
+- **A failed upload leaves the old file whole** and no part of the new one under its name, in all the failures made: a
+  wrong digest, silence, an abort frame and a folder that is not there.
+- **After silence the unit gives up**: a NAK frame (type 5, payload `06`) and `put timeout` 4.4 to 4.5 s after the last
+  byte, **on one line**, the frame's bytes in front of `[COM]` with no line break between them. So the package looks for
+  `put ...` behind a prefix anywhere in a line. `ver` was answered 5.0 s after the last byte, the first time it was
+  asked after that line.
+- **An abort frame does nothing** during an upload. The same NAK and `put timeout` came as after silence, and lines
+  sent meanwhile were swallowed. `put aborted`, seen on firmware 1.75.0 with another serial client, was not seen. So
+  after an upload that failed the package sends one abort frame, unless the unit had already ended the upload, reads
+  and throws away for 6 s, which is what ends it, and then sends a bare line ending. An upload whose ready line never
+  came, or came damaged, is left the same way, without the abort, as there is no nonce to build one with. Nothing is
+  sent on a port that has failed.
+- **A folder that is not there** is found only after the whole upload: `put err: rename failed (upload kept at
+  0:/.rtl1up.tmp)`, and the content stays on the card under that name. It was gone after six more failed uploads; which one
+  replaced or removed it was not measured.
+- **A command line of more than 255 characters is dropped without a word** (measured with `put` and `mv`; 255 was taken
+  whole).
+- A frame out of sequence drew a NAK frame and `put fail: seq` on firmware 1.75.0, with another serial client. It was
+  not made on 1.99.26; the package ends an upload at any `put ...` line but `put ready`.
+
+While the frames are going the package reads without waiting after each one, so a unit that has given up is not sent
+the rest of the file. More than 1,024 other lines in one upload is an error.
 
 ## The settings block
 
@@ -478,6 +518,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.99.0, but has not been run on 1.99.0 to
   1.99.20.
 - The remote keys other than `menu`, `down` and `pwr`.
+- `Session.upload()` through the package: it has run against the fake only. What it follows was measured with a
+  separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on 1.99.26.
 - `osd2` on any firmware but 1.99.26.
 - What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
   in every state tried too.

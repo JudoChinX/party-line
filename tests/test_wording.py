@@ -1,0 +1,45 @@
+"""Tests for what a line from the unit says."""
+
+from __future__ import annotations
+
+from typing import Optional
+
+import pytest
+
+from party_line import rtl1
+from party_line import wording
+
+# The unit's NAK and its timeout line arrive with no line break between them, as measured on firmware 1.99.26.
+_NAKED = wording.clean(rtl1.encode_frame(0x5B16, rtl1.TYPE_NAK, 0, b'\x06') + b'[COM] put timeout')
+
+_upload_cases = {
+    'a_plain_line': ('put done', 'put done'),
+    'a_line_behind_the_bytes_of_a_nak': (_NAKED, 'put timeout'),
+    'a_line_behind_bytes_and_the_other_prefix': ('\xa5Z[MCU] put fail: seq', 'put fail: seq'),
+    'a_refused_command': ('Bad Command: put x', None),
+    'a_usage_line': ('put: bad sha', None),
+    'nothing': ('', None),
+}
+
+
+@pytest.mark.parametrize('case', _upload_cases.values(), ids=list(_upload_cases))
+def test_the_upload_line_is_found_whatever_stands_before_it(case: tuple[str, Optional[str]]) -> None:
+    """Only a `put ...` line, alone or after a prefix, is the unit's word on an upload."""
+    text, said = case
+    assert wording.upload_line(text) == said
+
+
+_put_refusal_cases = {
+    'a_colon': {'text': 'put: bad sha', 'refused': True},
+    'an_error': {'text': 'put err: rename failed', 'refused': True},
+    'a_failure': {'text': 'put fail: seq', 'refused': True},
+    'a_bad_command': {'text': 'Bad Command: put x', 'refused': True},
+    'a_damaged_ready_line': {'text': 'put rea\x00y nonce=0x5B16', 'refused': False},
+    'noise': {'text': 'error', 'refused': False},
+}
+
+
+@pytest.mark.parametrize('case', _put_refusal_cases.values(), ids=list(_put_refusal_cases))
+def test_only_a_known_refusal_of_a_put_line_is_one(case: dict) -> None:
+    """Anything else may stand for an open upload."""
+    assert wording.refuses_put(case['text']) is case['refused']
