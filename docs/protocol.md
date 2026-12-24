@@ -21,6 +21,7 @@ measured with a separate probe and has not been run through the package (see [No
 - [RTL1 frames](#rtl1-frames)
 - [Acknowledged transfers](#acknowledged-transfers)
 - [Ranged reads of a file](#ranged-reads-of-a-file)
+- [Moving, removing and making folders](#moving-removing-and-making-folders)
 - [Saving a profile](#saving-a-profile)
 - [Uploads](#uploads)
 - [Firmware on the card](#firmware-on-the-card)
@@ -63,11 +64,12 @@ not told `baud ok` in time goes back to its old speed by itself; if the package 
 it waits 5.3 s, sets its own line back and gives up. The package asks for 1,000,000 and 2,000,000 only; 500,000 is a speed it listens at while probing, never one it
 requests.
 
-Listings (`ls`), every binary transfer and `status` run at **1,000,000 baud**, and the package returns to 2,000,000
-afterwards.
+Listings (`ls`), every binary transfer, `status` and `fwup go` run at **1,000,000 baud**, and the package returns to
+2,000,000 afterwards, except after a `fwup go` that was not refused, when it closes the port instead (see
+[Firmware on the card](#firmware-on-the-card)).
 The reason is an overrun: an earlier measurement, with `TIOCGICOUNT` on firmware 1.75.0 to 1.86.0, found the unit's
 FT232R overrunning its 256-byte receive FIFO at 2,000,000 baud on every 2,048-byte frame and not at 1,000,000. It
-has not been repeated on 1.99.21. Short text commands stay at 2,000,000, `status` excepted.
+has not been repeated on 1.99.21. Short text commands stay at 2,000,000, `status` and `fwup go` excepted.
 
 The reply to `status`, five lines, was seen on 1.99.26 with a separate probe to lose bytes at 2,000,000 baud: in one of
 four readings `queue_drop=0 ` was missing and a NUL stood before the first line. The four at 1,000,000 were whole. The
@@ -136,12 +138,13 @@ than 255 characters, not counting its `\r`, which the unit drops without a word.
 `commands.REMOTE_KEYS`. The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops
 `ls` at 512 entries and says so in an `ls truncated` line, which the package reports as `truncated`.
 
-The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir`, `prof save` and the `rm` of `rt4k rm`; 2 s
-for the capture of `snap` and the `rm` of `shot --rm`; 29 s for `fwup check` and `fwup go`), then 0.18 s after each line
-for another, and ends a reply early at a line that settles it (`Bad Command`, an expected line such as `prof load ok`,
-`ls end`, a missing file, though not for `stat`, whose reply is read until the unit goes quiet so that it can be judged
-whole, and not for `fwup go`, whose reply is read the same way). It gives up on a reply after 30 s or 1,024 lines, and
-on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
+The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir`, `prof save` and the `rm` of `rt4k rm`; 3 s
+for `ls`; 2 s for the ready line of a transfer, the capture of `snap`, the `rm` of `shot --rm`, `apply full` and the
+`pwr on` sent to a unit that answered nothing; 29 s for `fwup check` and `fwup go`), then 0.18 s after each line for
+another (2 s for `ls` and for a ready line), and ends a reply early at a line that settles it (`Bad Command`, an
+expected line such as `prof load ok`, `ls end`, a missing file, though not for `stat`, whose reply is read until the
+unit goes quiet so that it can be judged whole, and not for `fwup go`, whose reply is read the same way). It gives up on
+a reply after 30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
 
 ## RTL1 frames
 
@@ -313,7 +316,8 @@ What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separat
   and the dots that end a name (FAT drivers drop them; the unit was not asked). What the unit does with a folder moved
   below itself was not measured.
 - A `stat` line is believed to name a folder only with `sz=0`, as every folder line measured had; any other folder line
-  is refused, for every command that asks, and nothing is sent. A file that `rm` removes is always copied first.
+  is refused, for every command that asks, and nothing that changes the card is sent. A file that `rt4k rm` removes is
+  always copied first.
 - A write was not done only if the whole reply is one line of `Bad Command...` or `<word> err=<number> <NAME>`, and was
   done only if it is `<word> ok`. After anything else, silence included, the package says that it is not known.
 - An error line after `mv -f` leaves it unknown too: the unit may delete the target before it renames (inferred; only
@@ -617,8 +621,7 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 
 The package sends the following, but it has not been run on hardware, or only on firmware older than 1.99.26:
 
-- Reads on any firmware before 1.99.21. The package accepts firmware from 1.99.0, but has not been run on 1.99.0 to
-  1.99.20.
+- Reads on any firmware but 1.99.21 and 1.99.26. The package accepts firmware from 1.99.0.
 - The remote keys other than `menu`, `down` and `pwr`.
 - `rt4k counters` through the package: it has not been run on a unit. The reply it reads was recorded with a separate
   probe on 1.99.26. Firmware 1.77.0 gave the same five lines to another serial client; no reply from any other firmware

@@ -36,20 +36,22 @@ trust what comes back, and does not fight other tools for the port.
 
 - It opens no network connection and starts no process. There is no `socket`, `subprocess`, `urllib` or `http` in
   the package, and no `eval`, `exec`, `compile` or `__import__` (guarantee 1).
-- It reads no environment variable. Paths and clocks that tests change are module constants.
-- It flashes only what is staged on the card, and only with `fwup go --apply`; it does not stage an updater by itself,
-  and no command sends `i2cr`, `i2crb`, `i2cw` or `fpga`, or any word not in the table below. (A `put` or a `mv` to
-  `/rt4kup.bin` does put an updater on the card, which the unit installs when told to check the card or when it restarts
-  with the reset button.)
+- It reads no environment variable. The paths that tests change are module constants, and the clocks are module
+  functions or parameters.
+- It flashes only what is staged on the card, and the one command for it is `fwup go --apply`; it does not stage an
+  updater by itself, and no command sends `i2cr`, `i2crb`, `i2cw` or `fpga`, or any word not in the table below. (A
+  `put` or a `mv` to `/rt4kup.bin` does put an updater on the card. The unit installs it when its menu is told to check
+  the card, which a sequence of `remote` presses can do too, or when it is plugged in with its blue reset button held.)
 - File content, renames, deletes, folder creation, profile saves and flashing are sent only by `put`, `mv`, `rm`,
-  `mkdir`, `save` and `fwup go`, only with `--apply`. By themselves, only `snap` (the unit saves a capture), `shot --rm`
-  (the capture the same run took, after it was fetched and saved), `put`, `mv`, `rm`, `mkdir` and `save` are meant to
-  change the unit's card. `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever
-  the unit's menu can, including saving a profile. `rm` of a path that holds a space was accepted by firmware 1.99.26
-  and the file was gone afterwards; `apply full` answered `apply full ok` there.
-- It stores settings only on request: `save`, with `--apply`, writes all the live settings as a profile on the card. A
-  `set` by itself changes the unit's live settings block, which is expected to be discarded by a profile load: observed
-  on firmware 1.99.8, and on 1.99.26 loading the profile again put a changed Tube Shape back to Flat.
+  `mkdir`, `save` and `fwup go`, only with `--apply`. The one other delete is `shot --rm`, of the capture the same run
+  took, after it was fetched and saved. By themselves, only `shot` (the unit saves a capture), `shot --rm`, `put`, `mv`,
+  `rm`, `mkdir` and `save` are meant to change the unit's card. `remote` presses buttons as the physical remote does, so
+  a sequence of presses can do whatever the unit's menu can, including saving a profile. `rm` of a path that holds a
+  space was accepted by firmware 1.99.26 and the file was gone afterwards; `apply full` answered `apply full ok` there.
+- It stores settings only on request: `save`, with `--apply`, has the unit save its live settings as a profile on the
+  card. The unit is taken to save all of them; no saved profile has been compared with them. A `set` by itself changes
+  the unit's live settings block, which is expected to be discarded by a profile load: observed on firmware 1.99.8, and
+  on 1.99.26 loading the profile again put a changed Tube Shape back to Flat.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
 - It never opens the unit's menu and presses no key to read something. `mode` reads the mode number from the unit's
@@ -62,15 +64,15 @@ trust what comes back, and does not fight other tools for the port.
 
 The setting is a single-user MiSTer: everything on it runs as root, and the SD card is FAT, with no file
 permissions. Anyone with a shell on it can already do anything this package can, and more, so the package does not
-defend against a local attacker. What it does defend against is **mistakes and malformed input** from three places:
+defend against a local attacker. What it does defend against is **mistakes and malformed input** from these places:
 
 | Untrusted input | Why it can be wrong | What the package does |
 |---|---|---|
 | `argv` | A script, a launcher or a typo | Every argument is validated before the lock is taken or the port opened, with two exceptions: `--rows` past a capture's height is found after the picture's header is read (for `shot`, after the capture was taken), and a setting past the layout's poke limit, read or written, is found after `struct`. A name that is not on the list is refused by the parser. |
 | The watcher's map file (`dv1-map.ini`) | Edited by hand, on Windows | Read as plain text with no interpolation; a line or a profile path that is not safe is logged and skipped; the loop never exits because of it. |
 | The file `put` sends | A typo, a FIFO, a device, a file of any size | Only a regular file of 64 MiB at most is opened, read whole before the port is opened; the path on the card is validated, and a file there is replaced only with `--replace`, after its copy is on disk. |
-| The paths `mv`, `rm` and `mkdir` take, and the name `save` takes | A typo, a second command in a path, a folder moved below itself, a name that starts with `-` | The path rule of `put` for each (for `save` on `/profile/<name>`, after the rule of `prof load`, and no leading `-`), the length of the line checked before the port is opened, a move onto or below itself refused, and nothing sent without `--apply`; a file that is moved over, saved over or removed is copied first. |
-| Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format, except the file name the unit reports for a capture, which is checked against a strict pattern before it is used as the path for `get` and `rm`. The line that closes a transfer is waited for before the next command is written, 1 s at most and at most 8 lines, and not at all once a window has ended without it; a leftover one is never taken for a reply. |
+| The paths `mv`, `rm` and `mkdir` take, and the name `save` takes | A typo, a second command in a path, a folder moved below itself, a name that starts with `-` | The path rule of `put` for each (for `save` on `/profile/<name>`, after the rule of `prof load`, and no leading `-`), the length of the line checked before the port is opened, a move onto or below itself refused, and nothing that changes the card sent without `--apply`; a file that is moved over, saved over or removed is copied first. |
+| Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format, with two exceptions: the file name the unit reports for a capture, which is checked against a strict pattern before it is used as the path for `get` and `rm`, and the token of `fwup check`, which must be 1 to 16 hex digits before it is sent back in `fwup go`. The line that closes a download is waited for before the next command is written, 1 s at most and at most 8 lines, and not at all once a window has ended without it; a leftover one is never taken for a reply. The `put done` of an upload is waited for 10 s, or 1 s for each 100,000 bytes if that is longer. |
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
 second USB device that presents the FT232R's USB id (it would be sent the probe, a bare line ending and `ver` at up to three speeds, and nothing else unless it answers like
@@ -108,7 +110,7 @@ to talk.
 | `answers` | The shapes of what the unit answered, `Reply` and `Ranged`, which `session` gives out under the same names. Pure. |
 | `errors` | The errors of a conversation with the unit, `SessionError` and the kinds of it that a caller tells apart, which `session` gives out under the same names. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers, ranged reads and uploads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
-| `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
+| `api` | `Result`, the failure codes, `run`, `status`, `save` (which writes a download to a file on the MiSTer; the command `save` is in `writes`), `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
@@ -124,16 +126,16 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | First word | What is sent | What it does to the unit |
 |---|---|---|
 | `ver` | `ver` | Reads the firmware version. Also the probe that finds the unit's speed. |
-| `prof` | `prof get`; `prof load <path>`; `prof save <path>` | Reads the loaded profile; loads a profile from the card; saves the live settings as a profile on it. Only `writes.py` sends `prof save`, only with `--apply`, and only over a file that is there with `--replace`, after keeping a copy of it. |
+| `prof` | `prof get`; `prof load <path>`; `prof save <path>` | Reads the loaded profile; loads a profile from the card; saves the live settings as a profile on it. Only `writes.py` sends `prof save`, only with `--apply`, and over a file that is there only with `--replace`, after keeping a copy of it. |
 | `input` | `input` | Reads the selected input. |
 | `output` | `output` | Reads the selected output. |
 | `osd` | `osd -a` | Reads the on-screen menu, as an acknowledged transfer. `rt4k mode` also sends it, after its `vmeas` reads, only on firmware 1.99.26. |
 | `osd2` | `osd2 -a` | Reads the unit's second text plane, as an acknowledged transfer. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
 | `ls` | `ls <dir>` | Lists a folder on the card. |
-| `stat` | `stat <path>` | Reads a file's size and time. |
+| `stat` | `stat <path>` | Reads what is at a path: whether it is a file or a folder, its size and its time. `put`, `mv`, `rm`, `mkdir` and `save` send it first, with or without `--apply`. |
 | `get` | `get -a -o <offset> -l <length> -- <path>` | Reads a window of a file on the card. |
 | `sget` | `sget -a` | Reads the live settings block, whole, as an acknowledged transfer. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
-| `put` | `put <size> <sha256> <path>`, then data frames | Writes a file on the card. Only `writes.py` sends it, only with `--apply`, and only over a file that is there with `--replace`, after keeping a copy of it. |
+| `put` | `put <size> <sha256> <path>`, then data frames | Writes a file on the card. Only `writes.py` sends it, only with `--apply`, and over a file that is there only with `--replace`, after keeping a copy of it. |
 | `fwup` | `fwup check`; `fwup go <token>` | `check` says which firmware is staged on the card and gives a token; it changes nothing. `go` flashes it, after which the unit restarts. Only `writes.py` sends `fwup go`, only with `--apply`, and not for a staged version older than 1.99.0. |
 | `remote` | `remote <key>` | Presses one button of the remote. The keys are a fixed list. |
 | `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
@@ -150,7 +152,9 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `vmeas` | `vmeas -s <source>`; `vmeas -s <source> <offset> <length>` | Reads the unit's measurement of an input: a one-line header, then its block, in requests of at most 256 bytes. The source is one digit from 0 to 3. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. `rt4k mode` reads source 0 with it, for the byte that holds the input mode number. |
 
 Besides these, the session writes the two bytes `\r\n` once for each speed it tries at connect, to clear a
-half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing, and once after an upload that did not succeed, when the unit has been left 6 s to give it up), and the terminator `\r` after each line.
+half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered
+nothing, and once after an upload that was open, or may have been, and did not succeed, when the unit has been left 6 s
+to give it up), and the terminator `\r` after each line.
 
 Every argument is checked before it is formatted into a line: a card path is printable ASCII, up to 200 characters, with
 no `..` segment (`ls` takes no space in it); a path that is written also has no `|`, backslash, empty name, trailing `/`
@@ -159,8 +163,9 @@ case, `.` segments or the dots that end a name); a line is 255 characters at mos
 same characters, length and `..` rule, is relative to `/profile`, ends in `.rt4` and may hold spaces (the name `save`
 takes is such a path that does not start with `-` and, as `/profile/<name>`, also passes the rule for a path that is
 written, so it is 191 characters at most); a field is an
-integer in `0..0x4000000`, 2 to 128 lower-case hex characters or a digest of exactly 64; a button is on the list. A
-string with a `\r` in it cannot get through any of them.
+integer in `0..0x4000000`, 2 to 128 lower-case hex characters or a digest of exactly 64; the slot of `snap` is `1` or
+`2`, the source of `vmeas` one digit from 0 to 3 and the token of `fwup go` 1 to 16 hex digits; a button is on the list.
+A string with a `\r` in it cannot get through any of them.
 
 **The only binary frames it writes** are three types of RTL1 frame:
 
@@ -168,7 +173,7 @@ string with a `\r` in it cannot get through any of them.
 |---|---|---|
 | 3 | data | A piece of a file, at most 2,048 bytes, in an upload; an empty one ends it. Only `Session.upload()` writes it, and only `put` calls that, through the gate. |
 | 4 | acknowledgement | After each data or response frame it has checked, in a download. |
-| 6 | abort | To stop a transfer that stalled, was damaged, exceeded its bounds or was interrupted, or after an upload that did not succeed. |
+| 6 | abort | To stop a transfer that stalled, was damaged, exceeded its bounds or was interrupted, or after an upload that failed past a usable ready line, unless the unit had ended it itself or the port had failed. |
 
 Only a data frame carries file content from the MiSTer, and only `put` writes one. The tests that pin the words and the
 frame types are named in [guarantee 2](#the-five-guarantees).
@@ -202,7 +207,9 @@ The udev rule (not the package) renames the unit's `/dev/ttyUSB<n>` node to `/de
 plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
-starts the watcher (`rt4k watch`) in the background if none is running. The wrapper sets
+starts the watcher (`rt4k watch`) in the background if none is running. The installer does not wait for a boot: it runs
+the same udev steps at once, then stops a watcher that is running, an earlier version's included, and with
+`--with-watcher` starts the new one once the old one is gone. The wrapper sets
 `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is written to the card, and it runs
 `python3 /media/fat/party-line/rt4k.py`, the launcher: `import sys`, `from party_line.cli import main`,
 `sys.exit(main())`. A script puts its own folder first on `sys.path`, never the current directory, so as root it
@@ -257,17 +264,21 @@ profile.)
   `NOSUCH` or a file or folder at the path asked, and `test_one_nosuch_is_not_believed` and
   `test_a_damaged_second_reply_is_refused` that a path is taken for free only after two replies that are each the one
   `NOSUCH` line.
-- `test_a_dry_run_changes_nothing`, `test_a_replace_without_the_flag_changes_nothing`,
-  `test_no_write_goes_out_without_its_copy` and `test_the_old_file_is_kept_before_the_first_write` run every write
-  against the fake unit, and `test_a_write_is_never_sent_twice` shows that a failed one is not tried again.
+- `test_a_dry_run_changes_nothing` runs every write without `--apply` against the fake unit,
+  `test_a_replace_without_the_flag_changes_nothing` those that can replace a file, and
+  `test_no_write_goes_out_without_its_copy` and `test_the_old_file_is_kept_before_the_first_write` those that replace or
+  remove one. `test_a_write_is_never_sent_twice` shows that a failed `put` is not tried again; the tests of silence and
+  of noise named below show it for the others.
 - `test_a_version_below_the_floor_is_never_flashed` shows that a staged version older than 1.99.0 draws no `fwup go`,
   `test_a_refused_fwup_go_is_refused_and_the_speed_comes_back` what is taken for a refusal, and
   `test_noise_from_a_restarting_unit_is_not_a_failure` and `test_ctrl_c_right_after_fwup_go_sends_nothing_more` that
   after anything else the line is not sent again, and after Ctrl-C that no speed change follows it.
-- `test_only_audited_words_and_frames_reach_the_unit` runs every subcommand and its variants (but for `watch` without
-  `--once`, which repeats the same load, and `shot --rows` and `--step`, which read the picture as `get --rows` and
-  `--step` do, and those are run), with a stall on, against the fake unit, and checks what it received: words, frame
-  types, that the port was released.
+- `test_only_audited_words_and_frames_reach_the_unit` runs every subcommand and its variants, with a stall on, against
+  the fake unit, and checks what it received: words, frame types, that the port was released. Left out are the card
+  writes without `--apply` (run by `test_a_dry_run_changes_nothing`) and with `--replace` (run by
+  `test_the_old_file_is_kept_before_the_first_write`), `fwup go --apply` (run by
+  `test_a_flash_is_waited_for_no_longer_than_its_limit`), `watch` without `--once`, which repeats the same load, and
+  `shot --rows` and `--step`, which read the picture as `get --rows` and `--step` do, and those are run.
 - `test_only_the_commands_table_and_the_shot_module_name_the_capture_commands` pins where `snap` is named, and
   `test_only_the_shot_module_sends_the_screenshot_delete` which module takes the row `rm`;
   `test_the_scan_sees_the_screenshot_delete` shows that this scan finds it.
@@ -275,7 +286,7 @@ profile.)
   `test_a_known_refusal_was_not_applied` show that `mv`, `rm` and `mkdir` report a write as done or not done only in the
   unit's own words. `test_an_error_after_a_forced_mv_leaves_it_unknown` shows that an error line after `mv -f` is not
   taken to mean "not done", and `test_a_folder_line_without_a_size_of_zero_is_not_believed` that a `stat` line that
-  names a folder without `sz=0` is refused and nothing is sent.
+  names a folder without `sz=0` is refused and nothing that changes the card is sent.
 - `test_a_save_answered_by_another_line_is_not_known`, `test_a_save_the_unit_does_not_answer_is_not_known` and
   `test_only_the_units_known_lines_refuse_a_save` show the same for `save`, and
   `test_a_failed_save_over_a_profile_is_not_called_undone` that `prof save fail` over a profile is not taken to mean
@@ -297,13 +308,13 @@ profile.)
 
 **3. The live state is written in three ways only**: loading a profile (`prof load`), pressing a button (`remote`,
 and `pwr on` for `wake`), and the catalogued settings (`poke`, then `apply full`). `peek`, `poke` and `apply` are named
-only by `commands.py` and `settings.py`. (`fwup go` also ends the live state: the unit restarts, on its start-up
-profile.)
+only by `commands.py` and `settings.py`. (`fwup go` also ends the live state: the unit restarts, and is expected to load
+its start-up profile, as it does when it is woken; which profile it is on after a flash was not recorded.)
 - `test_only_the_commands_table_and_the_settings_module_name_the_memory_commands`.
 - `test_the_scan_sees_a_memory_word_however_it_is_quoted`.
-- `test_internal_rows_are_the_settings_and_screenshot_helpers` pins which rows are helpers, now including the two rows
-  `vmeas` is made of and the rows of `writes.py`, and `test_every_subcommand_is_driven_below` shows that none of them is
-  a subcommand.
+- `test_internal_rows_are_the_settings_and_screenshot_helpers` pins which rows are helpers, the two rows `vmeas` is made
+  of and the rows of `writes.py` among them, and `test_every_subcommand_is_driven_below` pins the subcommands: no helper
+  has the name of one but the screenshot delete `rm`, and `rt4k rm` does not send that row but `card-rm`.
 - `test_dv1_on_an_unknown_layout_sends_no_peek` and `test_dv1_offset_is_below_every_layouts_poke_limit` show that
   `dv1`, which reads, goes through the same layout gate as a write and reads only below the poke limit.
 - `test_a_write_on_an_unknown_layout_pokes_nothing`, `test_a_write_past_the_layouts_poke_limit_pokes_nothing` and
@@ -325,7 +336,9 @@ the watcher does not wait. There is no way to skip it from the command line or t
 SIGTERM and SIGHUP are not handled (the package may not import `signal`): a process ended that way, such as by the
 installer stopping the watcher or by a closed SSH session, sends no abort frame, does not return the unit to 2,000,000
 baud and does not release the lock. The next run recovers: a dead holder's lock is taken over, and the speed ladder
-finds the unit wherever it is.
+finds the unit wherever it is. A run started at once after a `put` that was ended while it was sending may be
+`no_reply`, though: the unit swallows the lines it is sent until it has given the upload up, about 4.5 s after the last
+byte (measured on 1.99.26).
 
 **5. Device bytes are untrusted.** Every reply and every transfer has a deadline and a size cap; every count is
 bounded by the data it describes; parsers are linear in their input; and `api.run` never raises for anything the
@@ -333,7 +346,7 @@ device or the user can send. The limits are: a reply 30 s and 1,024 lines, a lin
 start until the unit says it is done (`test_a_capture_that_never_ends_is_given_up_on_at_the_real_deadline`), a window
 262,144 bytes, 30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048
 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256
-rows, a number 9 digits, 16,384 ranges. The reads added since add these:
+rows, a number 9 digits, 16,384 ranges. These commands, and an upload, have limits of their own:
 - **`counters`** takes at most 64 keys, and without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop` the reply
   is a `protocol` failure. `test_more_counters_than_the_cap_are_nothing`,
   `test_counters_without_a_loss_counter_are_nothing` and `test_counters_that_cannot_be_used_are_a_protocol_error`.
@@ -382,8 +395,9 @@ rows, a number 9 digits, 16,384 ranges. The reads added since add these:
   `test_a_stream_that_is_not_the_rows_its_header_gives_is_refused`, `test_a_damaged_stream_is_a_zlib_error` and
   `test_a_copy_that_cannot_be_made_is_a_protocol_error`.
 - **An upload** (`Session.upload()`) sends at most 64 MiB, waits for `put done` for 10 s, or 1 s for each 100,000 bytes
-  if that is longer, and counts at most 1,024 other lines in all. One that does not succeed is followed by 6 s of
-  reading and throwing away, and nothing is sent a second time. Sending the frames has no deadline of its own: it is
+  if that is longer, and counts at most 1,024 other lines in all. One that did not succeed after it began, or may have
+  begun, is followed by 6 s of reading and throwing away (there is no such wait when the unit refused the `put` line or
+  the port has failed), and nothing is sent a second time. Sending the frames has no deadline of its own: it is
   bounded by the file's size and by 30 s for each wait for the port to take more. `test_render_refuses_unsafe_fields`,
   `test_the_wait_for_the_end_grows_with_the_size`, `test_silence_after_the_last_frame_is_no_reply`,
   `test_a_unit_that_babbles_during_an_upload_is_cut_off`, `test_a_ready_line_without_a_nonce_sends_no_frame`,
@@ -396,10 +410,13 @@ rows, a number 9 digits, 16,384 ranges. The reads added since add these:
   `test_rm_of_a_file_without_a_usable_size_sends_nothing` and
   `test_a_mv_line_over_255_characters_is_refused_before_the_port`.
 - **`fwup check`** waits 29 s for the unit's first line, under the 30 s a reply may take, and takes a version and a
-  token of 1 to 16 hex digits from it or is a `protocol` failure. `test_a_silent_fwup_check_is_no_reply` and
-  `test_a_fwup_line_that_cannot_be_used_is_a_protocol_error`.
-- **`fwup go`** waits 29 s for a first line, and then looks for the unit until 300 s after the sending, every 5 s from
-  10 s after the end of that wait; an attempt in progress at the limit is finished first. `test_a_flash_is_waited_for_no_longer_than_its_limit`,
+  token of 1 to 16 hex digits from its `fwup ok` line. Such a line without them is a `protocol` failure, and a reply
+  without such a line is `refused`. `test_a_silent_fwup_check_is_no_reply`,
+  `test_a_fwup_line_that_cannot_be_used_is_a_protocol_error` and `test_fwup_check_with_nothing_staged_is_refused`.
+- **`fwup go`** waits 29 s at most for a first line, and then looks for the unit: first 10 s after the end of that wait,
+  then with 5 s between two looks, until one ends 300 s or more after the sending. Until 60 s after the sending an
+  answer on the version the unit ran before counts as none, unless the staged version is the same one.
+  `test_a_flash_is_waited_for_no_longer_than_its_limit`,
   `test_a_unit_that_never_comes_back_says_how_to_recover` and
   `test_a_unit_that_comes_back_on_the_old_version_is_verify_failed`.
 - **`put`** sends a file of at most 64 MiB, keeps no file larger than that, and trusts no size from `stat`: it must be a
@@ -533,9 +550,9 @@ example with the device's serial number) before it is used.
 |---|---|---|
 | Older than 1.99.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. A staged version like this is not flashed. | Against the fake only. |
 | 1.99.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
+| 1.99.9 up to 1.99.20, and 1.99.22 up to 1.99.25 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads but `counters`, whose reply was recorded on 1.99.26 only, and the `snap` status line. |
-| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm`, `mkdir` and `prof save` were measured with a separate probe; `put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package. The replies to `fwup check` were measured with a separate probe too; it has not been run through the package. `fwup go` has not been run on a unit by the package, and what the unit prints for it is not recorded. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: `load`, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr`, and all the reads except `counters` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm`, `mkdir` and `prof save` were measured with a separate probe; `put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package. The replies to `fwup check` were measured with a separate probe too; it has not been run through the package. `fwup go` has not been run on a unit by the package, and what the unit prints for it is not recorded. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
@@ -544,12 +561,17 @@ reads was measured on 1.99.26 and a layout line does not say the rest is the sam
 back in this way: it is given on every firmware the package accepts, by a colour byte that was read only on 1.75.0 and
 1.99.26, so on any other, 1.99.21 included, it may be `null` or wrong.
 
+`load`, `remote`, `wake`, `put`, `mv`, `rm`, `mkdir`, `save` and `fwup` have no gate of their own: they are offered on
+every firmware from 1.99.0 on, though the replies the package reads were seen on 1.99.26 only, and what the unit prints
+for `fwup go` was recorded on none.
+
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
-`firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed (see
-[protocol.md](protocol.md#not-confirmed)): reads on firmware before 1.99.21, the remote keys other than `menu`, `down`
-and `pwr`, and the installer's live steps (reloading udev, starting and stopping the watcher) on a real MiSTer, which
-are tested only against a fake card and through stubs. Which settings' offsets were checked against the unit's menu,
-and which only against a loaded profile, is in the header of `catalog.py`.
+`firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed, among other things (the longer list
+is in [protocol.md](protocol.md#not-confirmed)): `counters`, `put`, `mv`, `rm`, `mkdir`, `save` and `fwup` on a unit
+through the package, what the unit prints for `fwup go`, reads on any firmware but 1.99.21 and 1.99.26, the remote keys
+other than `menu`, `down` and `pwr`, and the installer's live steps (reloading udev, starting and stopping the watcher)
+on a real MiSTer, which are tested only against a fake card and through stubs. Which settings' offsets were checked
+against the unit's menu, and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions
 
@@ -557,9 +579,9 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way for a
   command to put a word on the wire (a program that imports the package can bring a row of its own). A command is a row,
   a fake reply, a line wherever the README lists the commands and an example in [api.md](api.md); one that is made of
-  several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `put`, `mv`, `rm`, `mkdir`, `save`; `watch` loops over
-  `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output (see
-  the [style guide](style-guide.md#adding-a-command)).
+  several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `put`, `mv`, `rm`, `mkdir`, `save`, `fwup`; `watch`
+  loops over `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text
+  output (see the [style guide](style-guide.md#adding-a-command)).
 - **One result shape.** The command line and the Python API give the same `Result`; the command line is a printer
   over it.
 - **Windows, not whole files.** A file is read 262,144 bytes at a time, each window acknowledged, checked against the
@@ -571,15 +593,15 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   firmware 1.99.26 with another serial client, so `vmeas` reads its block at 1,000,000 baud, in one stay, and its
   one-line header at 2,000,000, where it was never short. The five-line reply to `status` lost bytes in one of four
   readings at 2,000,000 baud on 1.99.26, so `counters` reads it at 1,000,000 too.
-- **Settings are pinned to a measured layout.** Writing the unit's memory is only done where the layout has been
-  measured exactly; an unknown firmware is read-only by refusal, not by guess.
+- **Settings are pinned to a measured layout.** `set` writes the unit's memory only where the layout has been measured
+  exactly; on any other firmware or layout it neither reads nor writes a setting, by refusal, not by guess.
 - **No standing process.** There is no daemon. The watcher is optional, polls a file twice a second, and takes the port
   per load with no wait.
 - **Python 3.9 and the standard library.** 3.9 is what the MiSTer's Linux ships and what CI tests alongside 3.13.
 - **Failures are results.** A caller never has to catch an exception to learn what the unit did.
 - **Flashing is the unit's own.** It is the one operation that can leave the unit needing recovery by hand, so the
   package does no more than have the unit install what is already staged (`fwup go`, only with `--apply`), refuses a
-  version it could not talk to afterwards, and waits. It has not been run on a unit.
+  version it could not talk to afterwards, and waits. It has not been run on a unit through the package.
 
 ## Testing strategy
 
@@ -594,10 +616,12 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is in the tree), and can be made to fail:
   silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. It takes an upload's frames, checks
   their order, size and digest, and can give up, refuse or fall silent part way; it keeps folders and answers `stat`,
-  `mv`, `rm`, `mkdir` and `prof save` from its card. On `fwup go` it restarts as a new pty under the same names, which
+  `mv`, `rm`, `mkdir` and `prof save` from its card. It answers `fwup check` in the words the unit used on 1.99.26, with
+  a version a test can set and a token it makes up. On `fwup go` it restarts as a new pty under the same names, which
   is invented, as is every reply to that line. The package runs against it through a real tty, termios and `select`.
-- **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
-  stalls are decided by what the unit does, never by how fast the machine is; no test sleeps to decide an outcome.
+- **A virtual clock** (`tests/conftest.py`). It moves by the whole of a wait that ends in silence, and of a pause of
+  `shot` or of a flash, and by 5 ms for a read that brings something, so deadlines and stalls are decided by what the
+  unit does, never by how fast the machine is; no test sleeps to decide an outcome.
 - **One case-dict and `parametrize`** for tests with many inputs.
 - **The installer is run, not read**: its tests run it in `sh`, `dash` and BusyBox `sh` against a copy of a card
   (`PARTY_LINE_FAT=<dir>`), with stub tools, and compare bytes. A shell that is not installed is skipped.

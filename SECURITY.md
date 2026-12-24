@@ -32,7 +32,8 @@ A report is in scope if it shows that the package, `install.sh` or the files in 
 - run a command, open a network connection or read the environment;
 - hang, crash, or use unbounded time or memory on bytes the unit, the map file or the command line can supply;
 - skip the port lock, or leave it held;
-- write outside the folder a `-o` names and, for the copies `put`, `mv`, `rm` and `save` keep,
+- write outside the folder a `-o` names and the places
+  [the audit lists](docs/technical-audit.md#everything-it-writes-on-the-mister), such as the copies under
   `/media/fat/party-line/replaced/`.
 
 ## What is not

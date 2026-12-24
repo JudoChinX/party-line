@@ -115,8 +115,9 @@ def _check_path(path: str) -> None:
   `fake.faults`. Where the fake cannot make the failure, a test patches the code under test (`port.find_tty`,
   `port.take_lock`, `session.Session.close`), and says so.
 - **No test sleeps to decide an outcome.** A clock is injected (`session._now`, `shot._now`, the `_sleep` hooks) and
-  `tests/conftest.py` runs it as a **virtual clock**: time passes only when the fake has nothing more to say. A test waits
-  on a condition, never on a number of milliseconds.
+  `tests/conftest.py` runs it as a **virtual clock**: it moves by the whole of a wait that ends in silence, and of a
+  pause of `shot` or of a flash, and by 5 ms for a read that brings something. A test waits on a condition, never on a
+  number of milliseconds.
 - Tests reach paths through module constants they monkeypatch (`port.LOCK`, `port.DEV`, `watch.LOG`); the package
   reads no environment variable.
 - Leak nothing: no thread, no file descriptor, no lock directory. `tests/conftest.py` points the port module at empty
