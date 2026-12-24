@@ -12,11 +12,10 @@ import re
 import select
 import string
 import time
-from dataclasses import dataclass
-from dataclasses import field
 from typing import Callable
 from typing import Optional
 
+from party_line import answers
 from party_line import commands
 from party_line import firmware
 from party_line import port
@@ -65,6 +64,9 @@ _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
 _WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
 
+Ranged = answers.Ranged
+Reply = answers.Reply
+
 
 class SessionError(RuntimeError):
     """The conversation with the unit failed."""
@@ -101,34 +103,6 @@ class _Retry(SessionError):
 
 class UnsupportedError(SessionError):
     """The unit's firmware is too old to talk to, or did not say what it is."""
-
-
-@dataclass
-class Reply:
-    """What the unit answered.
-
-    Attributes:
-        lines: The reply lines, prefixes stripped; for a download, those before the data.
-        content: The bytes of a download; empty for a text command.
-        ready: The fields of a download's ready line.
-    """
-
-    lines: list[str]
-    content: bytes = b''
-    ready: dict[str, str] = field(default_factory=dict)
-
-
-@dataclass
-class Ranged:
-    """What several ranges of a file came to.
-
-    Attributes:
-        parts: The bytes of each range, in the order they were asked for.
-        total: The file's size as the unit wrote it; empty if nothing was read.
-    """
-
-    parts: list[bytes]
-    total: str
 
 
 class _Receiver:
