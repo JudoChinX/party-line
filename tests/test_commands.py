@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
+from typing import Callable
 
 import pytest
 
@@ -432,7 +434,10 @@ def test_parse(name: str, lines: list[str], expected: dict[str, object]) -> None
 def test_osd_rows_use_stride_and_mark_non_printables() -> None:
     """Test rows are cut by stride, trimmed to width, NUL is a space and others a dot."""
     cells = b'AB\x00\x01' + b'zz' + b'CD' + b'\x00' * 4
-    assert commands.parse_osd(cells, {'rows': '2', 'width': '4', 'stride': '6'}) == {'rows': ['AB .', 'CD']}
+    assert commands.parse_osd(cells, {'rows': '2', 'width': '4', 'stride': '6'}) == {
+        'rows': ['AB .', 'CD'],
+        'cursor': None,
+    }
 
 
 _garbled_osd_cases = {
@@ -448,12 +453,15 @@ _garbled_osd_cases = {
 @pytest.mark.parametrize('ready', list(_garbled_osd_cases.values()), ids=list(_garbled_osd_cases))
 def test_osd_with_a_garbled_ready_line_has_no_rows(ready: dict[str, str]) -> None:
     """Test missing or garbled geometry gives no rows instead of raising or repeating a row."""
-    assert commands.parse_osd(b'ABCD', ready) == {'rows': []}
+    assert commands.parse_osd(b'ABCD', ready) == {'rows': [], 'cursor': None}
 
 
 def test_osd_never_has_more_rows_than_the_data() -> None:
     """Test a row count beyond the data is cut to the rows the data holds."""
-    assert commands.parse_osd(b'ABCDE', {'rows': '9', 'width': '2', 'stride': '2'}) == {'rows': ['AB', 'CD', 'E']}
+    assert commands.parse_osd(b'ABCDE', {'rows': '9', 'width': '2', 'stride': '2'}) == {
+        'rows': ['AB', 'CD', 'E'],
+        'cursor': None,
+    }
 
 
 _garbled_cases = {
@@ -533,6 +541,7 @@ def test_osd_has_at_most_256_rows() -> None:
     """Test a ready line claiming more rows than the cap gets the cap, however much data follows."""
     result = commands.parse_osd(b'A' * 4096, {'rows': '9999', 'width': '1', 'stride': '1'})
     assert len(result['rows']) == commands.MAX_OSD_ROWS == 256
+    assert result['cursor'] is None
 
 
 def test_parse_file() -> None:
@@ -671,11 +680,76 @@ def test_parse_timing_of_an_idle_source_has_no_frequencies() -> None:
     assert timing['vfreq_hz'] is None
 
 
-def _recorded_screen(stem: str) -> list[str]:
-    """The rows of a recorded `osd -a`, as the session and `parse_osd` give them."""
+def _recorded_plane(stem: str) -> tuple[bytes, dict[str, str]]:
+    """The data of a recorded `osd -a` and its ready line's fields, as the session gives them to `parse_osd`."""
     ready, frames = getattr(fake_rt4k, '_osd_capture')(stem)
     data = b''.join(frame.payload for frame in frames if frame.kind == rtl1.TYPE_DATA)
-    return commands.parse_osd(data, commands.parse_fields([ready]))['rows']
+    return data, commands.parse_fields([ready])
+
+
+def _recorded_screen(stem: str) -> list[str]:
+    """The rows of a recorded `osd -a`, as the session and `parse_osd` give them."""
+    return commands.parse_osd(*_recorded_plane(stem))['rows']
+
+
+_cursor_cases = {
+    'the_menu_page': {'stem': 'osd-menu-open', 'cursor': 14, 'row': '. Manage Profiles'},
+    'the_menu_page_with_a_core_loaded': {'stem': 'osd-menu-open-snes', 'cursor': 10, 'row': '. Input Source:'},
+    'the_status_overlay_whose_last_row_is_0x55': {'stem': 'osd-status', 'cursor': None, 'row': None},
+    'the_closed_menu': {'stem': 'osd-acked-1M', 'cursor': None, 'row': None},
+}
+
+
+@pytest.mark.parametrize('case', _cursor_cases.values(), ids=list(_cursor_cases))
+def test_osd_gives_the_row_of_the_cursor(case: dict[str, Any]) -> None:
+    """Test the cursor is the row whose first colour byte is 0x40 on each recording, and None where there is none."""
+    result = commands.parse_osd(*_recorded_plane(case['stem']))
+    assert result['cursor'] == case['cursor']
+    if case['row'] is not None:
+        assert result['rows'][result['cursor']].strip().startswith(case['row'])
+
+
+def test_osd_takes_the_first_of_two_marked_rows() -> None:
+    """Test of two rows whose first colour byte is 0x40 the upper one is the cursor."""
+    ready = {'rows': '3', 'width': '1', 'stride': '1', 'cells': '3'}
+    assert commands.parse_osd(b'ABC' + bytes([0x3F, 0x40, 0x40]), ready)['cursor'] == 1
+
+
+def _without_cells(data: bytes, ready: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """The plane with a ready line that does not say where the colours start."""
+    return data, {key: value for key, value in ready.items() if key != 'cells'}
+
+
+def _marked_past_the_last_row(data: bytes, ready: dict[str, str]) -> tuple[bytes, dict[str, str]]:
+    """The plane with the cursor's colour taken away and put in a colour row after the ready line's last."""
+    colours = bytearray(data)
+    colours[2048 + 14 * 64] = 0x3F
+    return bytes(colours) + b'\x40' + bytes(63), ready
+
+
+_unplaced_colour_cases = {
+    'cells_one_less_than_the_rows_take': lambda data, ready: (data, {**ready, 'cells': '2047'}),
+    'cells_a_whole_row_less': lambda data, ready: (data, {**ready, 'cells': '1984'}),
+    'cells_a_whole_row_more': lambda data, ready: (data, {**ready, 'cells': '2112'}),
+    'cells_missing': _without_cells,
+    'data_cut_after_the_cells': lambda data, ready: (data[:2048], ready),
+    'data_cut_before_the_cursor_rows_colour': lambda data, ready: (data[: 2048 + 14 * 64], ready),
+    'a_marked_colour_row_past_the_last_row': _marked_past_the_last_row,
+}
+
+
+@pytest.mark.parametrize('spoil', _unplaced_colour_cases.values(), ids=list(_unplaced_colour_cases))
+def test_osd_whose_colours_cannot_be_placed_has_no_cursor(spoil: Callable[..., tuple[bytes, dict[str, str]]]) -> None:
+    """Test colours that do not fit the rows give no cursor and leave the rows as they were."""
+    whole = commands.parse_osd(*_recorded_plane('osd-menu-open'))
+    assert whole['cursor'] == 14
+    assert commands.parse_osd(*spoil(*_recorded_plane('osd-menu-open'))) == {'rows': whole['rows'], 'cursor': None}
+
+
+def test_osd_without_cells_takes_no_text_for_a_colour() -> None:
+    """Test a text row starting `@`, the cursor's colour byte, is no cursor when `cells` does not place the colours."""
+    ready = {'rows': '2', 'width': '1', 'stride': '1'}
+    assert commands.parse_osd(b'@B' + bytes([0x3F, 0x3F]), ready) == {'rows': ['@', 'B'], 'cursor': None}
 
 
 def test_parse_shown_mode_reads_the_footer_of_the_recorded_menu() -> None:

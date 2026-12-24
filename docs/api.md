@@ -13,8 +13,9 @@ recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, 
 unit gave on firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on
 1.99.26. `dv1` is answered with a `peek` of the fake's block, in which the example sets the word to 1. `mode` is
 answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open (and, in the
-tests, with the status overlay up). The file in the `get` example is invented; a real profile is 23,004 bytes. So is
-the block in the `sget` example: the real one is 22,876 bytes. The `vmeas` example is the recorded block of an input
+tests, with the status overlay up). The `osd --cursor` example reads that recorded menu page too. The file in the `get`
+example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real one is 22,876
+bytes. The `vmeas` example is the recorded block of an input
 showing 1080p, and the `mode` example reads that block with the recorded menu page up. The values in the `set get`
 examples are those of the fake's block, which is all zeros; they are not a unit's.
 
@@ -53,8 +54,8 @@ in `Result.content`, and `data` holds only `size` and `sha256`).
 
 A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
 guess. A number the package has worked out or checked (`count`, the `size` of `get`, `sget` and `vmeas`, `width`,
-`height`, the decoded `timing` of `vmeas`, and the `number` and `slot` of `mode`) is a JSON number. `rows` of `osd` is
-a list of strings.
+`height`, the decoded `timing` of `vmeas`, the `number` and `slot` of `mode`, and the `cursor` of `osd`) is a JSON
+number, or `null` where the table below says so. `rows` of `osd` is a list of strings.
 
 ## Schema version
 
@@ -97,7 +98,7 @@ it.
 | `output` | The fields (`sel`, `live`, `model`): text. |
 | `status` | `ver`, `profile`, `input` and `output`, each an object as above. `raw` holds the four replies in that order. |
 | `struct` | The fields (`size`, `poke_limit`, `pad0`, `ver`): text; and `known_layout`, a boolean: whether the firmware and this exact line are a layout the package has measured. |
-| `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. |
+| `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. `cursor`: a number or `null`, the index in `rows`, from 0, of the row the menu's cursor is on: the first row whose first colour byte is exactly `0x40` (the `0x55` of the status lines holds that bit too and does not count). It is `null` when no row has that byte (as on the recorded toast and status overlay), when there are no rows, and when the colours cannot be placed: they start at the ready line's `cells`, which must equal `rows` × `stride`, and a colour past the end of the data is no colour. `null` is not an error. The cursor row's colour was read on firmware 1.75.0 and 1.99.26, with another serial client; it is not recorded for any other firmware, nor with a confirm dialog up (see [protocol.md](protocol.md#not-confirmed)). |
 | `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21 or 1.99.26). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
@@ -115,7 +116,9 @@ it.
 
 ## Text output
 
-Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows, `get`
+Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows (with
+`--cursor`, each row that has text follows two characters, `> ` for the cursor's row and two spaces for the others;
+blank rows stay blank, and with no cursor no row is marked; `--json` output is the same with or without it), `get`
 writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
 way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two rates
 to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
@@ -170,7 +173,12 @@ $ rt4k --json struct
 
 ```
 $ rt4k --json osd
-{"schema": 1, "command": "osd", "ok": true, "data": {"rows": [" Profile Loaded", " MENU", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]}, "raw": ["osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD"], "error": null}
+{"schema": 1, "command": "osd", "ok": true, "data": {"rows": [" Profile Loaded", " MENU", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""], "cursor": null}, "raw": ["osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD"], "error": null}
+```
+
+```
+$ rt4k --json osd --cursor
+{"schema": 1, "command": "osd", "ok": true, "data": {"rows": ["", "", "", "", "", "", "", "", "RetroTINK-4K Pro Main Menu", "", " . Input Source:      HDMI", " . HDMI. Output:      4K60", "", " . Browse Starter Profiles", " . Manage Profiles", " . Save Current Profile", "", " . Scaling Controls", " . Aspect Ratio:      4:3", " . Scaling Mode:      Proportional", " . Vertical Pan:      N/A", "", " . Advanced Settings", "", " Press Enter to load, save, or", " organize profiles on the SD card.", " Save new or overwrite, reset to", " default, and assign profiles to", " quick-load slots.", "", "Profile: MENU", "v1.99.26, Mode: HDMI. 1080p"], "cursor": 14}, "raw": ["osd ready rows=32 stride=64 width=40 cells=2048 nonce=0x6942"], "error": null}
 ```
 
 ```

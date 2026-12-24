@@ -16,6 +16,9 @@ carried since 2026-09-28.
   watcher cannot load a profile meanwhile: a core in its map that is started during the read keeps the old profile
   until the next core change. It is not a snapshot, and a profile the unit loads itself (DV1) during the read can leave
   values of two profiles in one result.
+- `rt4k osd` gives the row the menu's cursor is on as `cursor`, a number or `null`, and `rt4k osd --cursor` marks that
+  row in the text output. It is the first row whose first colour byte is `0x40`, a byte read on firmware 1.75.0 and
+  1.99.26; it has not been run on a unit through the package.
 
 ## [0.4.0] - 2026-12-17
 

@@ -54,11 +54,11 @@ WATCH_HELP = (
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
 
 
-def _emit(result: api.Result, as_json: bool) -> None:
+def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
     """Print a Result: JSON on one line, or the reply as text with an error and any warning on stderr.
 
     Text that came from the unit is printed with its control characters replaced; JSON escapes them itself, and a
-    downloaded file is written as it is.
+    downloaded file is written as it is. `extra` says the command's own text option was given (`osd --cursor`).
     """
     if result.warning:
         print(f'{PROG}: warning: {_safe(result.warning)}', file=sys.stderr)
@@ -76,9 +76,16 @@ def _emit(result: api.Result, as_json: bool) -> None:
     elif result.command == 'vmeas':
         print(_safe_lines(_vmeas_lines(result)))
     else:
-        lines = _lines(result)
+        lines = _lines(result, extra)
         if lines:
             print(_safe_lines(lines))
+
+
+def _cursor_lines(data: dict[str, Any]) -> list[str]:
+    """What `osd --cursor` prints: each row with text after `> ` if the cursor is on it, else after two spaces."""
+    return [
+        f'{"> " if number == data["cursor"] else "  "}{row}' if row else '' for number, row in enumerate(data['rows'])
+    ]
 
 
 def _dispatch(args: argparse.Namespace) -> api.Result:
@@ -109,16 +116,16 @@ def _finish(args: argparse.Namespace) -> int:
     if args.command == 'watch':
         return _watch(args)
     result = _run(args)
-    _emit(result, args.json)
+    _emit(result, args.json, getattr(args, 'cursor', False))
     return 0 if result.error is None else EXIT_CODES[result.error['code']]
 
 
-def _lines(result: api.Result) -> list[str]:
+def _lines(result: api.Result, extra: bool) -> list[str]:
     """What a plain command prints: `dv1`'s state, the rows of the screen for `osd`, what `mode` found, else the reply."""
     own = {
         'dv1': lambda: [result.data['state']],
         'mode': lambda: _mode_lines(result.data),
-        'osd': lambda: result.data['rows'],
+        'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
     }
     return own[result.command]() if result.command in own else result.raw
 
@@ -282,6 +289,8 @@ def build_parser() -> argparse.ArgumentParser:
             if command.kind == commands.KIND_RANGED or command.name == 'sget':
                 what = 'block' if command.name == 'sget' else 'file'
                 sub.add_argument('-o', '--output', metavar='FILE', help=f'write the {what} here, not to stdout')
+            if command.name == 'osd':
+                sub.add_argument('--cursor', action='store_true', help="mark the row the menu's cursor is on")
             if command.name == 'get':
                 sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')

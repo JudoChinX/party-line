@@ -122,6 +122,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('status', None): _plain,
     ('struct', None): _plain,
     ('osd', None): _plain,
+    ('osd --cursor', None): _menu_open,
     ('ls /screenshots', None): _quiet_listing,
     ('stat /profile/DV1/MENU.rt4', None): _plain,
     ('get /profile/DV1/MENU.rt4', None): _file,

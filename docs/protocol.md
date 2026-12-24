@@ -191,7 +191,21 @@ answers to `baud` drop a line of exactly the form `<word> done` (one lower-case 
 line, a refusal included, is read as before.
 
 `osd -a` returns 2,048 character cells then 2,048 colour bytes: 32 rows of a stride of 64, of which 40 columns
-are shown. The package turns the cells into text rows and ignores the colours.
+are shown. The package turns the cells into text rows, and from the colours it takes one thing, the row of the menu's
+cursor. The first colour byte of a row, in the planes recorded on 1.99.26 (a menu page, without a core and with one, and
+the status overlay):
+
+| Row | First colour byte | Bit `0x40` |
+|---|---|---|
+| The cursor's row (`Manage Profiles`; `Input Source:` with a core loaded) | `0x40` (its value cells `0x4c`) | set |
+| Other items and the page title | `0x3f` (values `0x0c`) | clear |
+| The rows of the status overlay but the last | `0x0c` | clear |
+| A greyed-out item (`Vertical Pan:      N/A`) | `0x2a` | clear |
+| Help text and blank rows | `0x00` (the text itself `0x3f`, `0x0f`, `0x3c`) | clear |
+| The status lines (`Profile:`, the footer) and the overlay's last row | `0x55` | set |
+
+So the bit alone would mark the status lines too, and the package takes the first row whose first colour byte is
+exactly `0x40`. The same byte was seen on the cursor's row on 1.75.0, with another serial client.
 
 **Aborting.** To stop a transfer the package sends one abort frame (type 6) with the transfer's nonce and the next
 expected sequence number, then discards what the unit still sends for 1.5 s. A window is aborted when no byte arrives
@@ -456,6 +470,11 @@ The package sends the following, but it has not been run on hardware, or only on
 - Whether the unit waits for the acknowledgement of a damaged or out-of-sequence response frame: if it does not, the
   abort the package then sends is late, swallows the next `get` of the retry, and the read fails with no reply instead
   of being asked for again.
+- The colours of a confirm dialog, where `[Cancel]` and `[OK]` share a row: what the first colour byte of that row is,
+  whether the page's cursor row stays `0x40` under it, and any dialog on 1.99.26. On 1.75.0, with another serial client,
+  the selection moved bit `0x40` from one label's own cells to the other's. So what `rt4k osd` gives as `cursor` with a
+  dialog up is not known: `null`, or the page's own row, is expected.
+- The colour of the cursor's row on any firmware but 1.75.0 and 1.99.26, 1.99.21 included.
 - The line an aborted `osd` transfer prints (the fake says `osd aborted`, as an assumption), and whether a line feed in
   the nonce of a late abort ends the unit's command line early.
 - The ranges above, Refl. Inset's base and the trim rows were measured on firmware 1.99.26 only. Firmware 1.99.21 gets

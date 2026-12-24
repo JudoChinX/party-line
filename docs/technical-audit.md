@@ -270,6 +270,9 @@ device or the user can send. The limits are: a reply 30 s and 1,024 lines, a lin
   `test_a_sized_download_without_a_usable_size_is_an_error`,
   `test_a_sized_download_of_another_length_than_its_ready_line_is_an_error` and
   `test_sget_of_a_block_over_the_window_is_refused`.
+- **The cursor of `osd`** is the number of one of the rows returned, so below 256: only the first colour byte of each
+  of those rows is looked at, and none unless the ready line's `cells` is `rows` × `stride`.
+  `test_the_cursor_is_a_row_of_the_screen` and `test_osd_whose_colours_cannot_be_placed_has_no_cursor`.
 - **`vmeas`** reads at most 4,096 bytes, in requests of at most 256 (one request of 224 on 1.99.26), from a source 0 to
   3; its header must give a plain size from 1 to 4,096 for the source asked, else no block is requested. The
   requests of a block are bounded by that size (at most 16, of at most 256 bytes) and are all sent in one stay; every

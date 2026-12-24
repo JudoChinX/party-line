@@ -274,6 +274,39 @@ def test_the_screen_prints_as_rows(rt4k: FakeRT4K, capsys: pytest.CaptureFixture
     assert 'ready' not in seen and len(seen.splitlines()) > 1
 
 
+def _printed(capsys: pytest.CaptureFixture[str], argv: list[str]) -> str:
+    """What a command that succeeds prints."""
+    assert cli.main(argv) == 0
+    return capsys.readouterr().out
+
+
+def test_osd_cursor_marks_one_row_and_keeps_the_rest_aligned(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`--cursor` puts `> ` before the cursor's row and two spaces before every other row that is not blank."""
+    rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-menu-open')
+    plain = _printed(capsys, ['osd']).splitlines()
+    marked = _printed(capsys, ['osd', '--cursor']).splitlines()
+    chosen = [line for line in marked if line.startswith('> ')]
+    assert len(chosen) == 1 and 'Manage Profiles' in chosen[0]
+    assert all(line.startswith('  ') for line in marked if line and line != chosen[0])
+    assert '' in marked and [not line for line in marked] == [not row for row in plain]
+    assert [line[2:] for line in marked] == plain
+
+
+def test_osd_cursor_with_the_menu_closed_marks_nothing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """With no cursor on the screen the command succeeds and no line is marked."""
+    assert rt4k.running
+    marked = _printed(capsys, ['osd', '--cursor']).splitlines()
+    assert any(marked) and not any(line.startswith('>') for line in marked)
+
+
+def test_osd_cursor_changes_nothing_in_json(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """The flag is for the text output alone."""
+    rt4k.osd = getattr(fake_rt4k, '_osd_capture')('osd-menu-open')
+    assert _printed(capsys, ['--json', 'osd', '--cursor']) == _printed(capsys, ['--json', 'osd'])
+
+
 def test_a_reply_of_nothing_but_a_prefix_is_no_reply_and_prints_nothing(
     rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
 ) -> None:
