@@ -36,7 +36,6 @@ KEPT = '/media/fat/party-line/replaced'
 # leaves it unknown whether the write was done; a reply ends the wait at once.
 WRITE_FIRST_S = 5.0
 
-_FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 # The first folder of one time has no number; the others are numbered up to this.
 _MAX_RUN_FOLDERS = 99
 # The one line `stat` answers with for a path that holds nothing.
@@ -129,7 +128,7 @@ def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: C
     """
     try:
         result = api.Result(name, True, data, work())
-    except _FAILURES as error:
+    except api.FAILURES as error:
         result = api.failure(name, error)
         if isinstance(error, _OtherVersion):
             result.error = {'code': api.VERIFY, 'message': ''}
@@ -201,25 +200,6 @@ def _keep(link: session.Session, path: str, size: str) -> str:
     # save() flushes the copy and its own folder, not the new folders above it.
     os.sync()
     return target
-
-
-def _may_replace(path: str, found: dict[str, str], replace: bool) -> None:
-    """Refuse to write over what is at a path unless it is a file, `replace` is given and a copy of it can be kept.
-
-    Args:
-        path: The target.
-        found: What `_stat` said is there.
-        replace: Whether --replace was given.
-
-    Raises:
-        session.RefusedError: For a folder, a file without `replace`, or a file too large to keep.
-        session.SessionError: If the unit gave no usable size for the file.
-    """
-    if found['t'] == 'D':
-        raise session.RefusedError(f'{path} is a folder, which is never replaced', [])
-    if not replace:
-        raise session.RefusedError(f'{path} is there: --replace replaces it', [])
-    _size(path, found.get('sz', ''))
 
 
 def _need_folder(link: session.Session, path: str) -> None:
@@ -344,13 +324,14 @@ def _size(path: str, size: str) -> int:
         session.SessionError: If it is not a plain decimal number.
         session.RefusedError: If the file is over MAX_FILE bytes, so that it cannot be kept.
     """
-    if not (size.isascii() and size.isdecimal() and len(size) <= commands.MAX_NUMBER_DIGITS):
+    number = commands.parse_number(size)
+    if number is None:
         raise session.SessionError(f'the unit gave no usable size for {path}: {size!r}')
-    if int(size) > session.MAX_FILE:
+    if number > session.MAX_FILE:
         raise session.RefusedError(
             f'{path} is {size} bytes, over the {session.MAX_FILE} that can be kept, so it is left as it is', []
         )
-    return int(size)
+    return number
 
 
 def _sleep(seconds: float) -> None:
@@ -413,6 +394,30 @@ def _stat(link: session.Session, path: str) -> Optional[dict[str, str]]:
         if not head.startswith('stat ') or not known or name.lower() != path.lower():
             raise session.RefusedError(f'the unit did not say what {path} is: {lines[-1]}', lines)
     return fields
+
+
+def _target(link: session.Session, path: str, replace: bool, data: commands.Data) -> Optional[dict[str, str]]:
+    """What is at the path of a write, as `_stat` gives it, with `replaced` set in the data to whether anything is.
+
+    Args:
+        link: The open session.
+        path: The target.
+        replace: Whether --replace was given: only a file is replaced, and only one of which a copy can be kept.
+        data: The result's data.
+
+    Raises:
+        session.RefusedError: For a folder, a file without `replace`, or a file too large to keep.
+        session.SessionError: If the unit gave no usable size for the file.
+    """
+    found = _stat(link, path)
+    if found is not None:
+        if found['t'] == 'D':
+            raise session.RefusedError(f'{path} is a folder, which is never replaced', [])
+        if not replace:
+            raise session.RefusedError(f'{path} is there: --replace replaces it', [])
+        _size(path, found.get('sz', ''))
+    data['replaced'] = found is not None
+    return found
 
 
 def _there(link: session.Session, path: str) -> dict[str, str]:
@@ -557,10 +562,7 @@ def mv(link: session.Session, source: str, target: str, replace: bool, apply: bo
     def work() -> list[str]:
         commands.check_mv(source, target, replace)
         _there(link, source)
-        found = _stat(link, target)
-        if found is not None:
-            _may_replace(target, found, replace)
-        data['replaced'] = found is not None
+        found = _target(link, target, replace, data)
 
         def send() -> list[str]:
             # `-f` only for the file that was found and kept: without it the unit refuses a name that has appeared.
@@ -614,12 +616,9 @@ def put(link: session.Session, content: bytes, path: str, replace: bool, apply: 
 
     def work() -> list[str]:
         commands.check_put(path, content)
-        found = _stat(link, path)
+        found = _target(link, path, replace, data)
         if found is None:
             _need_folder(link, path)
-        else:
-            _may_replace(path, found, replace)
-        data['replaced'] = found is not None
         lines: list[str] = []
         if apply:
             with link.transfer():
@@ -727,10 +726,7 @@ def save(link: session.Session, name: str, replace: bool, apply: bool) -> api.Re
 
     def work() -> list[str]:
         commands.validate_save_name(name)
-        found = _stat(link, path)
-        if found is not None:
-            _may_replace(path, found, replace)
-        data['replaced'] = found is not None
+        found = _target(link, path, replace, data)
         lines: list[str] = []
         if apply:
             if found is not None:

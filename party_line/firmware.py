@@ -96,9 +96,10 @@ LAYOUTS = (
     Layout('1.99.26', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
     Layout('1.99.34', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
 )
-VMEAS_LAYOUTS = (
+# The same on both firmwares; another joins the list once it is measured.
+VMEAS_LAYOUTS = tuple(
     VmeasLayout(
-        '1.99.26',
+        version,
         224,
         '109',
         mode=0x18,
@@ -110,21 +111,8 @@ VMEAS_LAYOUTS = (
         vactive=0x78,
         vtotal=0x7A,
         pixel_clock=0x9C,
-    ),
-    VmeasLayout(
-        '1.99.34',
-        224,
-        '109',
-        mode=0x18,
-        htotal=0x6E,
-        hactive=0x70,
-        hfront=0x72,
-        hsync=0x74,
-        hback=0x76,
-        vactive=0x78,
-        vtotal=0x7A,
-        pixel_clock=0x9C,
-    ),
+    )
+    for version in ('1.99.26', '1.99.34')
 )
 
 

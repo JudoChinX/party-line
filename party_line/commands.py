@@ -118,12 +118,9 @@ def _check_path(path: str) -> None:
 
 
 def _decimals(**values: str) -> Data:
-    """The values that are plain decimal numbers of at most MAX_NUMBER_DIGITS digits; a garbled one is left out."""
-    return {
-        key: int(value)
-        for key, value in values.items()
-        if value.isascii() and value.isdecimal() and len(value) <= MAX_NUMBER_DIGITS
-    }
+    """The values that `parse_number` takes; a garbled one is left out."""
+    numbers = {key: parse_number(value) for key, value in values.items()}
+    return {key: number for key, number in numbers.items() if number is not None}
 
 
 def _fields(line: str) -> Data:
@@ -153,8 +150,7 @@ def _joined(lines: list[str], pattern: re.Pattern[str]) -> Data:
 
 def _number(fields: dict[str, str], key: str) -> int:
     """A ready-line field as a number, or 0 when the firmware left it out or garbled it."""
-    value = fields.get(key, '')
-    return int(value) if value.isdecimal() and len(value) <= MAX_NUMBER_DIGITS else 0
+    return parse_number(fields.get(key, '')) or 0
 
 
 def _osd_rows(data: bytes, rows: int, width: int, stride: int) -> list[str]:
@@ -278,6 +274,18 @@ def parse_nothing(_lines: list[str]) -> Data:
         An empty dict.
     """
     return {}
+
+
+def parse_number(text: str) -> Optional[int]:
+    """Read a plain decimal number.
+
+    Args:
+        text: The number as the unit wrote it or the user typed it.
+
+    Returns:
+        The number, or None unless the text is 1 to MAX_NUMBER_DIGITS ASCII digits.
+    """
+    return int(text) if text.isascii() and text.isdecimal() and len(text) <= MAX_NUMBER_DIGITS else None
 
 
 def parse_osd(data: bytes, ready: dict[str, str]) -> Data:

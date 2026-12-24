@@ -352,14 +352,13 @@ def _refused(args: argparse.Namespace, output: Optional[str]) -> Optional[api.Re
 
     Found before the port is opened; None when there is nothing to refuse.
     """
-    name = args.command
     try:
         if output is not None:
             api.check_output(output)
         elif _picture_asked(args):
             raise commands.ValidationError('--rows and --step need -o FILE')
     except commands.ValidationError as error:
-        return api.Result(name, False, error={'code': api.INVALID_ARGUMENT, 'message': str(error)})
+        return api.failure(args.command, error)
     return None
 
 

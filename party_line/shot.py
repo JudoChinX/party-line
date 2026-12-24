@@ -17,7 +17,6 @@ from typing import Optional
 from party_line import api
 from party_line import commands
 from party_line import firmware
-from party_line import port
 from party_line import session
 
 HEAD_BYTES = 256
@@ -33,7 +32,6 @@ _BLOCK_HEADER = 5
 _CHUNK_OVERHEAD = 12
 _CICP = b'\x09\x10\x00\x01'
 _CICP_CHUNK = 16
-_FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 _FILTER_BYTE = 1
 _IHDR_END = 33
 _IHDR_LENGTH = 13
@@ -87,12 +85,6 @@ def _average(row: bytes, step: int) -> bytes:
     return bytes(value for pixel in zip(*runs) for value in pixel)
 
 
-def _busy(found: commands.Data) -> api.Result:
-    """The Result for a unit that is already capturing."""
-    message = f'a capture is already running: state {found["state"]}, row {found["row"]}'
-    return api.Result(_NAME, False, error={'code': api.REFUSED, 'message': message})
-
-
 def _pixels(row: bytes, width: int) -> bytes:
     """The pixel bytes of a row as stored, once its block header and filter byte are known to be what is expected.
 
@@ -128,7 +120,7 @@ def _capture(link: session.Session, slot: str, keep: _Keep) -> api.Result:
     path, taken = _started(link, slot)
     try:
         return _finished(link, path, taken, keep)
-    except _FAILURES as error:
+    except api.FAILURES as error:
         return _stranded(path, error)
 
 
@@ -165,11 +157,18 @@ def _chunk(kind: bytes, data: bytes) -> bytes:
 
 
 def _conversation(link: session.Session, slot: str, keep: _Keep) -> api.Result:
-    """What `take` does on the open session, once its arguments are known to be good."""
+    """What `take` does on the open session, once its arguments are known to be good.
+
+    Raises:
+        session.UnsupportedError: If the unit's firmware has no `snap`.
+        session.RefusedError: If the unit is already capturing.
+    """
     if not firmware.supports_shot(link.firmware):
-        return _unsupported(link)
-    state = _state(link)
-    return _busy(state) if state['state'] != 0 else _capture(link, slot, keep)
+        raise session.UnsupportedError(f'firmware {link.firmware!r} cannot take a screenshot; 1.99.9 or later can')
+    found = _state(link)
+    if found['state'] != 0:
+        raise session.RefusedError(f'a capture is already running: state {found["state"]}, row {found["row"]}', [])
+    return _capture(link, slot, keep)
 
 
 def _dimensions(head: bytes) -> tuple[int, int]:
@@ -307,7 +306,7 @@ def _removed(link: session.Session, path: str, saved: Optional[str]) -> Optional
         raise ValueError('the capture is not removed unless its picture was saved')
     try:
         link.send(commands.BY_NAME['rm'], path, first=SNAP_REPLY_S)
-    except _FAILURES as error:
+    except api.FAILURES as error:
         return error
     return None
 
@@ -376,12 +375,6 @@ def _stranded(path: str, error: Exception) -> api.Result:
     if result.error is not None:
         result.error['message'] += f'; the capture is on the card at {path}'
     return result
-
-
-def _unsupported(link: session.Session) -> api.Result:
-    """The Result for a unit whose firmware has no `snap`."""
-    message = f'firmware {link.firmware!r} cannot take a screenshot; 1.99.9 or later can'
-    return api.Result(_NAME, False, error={'code': api.UNSUPPORTED, 'message': message})
 
 
 def _viewed(result: api.Result, out: str) -> api.Result:
@@ -575,13 +568,10 @@ def parse_rows(text: str) -> tuple[int, int]:
         commands.ValidationError: If it is not two plain decimal numbers, of at most MAX_NUMBER_DIGITS digits each,
             around a colon.
     """
-    first, colon, last = text.partition(':')
-    plain = all(
-        part.isascii() and part.isdecimal() and len(part) <= commands.MAX_NUMBER_DIGITS for part in (first, last)
-    )
-    if not (colon and plain):
+    first, last = (commands.parse_number(part) for part in text.partition(':')[::2])
+    if first is None or last is None:
         raise commands.ValidationError(f'rows are FIRST:LAST, two numbers around a colon: {text!r}')
-    return int(first), int(last)
+    return first, last
 
 
 def pq_nits(code: int) -> float:
