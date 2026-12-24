@@ -21,6 +21,8 @@ _ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _PUT_REFUSED = re.compile(r'Bad Command.*|put(?::| err:| fail:) .*')
 # A NAK frame's bytes may stand before the prefix, with no line break between them.
 _UPLOAD = re.compile(r'(?:.*\[(?:COM|MCU)\] )?(put .*)')
+# The lines the unit is known to end an upload with when it did not store the file.
+_UPLOAD_END = re.compile(r'(?:.*\[(?:COM|MCU)\] )?(put(?:(?::| err:| fail:) .*| timeout| aborted))')
 
 
 def clean(raw: bytes) -> str:
@@ -113,6 +115,20 @@ def says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
     """
     found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
     return found is not None and int(found.group(1)) == rate
+
+
+def upload_end(text: str) -> Optional[str]:
+    """The unit's word that it ended an upload without storing the file, if a line holds one it is known to give.
+
+    Args:
+        text: A reply line, its prefix stripped if it began with one.
+
+    Returns:
+        `put: ...`, `put err: ...`, `put fail: ...`, `put timeout` or `put aborted`, whether it is the whole line or
+        follows a prefix that other bytes stand before; else None.
+    """
+    found = _UPLOAD_END.fullmatch(text)
+    return found.group(1) if found else None
 
 
 def upload_line(text: str) -> Optional[str]:

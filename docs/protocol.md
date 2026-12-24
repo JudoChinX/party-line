@@ -313,7 +313,11 @@ above: a program that uses the method builds the line itself. What the unit does
 - **A command line of more than 255 characters is dropped without a word** (measured with `put` and `mv`; 255 was taken
   whole).
 - A frame out of sequence drew a NAK frame and `put fail: seq` on firmware 1.75.0, with another serial client. It was
-  not made on 1.99.26; the package ends an upload at any `put ...` line but `put ready`.
+  not made on 1.99.26; while frames are going the package ends an upload at any `put ...` line but `put ready`.
+- **After the last frame only a known ending says the file was not stored**: `put fail: ...`, `put err: ...`,
+  `put timeout`, `put aborted` or `put: ...`. Any other `put ...` line but `put done` may be a damaged `put done`, so
+  the package reports that it is not known whether the file was stored, and sends no abort frame, as the unit has
+  already ended the upload.
 
 While the frames are going the package reads without waiting after each one, so a unit that has given up is not sent
 the rest of the file. More than 1,024 other lines in one upload is an error.

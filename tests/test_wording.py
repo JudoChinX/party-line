@@ -29,6 +29,24 @@ def test_the_upload_line_is_found_whatever_stands_before_it(case: tuple[str, Opt
     assert wording.upload_line(text) == said
 
 
+_upload_end_cases = {
+    'a_failure_behind_a_nak': (_NAKED, 'put timeout'),
+    'an_error': ('put err: rename failed', 'put err: rename failed'),
+    'an_abort': ('put aborted', 'put aborted'),
+    'a_usage_line': ('put: bad sha', 'put: bad sha'),
+    'done': ('put done', None),
+    'a_damaged_done': ('put d\x00ne', None),
+    'a_longer_word': ('put timeouts', None),
+}
+
+
+@pytest.mark.parametrize('case', _upload_end_cases.values(), ids=list(_upload_end_cases))
+def test_only_a_known_ending_of_an_upload_is_one(case: tuple[str, Optional[str]]) -> None:
+    """A damaged line is none of them, so it says nothing about the file."""
+    text, said = case
+    assert wording.upload_end(text) == said
+
+
 _put_refusal_cases = {
     'a_colon': {'text': 'put: bad sha', 'refused': True},
     'an_error': {'text': 'put err: rename failed', 'refused': True},
