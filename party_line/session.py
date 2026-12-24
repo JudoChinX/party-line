@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from dataclasses import field
 from typing import Callable
 from typing import Optional
-from typing import TypeVar
 
 from party_line import commands
 from party_line import firmware
@@ -64,7 +63,6 @@ _SESSION_TIMEOUT_S = 5.0
 _SETTLE_S = 0.12
 _SWITCH_SETTLE_S = 0.08
 _SWITCHING = re.compile(r'baud switching to (\d+)')
-_T = TypeVar('_T')
 _WAKE_REPLIES = (commands.WOKEN, 'Bad Command: pwr on')
 
 
@@ -164,6 +162,23 @@ class _Receiver:
             raise _Retry(f'the unit sent more than {WINDOW} bytes in one window')
         self.seq += 1
         return rtl1.encode_frame(self.nonce, rtl1.TYPE_ACK, frame.seq)
+
+
+class _Stay:
+    """One `with` of `Session.transfer()`."""
+
+    def __init__(self, enter: Callable[[], None], leave: Callable[[], None]) -> None:
+        """Keep what to do on the way in and on the way out."""
+        self._enter = enter
+        self._leave = leave
+
+    def __enter__(self) -> None:
+        """Begin the stay."""
+        self._enter()
+
+    def __exit__(self, *_: object) -> None:
+        """End the stay, however the block ended."""
+        self._leave()
 
 
 def _checked(command: commands.Command, lines: list[str]) -> list[str]:
@@ -364,6 +379,7 @@ class Session:
         self.notes: list[str] = []
         self._buffer = b''
         self._closes = True
+        self._depth = 0
         self._fd = fd
         self._echoed = False
         self._pos = 0
@@ -456,6 +472,12 @@ class Session:
         self._buffer = b''
         self._pos = 0
         self._echoed = False
+
+    def _enter(self) -> None:
+        """Go to TRANSFER_BAUD, unless an outer stay already has."""
+        if not self._depth:
+            self._negotiate(TRANSFER_BAUD)
+        self._depth += 1
 
     def _exchange(
         self,
@@ -559,6 +581,12 @@ class Session:
         if hashlib.sha256(data).digest() != receiver.digest:
             raise _Mismatch('the data does not match the SHA-256 the unit sent')
         return data
+
+    def _leave(self) -> None:
+        """Come back from a stay; only the outermost one changes the speed."""
+        self._depth -= 1
+        if not self._depth:
+            self._restore()
 
     def _negotiate(self, rate: int) -> None:
         """Move both ends to rate with the firmware's switch and confirm handshake.
@@ -704,11 +732,15 @@ class Session:
         return data
 
     def _restore(self) -> None:
-        """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more."""
-        try:
-            self._negotiate(RUN_BAUD)
-        except (OSError, port.PortError, SessionError) as error:
-            self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
+        """Go back to RUN_BAUD after a transfer; a failure is noted, since the transfer's own outcome matters more.
+
+        Nothing is done once the port is closed.
+        """
+        if self._fd >= 0:
+            try:
+                self._negotiate(RUN_BAUD)
+            except (OSError, port.PortError, SessionError) as error:
+                self.notes.append(f'could not return to {RUN_BAUD} baud: {error}')
 
     def _ver(self) -> dict[str, str]:
         """Ask `ver` and parse what comes back; empty if the unit did not answer as an RT4K does."""
@@ -805,7 +837,8 @@ class Session:
         wire = command.render()
         if command.kind != commands.KIND_ACKED:
             raise ValueError(f'{command.name} is not an acknowledged download')
-        line, ready, data = self._transfer(lambda: self._window(wire, screen=_sized if sized else None))
+        with self.transfer():
+            line, ready, data = self._window(wire, screen=_sized if sized else None)
         if sized and len(data) != _size(ready, 'size'):
             raise SessionError(f'the ready line gave {ready["size"]} bytes and {len(data)} arrived')
         return Reply([line], data, ready)
@@ -842,7 +875,8 @@ class Session:
             raise ValueError(f'{command.name} is not a ranged read')
         if length == 0:
             return Reply([])
-        ready, data = self._transfer(lambda: self._ranged(command, path, offset, length))
+        with self.transfer():
+            ready, data = self._ranged(command, path, offset, length)
         return Reply([], data, ready)
 
     def fetch_ranges(self, command: commands.Command, path: str, ranges: list[tuple[int, int]]) -> Ranged:
@@ -883,7 +917,8 @@ class Session:
         wanted = [(offset, length) for offset, length in ranges if length > 0]
         if not wanted:
             return Ranged([b''] * len(ranges), '')
-        found = self._transfer(lambda: [self._ranged(command, path, offset, length) for offset, length in wanted])
+        with self.transfer():
+            found = [self._ranged(command, path, offset, length) for offset, length in wanted]
         if len({ready['total'] for ready, _ in found}) != 1:
             raise SessionError(
                 f'the unit gave different sizes for {path} in one read: {[ready["total"] for ready, _ in found]}'
@@ -922,18 +957,14 @@ class Session:
             return Reply(_checked(command, self._exchange(wire, until=wording.ends(command), first=first)))
         if command.kind != commands.KIND_LISTING:
             raise ValueError(f'{command.name} is not a text or listing command')
-        return Reply(
-            _listed(
-                self._transfer(
-                    lambda: self._exchange(
-                        wire,
-                        until=lambda text: text.startswith(('ls end', 'ls err', wording.BAD_COMMAND)),
-                        first=_LISTING_FIRST_S,
-                        idle=_LISTING_IDLE_S,
-                    )
-                )
+        with self.transfer():
+            lines = self._exchange(
+                wire,
+                until=lambda text: text.startswith(('ls end', 'ls err', wording.BAD_COMMAND)),
+                first=_LISTING_FIRST_S,
+                idle=_LISTING_IDLE_S,
             )
-        )
+        return Reply(_listed(lines))
 
     def send_ranges(
         self, command: commands.Command, value: Optional[str], ranges: list[tuple[int, int]]
@@ -943,7 +974,7 @@ class Session:
         The unit loses bytes of a long text reply at RUN_BAUD, so a run of such requests is made as `fetch_ranges`
         reads a file: the speed is switched up once and back once, and each request is exchanged and checked exactly
         as `send` does a text command. The first failure ends the stay and passes through, and the line is back at
-        RUN_BAUD either way. Not for use inside another stay.
+        RUN_BAUD either way.
 
         It takes any text row whose wire text holds both the `offset` and the `length` field: today the `vmeas`
         block row and `peek`. An escaped brace (`{{offset}}`) is printed as it stands and is not a field. A row
@@ -980,9 +1011,10 @@ class Session:
                 raise commands.ValidationError(f'the range ends past {commands.MAX_FIELD_NUMBER}: {offset} + {length}')
         replies: list[Reply] = []
         if wires:
-            replies = self._transfer(
-                lambda: [Reply(_checked(command, self._exchange(wire, until=wording.ends(command)))) for wire in wires]
-            )
+            with self.transfer():
+                replies = [
+                    Reply(_checked(command, self._exchange(wire, until=wording.ends(command)))) for wire in wires
+                ]
         return replies
 
     def start(self) -> None:
@@ -1016,6 +1048,20 @@ class Session:
             raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.99.0 or not a version')
         self._negotiate(RUN_BAUD)
 
+    def transfer(self) -> _Stay:
+        """Stay at TRANSFER_BAUD, the speed binary transfers need, for the length of a `with` block.
+
+        A stay may be inside another: the outermost goes to TRANSFER_BAUD on the way in and back to RUN_BAUD on the
+        way out, and an inner one changes nothing. The return happens however the block ends. If it fails, the failure
+        is added to `notes` and the unit stays where it is for the next connect to find; it never replaces what the
+        block raised. A port closed inside the block is left alone.
+
+        Returns:
+            What to use in a `with` statement. Entering it raises SessionError if the unit will not switch to
+            TRANSFER_BAUD; the block is then not run.
+        """
+        return _Stay(self._enter, self._leave)
+
     def wake(self) -> Reply:
         """Send `pwr on`, finding the unit first if it answers `ver`; if it answers at no speed, send it blind.
 
@@ -1039,26 +1085,3 @@ class Session:
             except NoReplyError:
                 raise silent from None
         return self.send(commands.BY_NAME['wake'])
-
-    def _transfer(self, work: Callable[[], _T]) -> _T:
-        """Run work at TRANSFER_BAUD, the speed binary transfers need, and come back to RUN_BAUD after it.
-
-        Not re-entrant: work must not itself call a method that runs at the transfer speed.
-
-        The return happens however work ends. If it fails, the failure is added to `notes` and the unit stays
-        where it is for the next connect to find; it never replaces what work raised or returned.
-
-        Args:
-            work: What to do at the transfer speed.
-
-        Returns:
-            What work returned.
-
-        Raises:
-            SessionError: If the unit will not switch to the transfer speed; work is not called.
-        """
-        self._negotiate(TRANSFER_BAUD)
-        try:
-            return work()
-        finally:
-            self._restore()
