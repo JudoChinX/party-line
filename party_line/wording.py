@@ -1,0 +1,99 @@
+"""What the lines the unit sends say. Pure: no I/O.
+
+The session reads the lines; these say what one means.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Callable
+
+from party_line import commands
+from party_line import rtl1
+
+BAD_COMMAND = 'Bad Command'
+MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
+READY = re.compile(r'(\w+) ready .*')
+REPLY_PREFIXES = ('[COM] ', '[MCU] ')
+
+_ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
+
+
+def clean(raw: bytes) -> str:
+    """One reply line as the parsers see it: no carriage return, no prefix, no trailing spaces.
+
+    Args:
+        raw: The line's bytes, without its line feed.
+
+    Returns:
+        The text, as latin-1.
+    """
+    text = raw.replace(b'\r', b'').decode('latin-1')
+    for prefix in REPLY_PREFIXES:
+        if text.startswith(prefix):
+            text = text[len(prefix) :]
+            break
+    return text.rstrip(' ')
+
+
+def ends(command: commands.Command) -> Callable[[str], bool]:
+    """Which line is the last of a command's reply, when a line can say so.
+
+    Args:
+        command: The row whose reply is read.
+
+    Returns:
+        A test of a line: True for the one that ends the reply.
+    """
+
+    def is_last(text: str) -> bool:
+        return (
+            text.startswith(BAD_COMMAND)
+            or bool(command.expect and text.startswith(command.expect))
+            or MISSING.fullmatch(text) is not None
+        )
+
+    return is_last
+
+
+def is_abort_echo(text: str) -> bool:
+    """Whether a line is the unit's refusal of a late abort frame: `Bad Command: ` and the frame's bytes.
+
+    The unit says it as its answer to the command written after an abort that came when no transfer was running (it
+    took the frame for the start of a command line); the line is cut at the frame's first NUL, and it says nothing
+    about the command that drew it, which was lost with the frame.
+
+    Args:
+        text: A reply line, its prefix stripped.
+
+    Returns:
+        True for that refusal.
+    """
+    return text.startswith(BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
+
+
+def is_ready(text: str) -> bool:
+    """Whether a line is one that settles what a transfer command did: its ready line, or a refusal.
+
+    Args:
+        text: A reply line, its prefix stripped.
+
+    Returns:
+        True for a line that ends the wait.
+    """
+    return READY.fullmatch(text) is not None or MISSING.fullmatch(text) is not None or _ERROR.search(text) is not None
+
+
+def says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
+    """Whether the last of the lines matches the pattern and names this rate.
+
+    Args:
+        lines: The reply lines; there may be none.
+        pattern: What the last line must match, up to any ` --`; its first group is a rate.
+        rate: The rate it must name.
+
+    Returns:
+        True when it does.
+    """
+    found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
+    return found is not None and int(found.group(1)) == rate

@@ -22,6 +22,7 @@ from party_line import commands
 from party_line import firmware
 from party_line import port
 from party_line import rtl1
+from party_line import wording
 
 BAUD_REVERT_S = 5.3
 DONE_S = 1.0
@@ -34,7 +35,6 @@ MAX_REPLY_S = 30.0
 PACING_S = 0.03
 REPLY_FIRST_S = 0.6
 REPLY_IDLE_S = 0.18
-REPLY_PREFIXES = ('[COM] ', '[MCU] ')
 RUN_BAUD = 2000000
 STALL_S = 2.0
 TRANSFER_BAUD = 1000000
@@ -46,22 +46,18 @@ WINDOW_MAX_S = 30.0
 _ABORT_DRAIN_S = 1.5
 # The other line that closes a transfer, for the verbs whose transfer the unit closes under another command's name.
 _ALSO_CLOSING = {'osd2': 'osd done', 'sget': 'get done'}
-_BAD_COMMAND = 'Bad Command'
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DONE = re.compile(r'[a-z]+ done')
 _DRAIN_S = 0.1
-_ERROR = re.compile(r'busy|error|err\b|bad command', re.I)
 _LISTING_FIRST_S = 3.0
 _LISTING_IDLE_S = 2.0
 _MAX_LINE_BYTES = 4096
 _MAX_NONCE = 0xFFFF
-_MISSING = re.compile(r'stat err=\d+ NOSUCH|get err: cannot open .*')
 _NONCE = re.compile(r'0[xX]([0-9a-fA-F]{1,8})')
 _POLL_S = 0.2
-_PREFIXES = tuple(prefix.encode('latin-1') for prefix in REPLY_PREFIXES)
+_PREFIXES = tuple(prefix.encode('latin-1') for prefix in wording.REPLY_PREFIXES)
 _RANGE_FIELDS = frozenset(['length', 'offset'])
 _READ_BYTES = 65536
-_READY = re.compile(r'(\w+) ready .*')
 _READY_S = 2.0
 _RESYNC_S = 0.02
 _SESSION_TIMEOUT_S = 5.0
@@ -180,35 +176,12 @@ def _checked(command: commands.Command, lines: list[str]) -> list[str]:
     """
     if not lines:
         raise NoReplyError(f'no reply to {command.name}')
-    if any(_MISSING.fullmatch(text) for text in lines):
+    if any(wording.MISSING.fullmatch(text) for text in lines):
         raise MissingError(lines[-1])
-    refused = not command.bad_command_ok and any(text.startswith(_BAD_COMMAND) for text in lines)
+    refused = not command.bad_command_ok and any(text.startswith(wording.BAD_COMMAND) for text in lines)
     if refused or (command.expect is not None and not any(text.startswith(command.expect) for text in lines)):
         raise RefusedError(f'the unit refused {command.name}: {lines[-1]}', lines)
     return lines
-
-
-def _clean(raw: bytes) -> str:
-    """One reply line as the parsers see it: no carriage return, no prefix, no trailing spaces."""
-    text = raw.replace(b'\r', b'').decode('latin-1')
-    for prefix in REPLY_PREFIXES:
-        if text.startswith(prefix):
-            text = text[len(prefix) :]
-            break
-    return text.rstrip(' ')
-
-
-def _ends(command: commands.Command) -> Callable[[str], bool]:
-    """Which line is the last of a command's reply, when a line can say so."""
-
-    def ends(text: str) -> bool:
-        return (
-            text.startswith(_BAD_COMMAND)
-            or bool(command.expect and text.startswith(command.expect))
-            or _MISSING.fullmatch(text) is not None
-        )
-
-    return ends
 
 
 def _expecting(position: int, end: Optional[int], want: int) -> Callable[[dict[str, str], bytes], None]:
@@ -226,21 +199,6 @@ def _expecting(position: int, end: Optional[int], want: int) -> Callable[[dict[s
     return check
 
 
-def _is_abort_echo(text: str) -> bool:
-    """Whether a line is the unit's refusal of a late abort frame: `Bad Command: ` and the frame's bytes.
-
-    The unit says it as its answer to the command written after an abort that came when no transfer was running (it
-    took the frame for the start of a command line); the line is cut at the frame's first NUL, and it says nothing
-    about the command that drew it, which was lost with the frame.
-    """
-    return text.startswith(_BAD_COMMAND + ': ' + rtl1.MAGIC.decode('latin-1'))
-
-
-def _is_ready(text: str) -> bool:
-    """Whether a line is one that settles what a transfer command did: its ready line, or a refusal."""
-    return _READY.fullmatch(text) is not None or _MISSING.fullmatch(text) is not None or _ERROR.search(text) is not None
-
-
 def _listed(lines: list[str]) -> list[str]:
     """The lines of a folder listing, once they are known to end in `ls end`.
 
@@ -251,7 +209,7 @@ def _listed(lines: list[str]) -> list[str]:
     """
     if not lines:
         raise NoReplyError('no reply to ls')
-    if any(text.startswith(('ls err', _BAD_COMMAND)) for text in lines):
+    if any(text.startswith(('ls err', wording.BAD_COMMAND)) for text in lines):
         raise RefusedError(f'the unit refused ls: {lines[-1]}', lines)
     if not lines[-1].startswith('ls end'):
         raise SessionError('the listing stopped before `ls end`')
@@ -274,12 +232,6 @@ def _nonce(ready: dict[str, str]) -> int:
 def _now() -> float:
     """The monotonic clock every deadline reads; replaced in tests."""
     return time.monotonic()
-
-
-def _says(lines: list[str], pattern: re.Pattern[str], rate: int) -> bool:
-    """Whether the last of the lines matches the pattern and names this rate."""
-    found = pattern.fullmatch(lines[-1].split(' --')[0]) if lines else None
-    return found is not None and int(found.group(1)) == rate
 
 
 def _size(ready: dict[str, str], key: str) -> int:
@@ -618,7 +570,7 @@ class Session:
             lines = self._exchange(
                 f'baud {rate}', until=lambda text: text.startswith(('baud', 'Bad Command')), strays=True
             )
-            if not _says(lines, _SWITCHING, rate):
+            if not wording.says(lines, _SWITCHING, rate):
                 raise SessionError(f'the unit would not switch to {rate} baud: {lines!r}')
             previous = self.baud
             port.set_baud(self._fd, rate)
@@ -627,7 +579,7 @@ class Session:
             lines = self._exchange(
                 'baud ok', until=lambda text: text.startswith(('baud', 'no baud', 'Bad Command')), strays=True
             )
-            if not _says(lines, _CONFIRMED, rate):
+            if not wording.says(lines, _CONFIRMED, rate):
                 # Unconfirmed, the unit goes back to its old speed on its own once its window has passed.
                 _sleep(BAUD_REVERT_S)
                 port.set_baud(self._fd, previous)
@@ -650,8 +602,8 @@ class Session:
             more = end >= 0
             if more:
                 self._pos = end + 1
-                text = _clean(raw) or None
-                if text is not None and _is_abort_echo(text):
+                text = wording.clean(raw) or None
+                if text is not None and wording.is_abort_echo(text):
                     # The answer to the command that followed a late abort. The unit cuts the frame at its first NUL,
                     # but a line feed in the nonce can cut it earlier: every line after it that is not a reply is
                     # its tail.
@@ -726,13 +678,13 @@ class Session:
             NoReplyError: If it says nothing.
             SessionError: If it says something that is neither.
         """
-        lines = self._exchange(wire, until=_is_ready, first=_READY_S, idle=_READY_S, pace=False, strays=True)
+        lines = self._exchange(wire, until=wording.is_ready, first=_READY_S, idle=_READY_S, pace=False, strays=True)
         last = lines[-1] if lines else ''
         if not lines:
             raise NoReplyError(f'no reply to {wire.split()[0]}')
-        if _MISSING.fullmatch(last):
+        if wording.MISSING.fullmatch(last):
             raise MissingError(last)
-        if _READY.fullmatch(last) is None:
+        if wording.READY.fullmatch(last) is None:
             raise RefusedError(f'the unit refused {wire.split()[0]}: {last}', lines)
         return last, commands.parse_fields([last])
 
@@ -967,7 +919,7 @@ class Session:
         """
         wire = command.render(value, **fields)
         if command.kind == commands.KIND_TEXT:
-            return Reply(_checked(command, self._exchange(wire, until=_ends(command), first=first)))
+            return Reply(_checked(command, self._exchange(wire, until=wording.ends(command), first=first)))
         if command.kind != commands.KIND_LISTING:
             raise ValueError(f'{command.name} is not a text or listing command')
         return Reply(
@@ -975,7 +927,7 @@ class Session:
                 self._transfer(
                     lambda: self._exchange(
                         wire,
-                        until=lambda text: text.startswith(('ls end', 'ls err', _BAD_COMMAND)),
+                        until=lambda text: text.startswith(('ls end', 'ls err', wording.BAD_COMMAND)),
                         first=_LISTING_FIRST_S,
                         idle=_LISTING_IDLE_S,
                     )
@@ -1029,7 +981,7 @@ class Session:
         replies: list[Reply] = []
         if wires:
             replies = self._transfer(
-                lambda: [Reply(_checked(command, self._exchange(wire, until=_ends(command)))) for wire in wires]
+                lambda: [Reply(_checked(command, self._exchange(wire, until=wording.ends(command)))) for wire in wires]
             )
         return replies
 
