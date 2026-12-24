@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-23
+
 ### Added
 
 - `rt4k osd2` reads the unit's second text plane as text, with the unit's `on` and `osk` values, on firmware 1.99.26
