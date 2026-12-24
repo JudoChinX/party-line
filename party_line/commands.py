@@ -56,6 +56,8 @@ SESSION_WORDS = frozenset(['baud'])
 TARGET_FIELD = 'target'
 # The rows `writes` sends without `apply`, as they only read.
 UNGATED: frozenset[str] = frozenset(['fwup-check'])
+# The rows of which no line ends the reply: it is read until the unit goes quiet, so that it can be judged whole.
+WHOLE_REPLY = frozenset(['fwup-go'])
 WOKEN = 'Power On Requested'
 
 Data = dict[str, Any]
@@ -976,6 +978,16 @@ COMMANDS = (
         'Say which firmware is staged.',
         parse_fwup,
         expect='fwup ok',
+        internal=True,
+    ),
+    Command(
+        'fwup-go',
+        'fwup go {}',
+        KIND_TEXT,
+        'Flash the staged firmware.',
+        parse_nothing,
+        'TOKEN',
+        validate_token,
         internal=True,
     ),
 )

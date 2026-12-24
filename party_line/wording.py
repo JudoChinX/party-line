@@ -50,7 +50,8 @@ def ends(command: commands.Command) -> Callable[[str], bool]:
     """Which line is the last of a command's reply, when a line can say so.
 
     No line of a `stat` reply is taken for the last because it says a file is missing: a write judges that reply
-    whole, so it is read until the unit goes quiet.
+    whole, so it is read until the unit goes quiet. No line of the reply to `fwup go` is taken for the last at all,
+    as only a whole reply of one line is a refusal.
 
     Args:
         command: The row whose reply is read.
@@ -60,7 +61,7 @@ def ends(command: commands.Command) -> Callable[[str], bool]:
     """
 
     def is_last(text: str) -> bool:
-        return (
+        return command.name not in commands.WHOLE_REPLY and (
             text.startswith(BAD_COMMAND)
             or bool(command.expect and text.startswith(command.expect))
             or (command.name != 'stat' and MISSING.fullmatch(text) is not None)

@@ -32,8 +32,8 @@ EXIT_CODES = {
     api.VERIFY: 1,
 }
 FWUP_HELP = (
-    "The firmware staged on the unit's card. `fwup check` says which version it is and which the unit runs; it changes "
-    'nothing.'
+    "The firmware staged on the unit's card. `fwup check` says which version it is and which the unit runs, and changes "
+    'nothing. `fwup go` flashes it; without --apply it only says what is staged.'
 )
 MKDIR_HELP = "Make a folder on the unit's card. Without --apply it only says what would be done."
 MODE_HELP = (
@@ -82,9 +82,21 @@ _SAID = {
     'save': ('the live settings are saved as {path}', 'the live settings would be saved as {path}'),
 }
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
+
+
+def _fwup(args: argparse.Namespace) -> api.Result:
+    """Run `fwup check` or `fwup go`; only the text form is told, on stderr, that a flash begins."""
+    if args.action == 'check':
+        result = writes.run_fwup_check(api.LOCK_WAIT_S)
+    else:
+        told = None if args.json else lambda notice: print(f'{PROG}: {notice}', file=sys.stderr)
+        result = writes.run_fwup_go(args.apply, told, api.LOCK_WAIT_S)
+    return result
+
+
 # The commands of `writes`, those that change the card and `fwup`, with the arguments `_add_writes` gives each.
 _WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
-    'fwup': lambda args: writes.run_fwup_check(api.LOCK_WAIT_S),
+    'fwup': _fwup,
     'mkdir': lambda args: writes.run_mkdir(args.path, args.apply, api.LOCK_WAIT_S),
     'mv': lambda args: writes.run_mv(args.source, args.target, args.replace, args.apply, api.LOCK_WAIT_S),
     'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
@@ -106,7 +118,7 @@ def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
         print(result.to_json())
     elif result.error is not None:
         print(f'{PROG}: {result.error["code"]}: {_safe(result.error["message"])}', file=sys.stderr)
-        if result.error['code'] == api.VERIFY:
+        if result.error['code'] == api.VERIFY and result.command != 'fwup go':  # its lines may hold a token
             print(_safe_lines(result.raw), file=sys.stderr)
     elif result.command in ('get', 'sget'):
         sys.stdout.buffer.write(result.content)
@@ -145,6 +157,8 @@ def _add_writes(subparsers: Any) -> None:
     fwup = subparsers.add_parser('fwup', help=FWUP_HELP, description=FWUP_HELP)
     words = fwup.add_subparsers(dest='action', metavar='ACTION', required=True)
     words.add_parser('check', help='say which firmware is staged and which the unit runs')
+    go = words.add_parser('go', help='flash the staged firmware and wait for the unit to come back')
+    go.add_argument('--apply', action='store_true', help='do it; without this, only say what is staged')
 
 
 def _cursor_lines(data: dict[str, Any]) -> list[str]:
@@ -188,10 +202,20 @@ def _finish(args: argparse.Namespace) -> int:
 
 
 def _fwup_lines(result: api.Result) -> list[str]:
-    """What `fwup check` prints: the version the unit runs and the one staged."""
+    """What `fwup` prints: the version the unit runs and the one staged, or what the unit answered on after `fwup go`."""
     data = result.data
-    same = ' (the same version)' if data['running'] == data['staged'] else ''
-    return [f'running {data["running"]}, staged {data["staged"]}{same}']
+    same = data['running'] == data['staged']
+    lines = [f'running {data["running"]}, staged {data["staged"]}{" (the same version)" if same else ""}']
+    if data.get('applied') and same:
+        lines = [
+            f'the unit answers on {data["firmware"]}, which is the one it ran before, so this does not show that a '
+            'flash took place'
+        ]
+    elif data.get('applied'):
+        lines = [f'the unit came back on {data["firmware"]}']
+    elif result.command == 'fwup go':
+        lines.append('Nothing was changed. Add --apply to do it.')
+    return lines
 
 
 def _lines(result: api.Result, extra: bool) -> list[str]:
@@ -199,6 +223,7 @@ def _lines(result: api.Result, extra: bool) -> list[str]:
     own = {
         'dv1': lambda: [result.data['state']],
         'fwup check': lambda: _fwup_lines(result),
+        'fwup go': lambda: _fwup_lines(result),
         'mode': lambda: _mode_lines(result.data),
         'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
         'osd2': lambda: [f'on={result.data["on"]} osk={result.data["osk"]}', *result.data['rows']],

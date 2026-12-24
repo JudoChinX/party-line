@@ -27,6 +27,11 @@ carried since 2026-09-28.
 - `rt4k fwup check` says which firmware is staged on the unit's card and which the unit runs. It changes nothing.
   `writes.fwup_check()` and `writes.run_fwup_check()` do the same from Python. What the unit answers was measured on
   firmware 1.99.26 with a separate probe, and it has not been run on a unit through the package.
+- `rt4k fwup go` flashes the firmware staged on the unit's card, only with `--apply`, and waits up to five minutes for
+  the unit to come back on it. A staged version older than 1.99.0 is not flashed. `writes.fwup_go()` and
+  `writes.run_fwup_go()` do the same from Python, and `session.UnreadableVersionError` tells a firmware version that
+  cannot be read from one that is too old. It has not been run on a unit, and what the unit prints for it is not
+  recorded.
 - `stat` and `get` take a path with spaces inside its names, which firmware 1.99.26 takes whole. A command line over 255
   characters, which the unit would drop without a word, is `invalid_argument`.
 - `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded

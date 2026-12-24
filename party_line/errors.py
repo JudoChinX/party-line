@@ -40,4 +40,17 @@ class RefusedError(SessionError):
 
 
 class UnsupportedError(SessionError):
-    """The unit's firmware is too old to talk to, or did not say what it is."""
+    """The unit's firmware is too old to talk to, or did not say what it is.
+
+    Attributes:
+        version: What the unit gave as its firmware version, where it gave one to a new connection.
+    """
+
+    def __init__(self, message: str, version: str = '') -> None:
+        """Keep the version with the message."""
+        super().__init__(message)
+        self.version = version
+
+
+class UnreadableVersionError(UnsupportedError):
+    """What the unit gave as its firmware version does not read as one, so it is not known to be too old."""

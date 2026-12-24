@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -11,6 +13,7 @@ from party_line import cli
 from party_line import port
 from party_line import rtl1
 from party_line import session
+from party_line import writes
 from tests.fake_rt4k import FakeRT4K
 
 _put_texts = {
@@ -157,3 +160,55 @@ def test_fwup_needs_a_word_and_only_go_takes_apply(rt4k: FakeRT4K, words: list[s
     """A usage error, with nothing sent."""
     assert cli.main(words) == 2
     assert rt4k.written == b''
+
+
+def test_fwup_go_tells_of_the_flash_on_stderr_in_the_text_form_only(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The text form warns before the line goes out; with --json stderr stays empty."""
+    assert cli.main(['fwup', 'go', '--apply']) == 0
+    said = capsys.readouterr()
+    assert said.out == 'the unit came back on 1.99.27\n'
+    assert said.err == "rt4k: flashing 1.99.21 to 1.99.27: do not cut the unit's power\n"
+    rt4k.faults.writes.staged = '1.99.28'
+    assert cli.main(['--json', 'fwup', 'go', '--apply']) == 0
+    assert capsys.readouterr().err == ''
+
+
+@pytest.mark.usefixtures('rt4k')
+def test_ctrl_c_while_waiting_for_the_unit_frees_the_port(
+    monkeypatch: pytest.MonkeyPatch, clock: SimpleNamespace
+) -> None:
+    """Exit 130, the lock free and no descriptor left open."""
+
+    def interrupted(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(writes, '_sleep', interrupted)
+    before = len(os.listdir('/proc/self/fd'))
+    assert cli.main(['fwup', 'go', '--apply']) == 130
+    clock.settle()
+    assert port.lock_holder() is None
+    assert len(os.listdir('/proc/self/fd')) == before
+
+
+@pytest.mark.usefixtures('rt4k')
+def test_ctrl_c_right_after_fwup_go_sends_nothing_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No speed change goes to a unit that may be flashing."""
+    sent: list[bytes] = []
+    read, write = getattr(session.Session, '_read'), getattr(session.Session, '_write')
+
+    def noted(link: session.Session, data: bytes) -> None:
+        sent.append(data)
+        write(link, data)
+
+    def interrupted(link: session.Session, timeout: float) -> bytes:
+        if sent and sent[-1].startswith(b'fwup go'):
+            raise KeyboardInterrupt
+        return read(link, timeout)
+
+    monkeypatch.setattr(session.Session, '_write', noted)
+    monkeypatch.setattr(session.Session, '_read', interrupted)
+    assert cli.main(['fwup', 'go', '--apply']) == 130
+    assert sent[-1].startswith(b'fwup go')
+    assert port.lock_holder() is None

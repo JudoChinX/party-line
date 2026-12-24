@@ -63,6 +63,7 @@ _render_cases = {
     'card_rm': {'name': 'card-rm', 'value': '/rt4kup.bin', 'expected': 'rm /rt4kup.bin'},
     'card_mkdir': {'name': 'card-mkdir', 'value': '/profile/My Profiles', 'expected': 'mkdir /profile/My Profiles'},
     'prof_save': {'name': 'prof-save', 'value': 'DV1/My SNES.rt4', 'expected': 'prof save DV1/My SNES.rt4'},
+    'fwup_go': {'name': 'fwup-go', 'value': '1a2b3c4d', 'expected': 'fwup go 1a2b3c4d'},
     'vmeas_info': {'name': 'vmeas-info', 'value': '2', 'expected': 'vmeas -s 2'},
     'vmeas_chunk': {
         'name': 'vmeas-chunk',
@@ -687,6 +688,7 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'card-mkdir',
         'prof-save',
         'fwup-check',
+        'fwup-go',
     }
 
 

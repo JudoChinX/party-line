@@ -1,7 +1,7 @@
 """The commands that change the unit's card, and those about the firmware staged on it.
 
 Each write reads first, keeps a copy of the file it would replace or remove, and sends nothing that changes the card
-without `apply`.
+without `apply`. Nor is the unit flashed without it.
 """
 
 from __future__ import annotations
@@ -16,10 +16,18 @@ from typing import Optional
 
 from party_line import api
 from party_line import commands
+from party_line import firmware
 from party_line import port
 from party_line import session
 from party_line import wording
 
+# The wait after `fwup go`, in seconds: from the end of the wait for its reply to the first look for the unit; from
+# the sending, how long it may still answer with the version it ran before (it was back 41 s after the last flash made
+# with another client); between two looks; and from the sending, in all.
+FLASH_FIRST_S = 10.0
+FLASH_OLD_S = 60.0
+FLASH_POLL_S = 5.0
+FLASH_WAIT_S = 300.0
 # How long `fwup` lines wait for the unit's first line: `fwup check` took 3.2 s. It is under `session.MAX_REPLY_S`, so
 # that silence is `no_reply` and not a reply that never ended.
 FWUP_FIRST_S = 29.0
@@ -35,6 +43,35 @@ _MAX_RUN_FOLDERS = 99
 _NOSUCH = re.compile(r'stat err=\d+ NOSUCH')
 # A path of these alone can be pasted into a shell as it stands.
 _SHELL_SAFE = re.compile(r'[A-Za-z0-9_./-]+')
+# What a message says when whether the unit was flashed is not known. Cutting the power comes last.
+_UNKNOWN_FLASH = (
+    'the unit may still be working, so give it a few minutes with its power on and then ask rt4k ver; a blinking red '
+    'LED means that the install failed, and then: unplug the power, hold the blue reset button and plug it in again'
+)
+
+
+class _OtherVersion(session.SessionError):
+    """After a flash the unit answers on a version that is not the staged one."""
+
+
+def _answering() -> str:
+    """The firmware of a unit that can be found now, on a session of its own that is closed again; empty for none.
+
+    Raises:
+        session.UnsupportedError: If it gave a version that is older than the package talks to.
+    """
+    version = ''
+    try:
+        link, _ = session.connect()
+        version = link.firmware
+        link.close()
+    except session.UnreadableVersionError:
+        pass
+    except session.UnsupportedError:
+        raise
+    except (port.PortError, session.SessionError, OSError):
+        pass
+    return version
 
 
 def _asked(link: session.Session, path: str) -> list[str]:
@@ -44,6 +81,44 @@ def _asked(link: session.Session, path: str) -> list[str]:
     except session.MissingError as error:
         lines = error.lines
     return lines
+
+
+def _came_back(data: commands.Data, sent: float) -> None:
+    """Look for the unit after `fwup go` until it answers on the staged version, and put what it answers in the data.
+
+    A unit that has not restarted yet answers with the version it ran before, so that one counts as no answer for
+    FLASH_OLD_S after the sending. When the staged version is that one too, the first answer is taken, and it does not
+    show that the unit has restarted.
+
+    Args:
+        data: The result's data, with `running` and `staged`.
+        sent: When `fwup go` was sent.
+
+    Raises:
+        session.NoReplyError: If it has not answered FLASH_WAIT_S after the sending.
+        session.UnsupportedError: If it answers with a version older than the package talks to.
+        _OtherVersion: If it answers with another version than the staged one.
+    """
+    version = ''
+    _sleep(FLASH_FIRST_S)
+    while not version:
+        try:
+            version = _answering()
+        except session.UnsupportedError as error:
+            data['firmware'] = error.version
+            raise
+        if version == data['running'] != data['staged'] and _now() - sent < FLASH_OLD_S:
+            version = ''
+        if not version:
+            if _now() - sent >= FLASH_WAIT_S:
+                raise session.NoReplyError(f'the unit did not answer within {FLASH_WAIT_S:g} s of fwup go')
+            _sleep(FLASH_POLL_S)
+    data['firmware'] = version
+    if version != data['staged']:
+        raise _OtherVersion(
+            f'the unit answers on {version}, not on the staged {data["staged"]} (it ran {data["running"]})'
+        )
+    data['applied'] = True
 
 
 def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: Callable[[], list[str]]) -> api.Result:
@@ -56,6 +131,8 @@ def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: C
         result = api.Result(name, True, data, work())
     except _FAILURES as error:
         result = api.failure(name, error)
+        if isinstance(error, _OtherVersion):
+            result.error = {'code': api.VERIFY, 'message': ''}
         message = str(error)
         if data.get('applied', False) is None:
             message += f'; whether it was done is not known: {settles()}'
@@ -88,6 +165,38 @@ def _content(source: str) -> bytes:
     if len(content) > session.MAX_FILE:
         raise commands.ValidationError(too_big)
     return content
+
+
+def _flash(link: session.Session, apply: bool, token: str, data: commands.Data, said: list[str]) -> None:
+    """Send `fwup go` through the gate, at the transfer speed, and leave the port to a unit that may be flashing.
+
+    What the unit prints for it is not recorded. The one reply that is taken for a refusal is a whole reply of one
+    `Bad Command...` line. After every other end, silence, a lost port and Ctrl-C included, the line counts as sent:
+    the session is closed inside the stay, so that no speed change follows it on this session. What was read of the
+    reply goes into `said` however it ended.
+
+    Raises:
+        session.RefusedError: If the unit refuses the line.
+        session.SessionError: If it will not switch speed, in which case nothing was sent.
+    """
+    with link.transfer():
+        data['applied'] = None
+        try:
+            _send(link, apply, 'fwup-go', token, first=FWUP_FIRST_S)
+        except session.RefusedError as error:
+            if len(error.lines) == 1 and error.lines[0].startswith(wording.BAD_COMMAND):
+                data['applied'] = False
+                # The unit echoes the line it refuses, token and all, so its words are left to `raw`.
+                raise session.RefusedError('the unit refused fwup go: Bad Command', []) from None
+        except (OSError, session.SessionError):
+            pass
+        finally:
+            said.extend(link.heard)
+            if data['applied'] is not False:
+                try:
+                    link.close()
+                except OSError:
+                    pass  # the descriptor is released, and the unit must still be waited for
 
 
 def _keep(link: session.Session, path: str, size: str) -> str:
@@ -156,6 +265,11 @@ def _need_folder(link: session.Session, path: str) -> None:
 def _nothing(lines: list[str]) -> bool:
     """Whether a whole reply to `stat` is the one line that says nothing is there."""
     return len(lines) == 1 and _NOSUCH.fullmatch(lines[0]) is not None
+
+
+def _now() -> float:
+    """The monotonic clock the wait for a flashed unit reads; replaced in tests."""
+    return time.monotonic()
 
 
 def _pasteable(path: str) -> str:
@@ -263,6 +377,11 @@ def _size(path: str, size: str) -> int:
     return int(size)
 
 
+def _sleep(seconds: float) -> None:
+    """Wait; replaced in tests."""
+    time.sleep(seconds)
+
+
 def _staged(link: session.Session, data: commands.Data, said: list[str]) -> str:
     """Ask which firmware is staged: put its version in the data and the unit's lines in `said`, and give the token.
 
@@ -351,6 +470,47 @@ def fwup_check(link: session.Session) -> api.Result:
 
     result = _carried('fwup check', data, lambda: '', work)
     result.raw = result.raw or said
+    return result
+
+
+def fwup_go(link: session.Session, apply: bool, told: Optional[Callable[[str], None]] = None) -> api.Result:
+    """Flash the staged firmware, on an open session, and wait for the unit to come back.
+
+    A staged version older than `rt4k` talks to is refused, with or without `apply`. The session is closed once
+    `fwup go` has gone, unless the unit refused it; the caller holds the port's lock until this returns.
+
+    Args:
+        link: The open session.
+        apply: Whether to do it; without it the unit is only asked what is staged.
+        told: Given one notice, that the unit is being flashed, before `fwup go` is sent.
+
+    Returns:
+        A Result whose data has `applied` (True when the unit answers on the staged version after `fwup go`, None when
+        that is not known), `running` (the version before), `staged` and `firmware` (the version after, or None). When
+        the staged version is the one it ran before, an answer on it does not show that a flash took place.
+    """
+    data: commands.Data = {'applied': False, 'running': link.firmware, 'staged': None, 'firmware': None}
+    said: list[str] = []
+
+    def work() -> list[str]:
+        token = _staged(link, data, said)
+        if not firmware.supports_reads(data['staged']):
+            raise session.RefusedError(
+                f'the staged firmware {data["staged"]} is older than 1.99.0, which rt4k does not talk to, so it is '
+                'not flashed',
+                [],
+            )
+        if apply:
+            if told is not None:
+                told(f"flashing {data['running']} to {data['staged']}: do not cut the unit's power")
+            sent = _now()
+            _flash(link, apply, token, data, said)
+            _came_back(data, sent)
+        return said
+
+    result = _carried('fwup go', data, lambda: _UNKNOWN_FLASH, work)
+    if not result.ok:
+        result.raw = [*said, *result.raw]
     return result
 
 
@@ -527,6 +687,22 @@ def run_fwup_check(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
         The Result of `fwup_check`.
     """
     return api.with_session('fwup check', wait_s, fwup_check)
+
+
+def run_fwup_go(
+    apply: bool, told: Optional[Callable[[str], None]] = None, wait_s: float = api.LOCK_WAIT_S
+) -> api.Result:
+    """Flash the staged firmware: take the lock, find the unit, and do as `fwup_go` does, the lock held throughout.
+
+    Args:
+        apply: Whether to do it.
+        told: Given one notice before `fwup go` is sent.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `fwup_go`.
+    """
+    return api.with_session('fwup go', wait_s, lambda link: fwup_go(link, apply, told))
 
 
 def run_mkdir(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:

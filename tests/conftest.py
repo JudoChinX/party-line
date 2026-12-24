@@ -72,6 +72,8 @@ def _clock(
 
     monkeypatch.setattr(shot, '_now', lambda: now[0])
     monkeypatch.setattr(shot, '_sleep', wait)
+    monkeypatch.setattr(writes, '_now', lambda: now[0])
+    monkeypatch.setattr(writes, '_sleep', wait)
     if 'rt4k' not in request.fixturenames:
         return SimpleNamespace(now=now, settle=lambda: None)
     unit: FakeRT4K = request.getfixturevalue('rt4k')

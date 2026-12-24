@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -185,6 +186,7 @@ _also_driven = [
     ['set', 'get', '--all'],
     ['osd', '--cursor'],
     ['vmeas', '--source', '3'],
+    ['fwup', 'go'],
 ]
 
 
@@ -395,7 +397,16 @@ def test_only_the_shot_module_sends_the_screenshot_delete() -> None:
     assert named == {'shot.py'}
 
 
-WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir', 'prof-save', 'fwup-check'])
+WRITE_ROWS = frozenset([
+    'card-put',
+    'card-mv',
+    'card-mv-force',
+    'card-rm',
+    'card-mkdir',
+    'prof-save',
+    'fwup-check',
+    'fwup-go',
+])
 GATE_MODULE = 'writes.py'
 ROW_MODULES = frozenset(['commands.py', GATE_MODULE])
 
@@ -538,6 +549,13 @@ _writes = {
         'flags': ['--replace'],
         'refused': None,
     },
+    'fwup go': {
+        'args': ['fwup', 'go'],
+        'target': '/rt4kup.bin',
+        'wire': 'fwup go ',
+        'flags': [],
+        'refused': None,
+    },
 }
 # The writes that need a flag to replace a file, and the writes that destroy one and so must keep it first.
 _replacing = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name', 'save')}
@@ -643,3 +661,27 @@ def test_all_python_in_the_repository_is_the_package_its_tests_or_the_launcher()
     }
     assert found == {'party_line', 'tests', 'mister'}
     assert [path.name for path in (root / 'mister').rglob('*.py')] == ['rt4k.py']
+
+
+@pytest.mark.parametrize('apply', [[], ['--apply']], ids=['dry', 'applied'])
+def test_a_version_below_the_floor_is_never_flashed(rt4k: FakeRT4K, apply: list[str]) -> None:
+    """Guarantee 2: a unit flashed below the floor would be out of `rt4k`'s reach."""
+    rt4k.faults.writes.staged = '1.98.0'
+    assert cli.main(['fwup', 'go', *apply]) == cli.EXIT_CODES['refused']
+    assert not [line for line in rt4k.lines if line.startswith('fwup go')]
+    result = writes.run_fwup_go(bool(apply))
+    assert result.error == {
+        'code': 'refused',
+        'message': 'the staged firmware 1.98.0 is older than 1.99.0, which rt4k does not talk to, so it is not flashed',
+    }
+    assert result.data['applied'] is False and result.data['staged'] == '1.98.0'
+    assert not [line for line in rt4k.lines if line.startswith('fwup go')]
+
+
+def test_a_flash_is_waited_for_no_longer_than_its_limit(rt4k: FakeRT4K, clock: SimpleNamespace) -> None:
+    """Guarantee 5: a unit that never comes back is given up on five minutes after `fwup go`."""
+    rt4k.faults.writes.never_back = True
+    started = clock.now[0]
+    assert cli.main(['fwup', 'go', '--apply']) == cli.EXIT_CODES['no_reply']
+    assert writes.FLASH_WAIT_S == 300.0
+    assert writes.FLASH_WAIT_S <= clock.now[0] - started < writes.FLASH_WAIT_S + 20

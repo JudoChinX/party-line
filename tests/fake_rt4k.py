@@ -162,6 +162,8 @@ class Writes:
         unplug: When true the unit is unplugged at the first data frame. `Faults.eio` would do it at the reply to
             `baud`, before there is an upload.
         staged: The version `fwup check` says is staged.
+        never_back: When true the unit does not come back from `fwup go`.
+        returns: The version it comes back on; None for the staged one.
     """
 
     silent_after_ready: bool = False
@@ -171,6 +173,8 @@ class Writes:
     done_says: Optional[str] = None
     unplug: bool = False
     staged: str = '1.99.27'
+    never_back: bool = False
+    returns: Optional[str] = None
 
 
 @dataclass
@@ -243,6 +247,7 @@ class _Link:
     snaps: int = 0
     put: Optional[_Put] = None
     token: str = ''
+    node: tuple[str, str] = ('', '')
 
 
 @dataclass
@@ -267,6 +272,14 @@ def _capture(stem: str, skip: int) -> list[str]:
     if lines[-1] == '':
         lines.pop()
     return lines[skip:]
+
+
+def _open_pty() -> tuple[int, int]:
+    """A new pty pair as the unit's port: the master end does not block and the slave is raw."""
+    master, slave = os.openpty()
+    os.set_blocking(master, False)
+    tty.setraw(slave)
+    return master, slave
 
 
 def _window_frames(data: bytes) -> list[rtl1.Frame]:
@@ -351,9 +364,7 @@ class FakeRT4K:
         self.written = b''
         self.lines: list[str] = []
         self.frames: list[rtl1.Frame] = []
-        self._master, self._slave = os.openpty()
-        os.set_blocking(self._master, False)
-        tty.setraw(self._slave)
+        self._master, self._slave = _open_pty()
         self._buffer = b''
         self._link = _Link()
         self._stop = threading.Event()
@@ -626,6 +637,10 @@ class FakeRT4K:
         """What the unit sends for a line."""
         if line == 'baud ok' or _BAUD.fullmatch(line):
             lines = self._baud(line)
+        elif self._link.token and line == f'fwup go {self._link.token}':
+            # What the unit prints for `fwup go` is not recorded. Invented: it says nothing and restarts.
+            self._restart()
+            lines = []
         elif self._snapping(line):
             lines = self._snap(line)
         elif line == 'ver':
@@ -640,7 +655,32 @@ class FakeRT4K:
                 or self._fwup(line)
                 or [f'{PREFIX}Bad Command: {line}']
             )
-        return ('\n'.join(lines) + '\n').encode('latin-1')
+        return ('\n'.join(lines) + '\n').encode('latin-1') if lines else b''
+
+    def _restart(self) -> None:
+        """Restart after `fwup go`: the port goes away and, unless never_back, a new one appears under the same names.
+
+        The new pair is in place before the old one is closed, so a client that sees the port go finds the new one.
+        """
+        writes = self.faults.writes
+        if writes.never_back:
+            self._unplug()
+            return
+        old = (self._master, self._slave)
+        self._master, self._slave = _open_pty()
+        self.firmware = writes.returns or writes.staged
+        self.rate = 2000000
+        self._buffer = b''
+        self._link = _Link(busy=True, node=self._link.node)
+        dev, sys_tty = self._link.node
+        node = os.ttyname(self._slave)
+        number = os.stat(node).st_rdev
+        (Path(sys_tty) / 'ttyUSB0' / 'dev').write_text(f'{os.major(number)}:{os.minor(number)}\n')
+        new = Path(dev) / 'rt4k-serial.new'
+        new.symlink_to(node)
+        os.replace(new, Path(dev) / 'rt4k-serial')
+        for descriptor in old:
+            os.close(descriptor)
 
     def _save(self, name: str) -> str:
         """Write a profile of the size one had on 1.99.26, over a file of that name, if its folder is there."""
@@ -836,6 +876,7 @@ class FakeRT4K:
         (entry / 'dev').write_text(f'{os.major(number)}:{os.minor(number)}\n')
         (entry / 'device').symlink_to(device)
         (Path(dev) / 'rt4k-serial').symlink_to(node)
+        self._link.node = (dev, sys_tty)
 
     def start(self) -> None:
         """Start answering."""
