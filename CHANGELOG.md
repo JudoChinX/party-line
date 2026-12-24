@@ -19,6 +19,10 @@ carried since 2026-09-28.
 - `rt4k osd` gives the row the menu's cursor is on as `cursor`, a number or `null`, and `rt4k osd --cursor` marks that
   row in the text output. It is the first row whose first colour byte is `0x40`, a byte read on firmware 1.75.0 and
   1.99.26; it has not been run on a unit through the package.
+- `rt4k shot ... -o FILE --sdr` also saves a copy of an HDR capture for ordinary screens, in a second file named after
+  `FILE` (`picture-sdr.png`), and `shot.take()` takes `sdr=True`. The copy is for looking at, not for measuring. The
+  result's `data` gains `sdr`, the copy's name or `null`, with or without the flag. A capture that is not HDR gets no
+  copy. It has not been run on a unit, so its time and memory on the MiSTer are not known.
 
 ## [0.4.0] - 2026-12-17
 

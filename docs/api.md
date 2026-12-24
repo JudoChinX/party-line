@@ -74,10 +74,10 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 |---|---|---|
 | `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
 | `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent, with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
-| `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. |
+| `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
 | `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
@@ -111,7 +111,7 @@ it.
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
 | `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
 | `set get`, `set` | `settings`: an object from each setting's name to its value as text, or null if the unit's bytes could not be shown. For `set` it is what was read back after the write. `set get --all` is `set get` of every setting, in the order of `set list`, and its `command` is `set get`. It takes at least 12.6 s (calculated from the package's waits, not timed on a unit) with the port held, so the optional watcher (`rt4k watch`) cannot load a profile meanwhile: a core in its map that is started during the read keeps the old profile until the next core change. The values are read one after another, so they are not a snapshot, and a profile the unit loads itself (DV1) during the read can leave values of two profiles in one result. A `set get` that fails, with `--all` or not, holds no settings. |
-| `shot` | `path`: where the capture is on the card; `width`, `height`: numbers; `saved`: the file written with `-o`, or null; `removed`: a boolean, true once `--rm` deleted the capture. |
+| `shot` | `path`: where the capture is on the card; `width`, `height`: numbers; `saved`: the file written with `-o`, or null; `sdr`: the viewing copy written with `--sdr`, or null (without `--sdr`, for a capture that is not HDR, or when the copy failed); `removed`: a boolean, true once `--rm` deleted the capture. A `--rm` the unit refused keeps its code, and the copy is still made; if the copy failed too, the message names both. |
 | `watch` | No result: it prints nothing. What it did is in its log, `/tmp/party-line/watch.log`. |
 
 ## Text output
@@ -124,7 +124,8 @@ way, `vmeas` its header line and, when it was decoded, the timing as `key=value`
 to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
 (`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name) and, when the screen shows one,
 `shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the
-capture's path, `-> file` if it was saved and `(removed from the card)` if it was removed. An error is one line on
+capture's path, `-> file` if it was saved, `, SDR copy <file>` if `--sdr` made one and `(removed from the card)` if it
+was removed, and with `--sdr` `(not HDR, no SDR copy)` at the end for a capture that is not HDR. An error is one line on
 stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an
 error. In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`,
 so a misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written
@@ -246,7 +247,7 @@ $ rt4k --json set advanced.crt_effects.bezel.zoom -5
 
 ```
 $ rt4k --json shot output
-{"schema": 1, "command": "shot", "ok": true, "data": {"path": "/screenshots/snap 0.png", "width": 8, "height": 6, "saved": null, "removed": false}, "raw": ["/screenshots/snap 0.png"], "error": null}
+{"schema": 1, "command": "shot", "ok": true, "data": {"path": "/screenshots/snap 0.png", "width": 8, "height": 6, "saved": null, "sdr": null, "removed": false}, "raw": ["/screenshots/snap 0.png"], "error": null}
 ```
 
 ```
@@ -374,7 +375,7 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 | `settings.read(names, wait_s=90.0)` | `set get`. |
 | `settings.read_all(wait_s=90.0)` | `set get --all`. |
 | `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |
-| `shot.take(source, out, rows, step, remove, wait_s=90.0)` | `shot`: `source` is `'input'` or `'output'`; `out` a file or `None`. |
+| `shot.take(source, out, rows, step, remove, wait_s=90.0, sdr=False)` | `shot`: `source` is `'input'` or `'output'`; `out` a file or `None`; `sdr` also saves the viewing copy, and needs a file. |
 | `shot.get(path, rows, step, wait_s=90.0)` | `get` of a screenshot, whole, as a band of rows or scaled down. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 

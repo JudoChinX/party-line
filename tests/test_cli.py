@@ -943,6 +943,7 @@ _shot_refusals = {
     'a_missing_folder': ['shot', 'output', '-o', 'NO/out.png'],
     'rows_that_are_not_numbers': ['shot', 'output', '-o', 'OUT', '--rows', 'x'],
     'a_step_over_the_limit': ['shot', 'output', '-o', 'OUT', '--step', '99'],
+    'a_copy_without_a_file': ['shot', 'output', '--sdr'],
 }
 
 
@@ -978,6 +979,32 @@ def test_shot_rm_saves_the_picture_and_removes_the_capture(
     assert cli.main(['shot', 'input', '-o', str(target), '--rm']) == 0
     assert capsys.readouterr().out == f'/screenshots/snap 0.png -> {target} (removed from the card)\n'
     assert target.exists() and rt4k.files == {}
+
+
+@pytest.mark.parametrize('rm', [True, False], ids=['removed', 'kept'])
+def test_shot_sdr_says_where_the_copy_is(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], rm: bool
+) -> None:
+    """The copy is named after the picture, before what became of the capture."""
+    rt4k.faults.snap.hdr = True
+    target = folder / 'in.png'
+    assert cli.main(['shot', 'input', '-o', str(target), '--sdr', *(['--rm'] if rm else [])]) == 0
+    removed = ' (removed from the card)' if rm else ''
+    line = f'/screenshots/snap 0.png -> {target}, SDR copy {folder / "in-sdr.png"}{removed}\n'
+    assert capsys.readouterr().out == line
+
+
+@pytest.mark.parametrize('rm', [True, False], ids=['removed', 'kept'])
+def test_shot_sdr_of_a_capture_that_is_not_hdr_says_so(
+    rt4k: FakeRT4K, folder: Path, capsys: pytest.CaptureFixture[str], rm: bool
+) -> None:
+    """No copy, exit 0, and the line ends by saying why."""
+    assert rt4k.running
+    target = folder / 'in.png'
+    assert cli.main(['shot', 'input', '-o', str(target), '--sdr', *(['--rm'] if rm else [])]) == 0
+    removed = ' (removed from the card)' if rm else ''
+    assert capsys.readouterr().out == f'/screenshots/snap 0.png -> {target}{removed} (not HDR, no SDR copy)\n'
+    assert os.listdir(folder) == ['in.png']
 
 
 def test_shot_rm_without_a_file_is_exit_2_and_sends_nothing(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:

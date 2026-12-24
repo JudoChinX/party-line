@@ -53,6 +53,7 @@ class _Keep:
     rows: Rows
     step: int
     remove: bool
+    sdr: bool = False
 
 
 @dataclass(frozen=True)
@@ -210,22 +211,27 @@ def _expanded(data: memoryview, width: int, height: int) -> bytes:
 def _finished(link: session.Session, path: str, taken: commands.Data, keep: _Keep) -> api.Result:
     """Wait for the capture, keep the picture if there is a file for it, and then remove the capture if asked.
 
-    The `rm` is sent only once the picture is fetched and written, and only for the capture this run took.
+    The `rm` is sent only once the picture is fetched and written, and only for the capture this run took. When a
+    viewing copy is wanted, the picture's bytes go back in the Result's `content`, for `_viewed` once the port is
+    given back.
     """
     status = _waited(link)
     if status['lost']:
         raise session.SessionError(f'the unit lost {status["lost"]} rows of the capture')
+    picture = b''
     if keep.out is not None:
-        api.save(keep.out, fetch_picture(link, path, keep.rows, keep.step))
+        picture = fetch_picture(link, path, keep.rows, keep.step)
+        api.save(keep.out, picture)
     failed = _removed(link, path, keep.out) if keep.remove else None
     data = {
         'path': path,
         'width': taken['width'],
         'height': taken['height'],
         'saved': keep.out,
+        'sdr': None,
         'removed': keep.remove and failed is None,
     }
-    result = api.Result(_NAME, failed is None, data, [path])
+    result = api.Result(_NAME, failed is None, data, [path], content=picture if keep.sdr else b'')
     if failed is not None:
         said = api.failure(_NAME, failed)
         message = f'the picture is saved in {keep.out}, but the capture was not removed: {failed}'
@@ -376,6 +382,33 @@ def _unsupported(link: session.Session) -> api.Result:
     """The Result for a unit whose firmware has no `snap`."""
     message = f'firmware {link.firmware!r} cannot take a screenshot; 1.99.9 or later can'
     return api.Result(_NAME, False, error={'code': api.UNSUPPORTED, 'message': message})
+
+
+def _viewed(result: api.Result, out: str) -> api.Result:
+    """Make and save the viewing copy of the picture saved in `out`, whose bytes are the Result's `content`.
+
+    The content is emptied. A picture that is not HDR gets no copy, and `data['sdr']` stays None. A copy that cannot
+    be made (`protocol`) or written (`io`) fails the Result; one that had failed already keeps its code, and its
+    message names both failures.
+    """
+    picture, result.content = result.content, b''
+    copy = sdr_name(out)
+    try:
+        made = to_sdr(picture)
+        if made is not None:
+            api.save(copy, made)
+            result.data['sdr'] = copy
+    except (ValueError, zlib.error, OSError) as error:
+        result.ok = False
+        if result.error is None:
+            code = api.IO if isinstance(error, OSError) else api.PROTOCOL
+            result.error = {
+                'code': code,
+                'message': f'the picture is saved in {out}, but there is no SDR copy: {error}',
+            }
+        else:
+            result.error['message'] += f'; and there is no SDR copy: {error}'
+    return result
 
 
 def _waited(link: session.Session) -> commands.Data:
@@ -601,15 +634,23 @@ def sdr_name(path: str) -> str:
 
 
 def take(
-    source: str, out: Optional[str], rows: Rows, step: int, remove: bool, wait_s: float = api.LOCK_WAIT_S
+    source: str,
+    out: Optional[str],
+    rows: Rows,
+    step: int,
+    remove: bool,
+    wait_s: float = api.LOCK_WAIT_S,
+    sdr: bool = False,
 ) -> api.Result:
     """Have the unit capture its input or output picture, wait for it, and optionally fetch it.
 
     The unit writes its own capture to the card, and `remove` deletes that same file; nothing else on the card is
-    touched. Before the port is opened the source, the file
-    to write and the rows and step are checked. Then, in one conversation: the firmware must be 1.99.9 or later,
-    the unit must be idle, `snap 1` or `snap 2` starts the capture and `snap` is polled every SNAP_POLL_S, for at
-    most SNAP_MAX_S, until it is idle. With `out`, the picture is fetched as `fetch_picture` does and saved there.
+    touched. Before the port is opened the source, the file or files to write and the rows and step are checked. Then,
+    in one conversation: the firmware must be 1.99.9 or later, the unit must be idle, `snap 1` or `snap 2` starts the
+    capture and `snap` is polled every SNAP_POLL_S, for at most SNAP_MAX_S, until it is idle. With `out`, the picture is
+    fetched as `fetch_picture` does and saved there. With `sdr`, the port is then given back, and a copy of an HDR
+    picture for ordinary screens is made as `to_sdr` does and saved as `sdr_name(out)` says; a picture that is not HDR
+    gets none, and an older file of that name stays.
 
     Args:
         source: 'input' or 'output'.
@@ -620,27 +661,33 @@ def take(
             took is ever removed, and only after the picture was fetched and written; a failure before that
             leaves it on the card and sends no `rm`.
         wait_s: How long to wait for another tool to finish with the port.
+        sdr: Also save a viewing copy of an HDR picture, for looking at, not for measuring; needs `out`.
 
     Returns:
         A Result named `shot` whose `data` has `path` (on the card), `width` and `height` (of the capture there),
-        `saved` (the file, or None) and `removed`. A capture that was saved but not removed is a failure that
-        says so, with the code of what the unit said to `rm`. A unit that is already capturing is `refused`, a firmware that
-        is too old `unsupported`, and a capture that loses rows, never ends, or whose answers cannot be read is
-        `protocol`; a failure after the capture was made says where it is on the card.
+        `saved` (the file, or None), `sdr` (the viewing copy, or None) and `removed`. A copy that cannot be made is
+        `protocol` and one that cannot be written `io`; both say the picture is saved. A capture that was saved but not
+        removed is a failure that says so, with the code of what the unit said to `rm`. A unit that is already capturing
+        is `refused`, a firmware that is too old `unsupported`, and a capture that loses rows, never ends, or whose
+        answers cannot be read is `protocol`; a failure after the capture was made says where it is on the card.
     """
     try:
         slot = _SLOTS.get(source)
         if slot is None:
             raise commands.ValidationError(f'capture the input or the output, not {source!r}')
-        if out is None and (rows is not None or step != 1 or remove):
-            raise commands.ValidationError('--rows, --step and --rm need -o FILE')
+        if out is None and (rows is not None or step != 1 or remove or sdr):
+            raise commands.ValidationError('--rows, --step, --rm and --sdr need -o FILE')
         if out is not None:
             api.check_output(out)
+            if sdr:
+                api.check_output(sdr_name(out))
         _checked_range(rows, step)
     except commands.ValidationError as error:
         return api.failure(_NAME, error)
 
-    return api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, _Keep(out, rows, step, remove)))
+    keep = _Keep(out, rows, step, remove, sdr)
+    result = api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, keep))
+    return _viewed(result, out) if out is not None and result.content else result
 
 
 def to_sdr(png: bytes) -> Optional[bytes]:

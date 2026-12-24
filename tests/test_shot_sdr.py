@@ -1,16 +1,24 @@
-"""Tests for the viewing copy of an HDR capture: the pure functions that make it."""
+"""Tests for the viewing copy of an HDR capture: making it, and `shot.take` saving it."""
 
 from __future__ import annotations
 
 import struct
 import tracemalloc
 import zlib
+from pathlib import Path
+from typing import Any
+from typing import Optional
 
 import pytest
 
+from party_line import api
+from party_line import cli
+from party_line import port
 from party_line import shot
 from tests import pngs
+from tests.fake_rt4k import FakeRT4K
 
+CARD = '/screenshots/snap 0.png'
 CODES = (0, 64, 96, 128, 200)
 VIEWED = (0, 13, 37, 75, 255)
 
@@ -134,3 +142,165 @@ def test_a_picture_of_many_data_chunks_is_refused_without_keeping_them() -> None
     finally:
         tracemalloc.stop()
     assert peak < len(picture) // 10
+
+
+def _damaged_hdr() -> bytes:
+    """A picture marked as HDR whose data does not expand."""
+    return _picture(8, 6, b'\x78\x9c\xff\xff\xff')
+
+
+def _full_for_the_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Make the write of a `-sdr.png` file fail, and no other."""
+    real = api.save
+
+    def save(path: str, content: bytes) -> None:
+        if path.endswith('-sdr.png'):
+            raise OSError('disk full')
+        real(path, content)
+
+    monkeypatch.setattr(api, 'save', save)
+
+
+def _taken(out: Path, remove: bool = False, rows: Optional[tuple[int, int]] = None, step: int = 1) -> api.Result:
+    """A capture of the output, saved with its viewing copy."""
+    return shot.take('output', str(out), rows, step, remove, sdr=True)
+
+
+def _data(out: Path, removed: bool, sdr: Optional[str]) -> dict[str, Any]:
+    """The `data` of a capture of the fake's 8x6 picture saved in this file."""
+    return {'path': CARD, 'width': 8, 'height': 6, 'saved': str(out), 'sdr': sdr, 'removed': removed}
+
+
+_parts: dict[str, tuple[Optional[tuple[int, int]], int]] = {
+    'whole': (None, 1),
+    'a_band': ((0, 3), 1),
+    'a_step_of_2': (None, 2),
+}
+
+
+@pytest.mark.parametrize('case', _parts.values(), ids=list(_parts))
+def test_a_capture_is_saved_with_its_copy(
+    rt4k: FakeRT4K, tmp_path: Path, case: tuple[Optional[tuple[int, int]], int]
+) -> None:
+    """Two files, the second made from the first as it was saved, and no bytes in the Result."""
+    rt4k.faults.snap.hdr = True
+    out, copy = tmp_path / 'out.png', tmp_path / 'out-sdr.png'
+    result = _taken(out, rows=case[0], step=case[1])
+    assert result.ok and result.content == b''
+    assert result.data == _data(out, False, str(copy))
+    assert copy.read_bytes() == shot.to_sdr(out.read_bytes())
+
+
+def test_an_old_copy_is_kept_when_the_capture_is_not_hdr(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """No copy is made, and the one an earlier capture left is neither replaced nor named."""
+    assert rt4k.running
+    copy = tmp_path / 'out-sdr.png'
+    copy.write_bytes(b'old')
+    result = _taken(tmp_path / 'out.png')
+    assert result.ok and result.data['sdr'] is None and result.content == b''
+    assert copy.read_bytes() == b'old'
+
+
+def test_both_names_are_checked_before_the_port_opens(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """A copy that could not be written is refused before any capture is made."""
+    (tmp_path / 'out-sdr.png').mkdir()
+    result = _taken(tmp_path / 'out.png')
+    assert (result.error or {})['code'] == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+
+
+def test_a_copy_needs_a_file(rt4k: FakeRT4K) -> None:
+    """Without a file there is nothing to make a copy of."""
+    result = shot.take('output', None, None, 1, False, sdr=True)
+    assert (result.error or {})['code'] == api.INVALID_ARGUMENT
+    assert rt4k.written == b''
+
+
+def test_the_port_is_free_while_the_copy_is_made(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock is given back after the `rm`, before the calculation starts."""
+    rt4k.faults.snap.hdr = True
+    real = shot.to_sdr
+    seen: list[tuple[Optional[int], str]] = []
+
+    def watched(png: bytes) -> Optional[bytes]:
+        seen.append((port.lock_holder(), rt4k.lines[-1]))
+        return real(png)
+
+    monkeypatch.setattr(shot, 'to_sdr', watched)
+    assert _taken(tmp_path / 'out.png', remove=True).ok
+    assert seen == [(None, f'rm {CARD}')]
+
+
+def test_ctrl_c_while_the_copy_is_made_keeps_the_picture(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The picture is whole, nothing partial is left, the lock is free and the status is 130."""
+    rt4k.faults.snap.hdr = True
+    folder = tmp_path / 'shots'
+    folder.mkdir()
+
+    def interrupted(_png: bytes) -> Optional[bytes]:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(shot, 'to_sdr', interrupted)
+    assert cli.main(['shot', 'output', '-o', str(folder / 'out.png'), '--sdr']) == 130
+    assert (folder / 'out.png').read_bytes() == rt4k.files[CARD]
+    assert [found.name for found in folder.iterdir()] == ['out.png']
+    assert port.lock_holder() is None
+
+
+def test_a_copy_that_cannot_be_written_is_io_and_keeps_the_picture(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The second write fails: `io`, which says where the picture is, with what a success would have said."""
+    rt4k.faults.snap.hdr = True
+    _full_for_the_copy(monkeypatch)
+    out = tmp_path / 'out.png'
+    result = _taken(out)
+    assert not result.ok and result.data == _data(out, False, None) and result.content == b''
+    assert result.error == {
+        'code': api.IO,
+        'message': f'the picture is saved in {out}, but there is no SDR copy: disk full',
+    }
+    assert out.read_bytes() == rt4k.files[CARD]
+
+
+def test_a_copy_that_cannot_be_made_is_a_protocol_error(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A picture that does not expand: `protocol`, with the picture kept and the capture removed as asked."""
+    assert rt4k.running
+    monkeypatch.setattr(shot, 'fetch_picture', lambda *_: _damaged_hdr())
+    out = tmp_path / 'out.png'
+    result = _taken(out, remove=True)
+    assert not result.ok and result.data == _data(out, True, None) and result.content == b''
+    assert (result.error or {})['code'] == api.PROTOCOL
+    assert (result.error or {})['message'].startswith(f'the picture is saved in {out}, but there is no SDR copy: ')
+    assert out.read_bytes() == _damaged_hdr() and not (tmp_path / 'out-sdr.png').exists()
+
+
+def test_a_refused_rm_still_makes_the_copy(rt4k: FakeRT4K, tmp_path: Path) -> None:
+    """The capture stays on the card, `rm`'s refusal is the code, and the copy is there."""
+    rt4k.faults.snap.hdr = True
+    rt4k.replies[f'rm {CARD}'] = ['[COM] rm err: busy']
+    result = _taken(tmp_path / 'out.png', remove=True)
+    assert (result.error or {})['code'] == api.REFUSED
+    assert result.data['sdr'] == str(tmp_path / 'out-sdr.png') and (tmp_path / 'out-sdr.png').exists()
+
+
+def test_a_refused_rm_and_a_failed_copy_are_both_named(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under `rm`'s code, the message names both failures."""
+    rt4k.faults.snap.hdr = True
+    rt4k.replies[f'rm {CARD}'] = ['[COM] rm err: busy']
+    _full_for_the_copy(monkeypatch)
+    out = tmp_path / 'out.png'
+    result = _taken(out, remove=True)
+    assert result.data == _data(out, False, None)
+    assert (result.error or {})['code'] == api.REFUSED
+    message = (result.error or {})['message']
+    assert message.startswith(f'the picture is saved in {out}, but the capture was not removed: ')
+    assert message.endswith('; and there is no SDR copy: disk full')

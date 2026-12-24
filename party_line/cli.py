@@ -58,7 +58,8 @@ def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
     """Print a Result: JSON on one line, or the reply as text with an error and any warning on stderr.
 
     Text that came from the unit is printed with its control characters replaced; JSON escapes them itself, and a
-    downloaded file is written as it is. `extra` says the command's own text option was given (`osd --cursor`).
+    downloaded file is written as it is. `extra` says the command's own text option was given (`osd --cursor`,
+    `shot --sdr`).
     """
     if result.warning:
         print(f'{PROG}: warning: {_safe(result.warning)}', file=sys.stderr)
@@ -72,7 +73,7 @@ def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
         sys.stdout.buffer.write(result.content)
         sys.stdout.buffer.flush()
     elif result.command == 'shot':
-        print(_safe(_shot_line(result.data)))
+        print(_safe(_shot_line(result.data, extra)))
     elif result.command == 'vmeas':
         print(_safe_lines(_vmeas_lines(result)))
     else:
@@ -116,7 +117,7 @@ def _finish(args: argparse.Namespace) -> int:
     if args.command == 'watch':
         return _watch(args)
     result = _run(args)
-    _emit(result, args.json, getattr(args, 'cursor', False))
+    _emit(result, args.json, getattr(args, 'cursor', False) or getattr(args, 'sdr', False))
     return 0 if result.error is None else EXIT_CODES[result.error['code']]
 
 
@@ -149,10 +150,16 @@ def _plain(args: argparse.Namespace) -> api.Result:
     return own[args.command]() if args.command in own else api.run(args.command, value, wait_s=api.LOCK_WAIT_S)
 
 
-def _shot_line(data: dict[str, Any]) -> str:
-    """The one line `shot` prints: where the capture is, where it was saved, and whether it was removed."""
+def _shot_line(data: dict[str, Any], sdr: bool) -> str:
+    """The one line `shot` prints: where the capture is, where it was saved, and whether it was removed.
+
+    With `sdr`, the viewing copy after the file, or at the end that there is none because the capture is not HDR.
+    """
     saved = f' -> {data["saved"]}' if data['saved'] else ''
-    return f'{data["path"]}{saved}' + (' (removed from the card)' if data['removed'] else '')
+    copy = f', SDR copy {data["sdr"]}' if sdr and data['sdr'] else ''
+    removed = ' (removed from the card)' if data['removed'] else ''
+    none = ' (not HDR, no SDR copy)' if sdr and data['sdr'] is None else ''
+    return f'{data["path"]}{saved}{copy}{removed}{none}'
 
 
 def _safe(text: str) -> str:
@@ -173,7 +180,7 @@ def _screenshot(args: argparse.Namespace) -> api.Result:
         return api.failure(args.command, error)
     step = 1 if args.step is None else args.step
     return (
-        shot.take(args.source, args.output, rows, step, args.rm, api.LOCK_WAIT_S)
+        shot.take(args.source, args.output, rows, step, args.rm, api.LOCK_WAIT_S, args.sdr)
         if args.command == 'shot'
         else shot.get(args.value, rows, step, api.LOCK_WAIT_S)
     )
@@ -306,6 +313,11 @@ def build_parser() -> argparse.ArgumentParser:
         '--rm',
         action='store_true',
         help='with -o, delete the capture from the card once it is saved',
+    )
+    sub.add_argument(
+        '--sdr',
+        action='store_true',
+        help='with -o, also save a copy of an HDR capture for ordinary screens, for looking at, not for measuring',
     )
     sub = subparsers.add_parser('vmeas', help=VMEAS_HELP, description=VMEAS_HELP)
     sub.add_argument(
