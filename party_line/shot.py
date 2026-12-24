@@ -187,6 +187,26 @@ def _dimensions(head: bytes) -> tuple[int, int]:
     return width, height
 
 
+def _expanded(data: memoryview, width: int, height: int) -> bytes:
+    """The filtered rows of a zlib stream, which must be exactly the rows of a picture of this size.
+
+    No more than one byte past that size is ever expanded, so a damaged file cannot fill the memory.
+
+    Raises:
+        ValueError: If the stream does not end after exactly the rows, or a row uses a filter.
+        zlib.error: If the stream is damaged.
+    """
+    stride = 1 + width * 3
+    size = height * stride
+    unpacker = zlib.decompressobj()
+    raw = unpacker.decompress(data, size + 1)
+    if len(raw) != size or not unpacker.eof:
+        raise ValueError(f'the picture data is not the {size} bytes of its {height} rows')
+    if any(raw[::stride]):
+        raise ValueError('a row of the picture uses a filter')
+    return raw
+
+
 def _finished(link: session.Session, path: str, taken: commands.Data, keep: _Keep) -> api.Result:
     """Wait for the capture, keep the picture if there is a file for it, and then remove the capture if asked.
 
@@ -214,6 +234,18 @@ def _finished(link: session.Session, path: str, taken: commands.Data, keep: _Kee
     return result
 
 
+def _framed(width: int, height: int, stream: bytes, hdr: bool) -> bytes:
+    """An 8-bit RGB PNG around a zlib stream of filtered rows, with the `cICP` chunk of an HDR picture if `hdr`."""
+    header = struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0)
+    return b''.join([
+        _SIGNATURE,
+        _chunk(b'IHDR', header),
+        _chunk(b'cICP', _CICP) if hdr else b'',
+        _chunk(b'IDAT', stream),
+        _chunk(b'IEND', b''),
+    ])
+
+
 def _laid_out(path: str, head: bytes, total: str) -> Header:
     """The layout of a capture from its first bytes, once the unit's own size for the file agrees with it.
 
@@ -228,6 +260,30 @@ def _laid_out(path: str, head: bytes, total: str) -> Header:
     if total != str(expected):
         raise session.SessionError(f'{path} is {total!r} bytes by the unit, not the {expected} its header implies')
     return header
+
+
+def _marked(png: bytes) -> tuple[Optional[bytes], Optional[memoryview]]:
+    """The body of a picture's `cICP` chunk, or None, and the body of its `IDAT` chunk, not copied, or None.
+
+    A second `IDAT` is refused as it is met, so a file of many chunks cannot fill the memory. A chunk cut short gives
+    what there is of it; a cut picture is found when its data is expanded.
+
+    Raises:
+        ValueError: If there is more than one `IDAT` chunk.
+    """
+    view = memoryview(png)
+    position, cicp, data = _IHDR_END, None, None
+    while position + 8 <= len(png):
+        length, kind = struct.unpack('>I4s', png[position : position + 8])
+        body = view[position + 8 : position + 8 + length]
+        if kind == b'cICP':
+            cicp = bytes(body)
+        elif kind == b'IDAT':
+            if data is not None:
+                raise ValueError('the picture data is in more than one chunk')
+            data = body
+        position += length + _CHUNK_OVERHEAD
+    return cicp, data
 
 
 def _now() -> float:
@@ -260,6 +316,13 @@ def _rows_of(header: Header, rows: Rows) -> tuple[int, int]:
     if last > header.height:
         raise commands.ValidationError(f'rows {first}:{last} reach past the picture, which has {header.height} rows')
     return first, last
+
+
+def _shade(code: int, white: float) -> int:
+    """The sRGB code of a PQ code, with `white` nits and above as white."""
+    light = min(pq_nits(code) / white, 1.0)
+    signal = 12.92 * light if light <= 0.0031308 else 1.055 * light ** (1 / 2.4) - 0.055
+    return round(255 * signal)
 
 
 def _sleep(seconds: float) -> None:
@@ -348,15 +411,7 @@ def build_png(width: int, rows: list[bytes], hdr: bool) -> bytes:
         raise ValueError(f'a picture of {width}x{len(rows)} is outside 1 to {MAX_DIMENSION} on a side')
     if any(len(row) != width * 3 for row in rows):
         raise ValueError(f'a row is not {width * 3} bytes')
-    header = struct.pack('>IIBBBBB', width, len(rows), 8, 2, 0, 0, 0)
-    stream = zlib.compress(b''.join(b'\x00' + row for row in rows), 6)
-    return b''.join([
-        _SIGNATURE,
-        _chunk(b'IHDR', header),
-        _chunk(b'cICP', _CICP) if hdr else b'',
-        _chunk(b'IDAT', stream),
-        _chunk(b'IEND', b''),
-    ])
+    return _framed(width, len(rows), zlib.compress(b''.join(b'\x00' + row for row in rows), 6), hdr)
 
 
 def fetch_picture(link: session.Session, path: str, rows: Rows, step: int) -> bytes:
@@ -492,6 +547,21 @@ def parse_rows(text: str) -> tuple[int, int]:
     return int(first), int(last)
 
 
+def pq_nits(code: int) -> float:
+    """The light an 8-bit code of an HDR picture stands for, by the SMPTE ST 2084 (PQ) curve.
+
+    Args:
+        code: The stored code, 0 to 255.
+
+    Returns:
+        Nits, from 0 to 10,000.
+    """
+    m1, m2 = 2610 / 16384, 2523 / 4096 * 128
+    c1, c2, c3 = 3424 / 4096, 2413 / 4096 * 32, 2392 / 4096 * 32
+    signal = (code / 255) ** (1 / m2)
+    return 10000 * (max(signal - c1, 0) / (c2 - c3 * signal)) ** (1 / m1)
+
+
 def row_offset(header: Header, y: int) -> int:
     """Where the pixel bytes of a row start in the file, after its block header and filter byte.
 
@@ -515,6 +585,19 @@ def row_stride(width: int) -> int:
         The distance between the start of one row and the next.
     """
     return _BLOCK_HEADER + _FILTER_BYTE + width * 3
+
+
+def sdr_name(path: str) -> str:
+    """The file a viewing copy of a picture goes to.
+
+    Args:
+        path: The picture's file.
+
+    Returns:
+        The path with a final `.png`, in any case, replaced by `-sdr.png`; without one, with `-sdr.png` added.
+    """
+    stem = path[:-4] if path[-4:].lower() == '.png' else path
+    return f'{stem}-sdr.png'
 
 
 def take(
@@ -558,3 +641,33 @@ def take(
         return api.failure(_NAME, error)
 
     return api.with_session(_NAME, wait_s, lambda link: _conversation(link, slot, _Keep(out, rows, step, remove)))
+
+
+def to_sdr(png: bytes) -> Optional[bytes]:
+    """Make a copy of an HDR picture for ordinary screens, for looking at, not for measuring.
+
+    The brightest code found in the picture becomes white and every other code is placed below it, by the PQ curve
+    and then sRGB; an all-black picture stays black. The colours are not moved from BT.2020 to sRGB, so they look
+    muted. The copy has no `cICP` chunk.
+
+    Args:
+        png: The picture, stored or compressed, 8-bit RGB with rows that use no filter.
+
+    Returns:
+        The copy's bytes, or None if the picture has no `cICP` chunk, and at most one `IDAT`, and so is not HDR.
+
+    Raises:
+        ValueError: If the picture is not one the package can convert: not such a PNG, a `cICP` other than the
+            unit's, not one `IDAT`, data that is not exactly its rows, or a filtered row.
+        zlib.error: If its data is damaged.
+    """
+    width, height = _dimensions(png)
+    cicp, data = _marked(png)
+    if cicp is None:
+        return None
+    if cicp != _CICP or data is None:
+        raise ValueError('the picture is not marked and laid out as the unit writes an HDR one')
+    raw = _expanded(data, width, height)
+    white = pq_nits(next((code for code in range(255, 0, -1) if code in raw), 1))
+    table = bytes(_shade(code, white) for code in range(256))
+    return _framed(width, height, zlib.compress(raw.translate(table), 6), False)
