@@ -4,7 +4,8 @@ COMMANDS is the only way for a command to put a word on the wire: the
 session's wire format and the test that only these words reach the tty are
 derived from it, and so are the subcommands of the commands that are one row
 each. A command made of several rows is a function of its own that sends only
-rows of this table.
+rows of this table. The rows that `writes` sends, which change the card, go
+through its gate and no other way.
 """
 
 from __future__ import annotations
@@ -30,6 +31,8 @@ LISTING_TRUNCATED = 'ls truncated'
 MAX_COUNTERS = 64
 MAX_DATA_BYTES = 64
 MAX_FIELD_NUMBER = 0x4000000
+# The unit drops a longer command line without a word (measured on firmware 1.99.26); the `\r` is not counted.
+MAX_LINE_LENGTH = 255
 MAX_NUMBER_DIGITS = 9
 MAX_OSD_ROWS = 256
 MAX_PATH_LENGTH = 200
@@ -49,6 +52,8 @@ REMOTE_KEYS = frozenset(
 SCREENSHOT_DIR = '/screenshots/'
 SCREENSHOT_SUFFIX = '.png'
 SESSION_WORDS = frozenset(['baud'])
+# The rows `writes` sends without `apply`, as they only read.
+UNGATED: frozenset[str] = frozenset()
 WOKEN = 'Power On Requested'
 
 Data = dict[str, Any]
@@ -502,21 +507,24 @@ def validate_profile_path(path: str) -> None:
 
 
 def validate_readable_path(path: str) -> None:
-    """Accept a path the RT4K may be asked to read: a card path or a screenshot.
+    """Accept a path the RT4K may be asked to read: one that may be written, a card path or a screenshot.
 
     Args:
         path: The path as typed, e.g. '/profile/DV1/SNES.rt4' or '/screenshots/snap 0.png'.
 
     Raises:
-        ValidationError: If the path is neither. A path that does not start with the screenshot folder is
-            reported by the card-path rule, and one that does by the screenshot rule.
+        ValidationError: If the path is none of them. One without a space is reported by the card-path rule, one with
+            a space under the screenshot folder by the screenshot rule, and any other with one by the write rule.
     """
     try:
-        validate_card_path(path)
+        validate_write_path(path)
     except ValidationError:
-        if not path.startswith(SCREENSHOT_DIR):
+        if ' ' not in path:
+            validate_card_path(path)
+        elif path.startswith(SCREENSHOT_DIR):
+            validate_screenshot_path(path)
+        else:
             raise
-        validate_screenshot_path(path)
 
 
 def validate_remote_key(key: str) -> None:
@@ -575,6 +583,38 @@ def validate_vmeas_source(source: str) -> None:
         raise ValidationError(f'vmeas source must be 0, 1, 2 or 3: {source!r}')
 
 
+def validate_write_path(path: str) -> None:
+    """Accept an absolute path on the RT4K's card that may be written, with spaces inside its names.
+
+    Args:
+        path: The path as typed, e.g. '/profile/My Profiles/SNES.rt4'.
+
+    Raises:
+        ValidationError: If the path is the root or relative, or holds what could split the line or name something
+            else: "|", a backslash, "..", an empty name, or a space at either end of a name.
+    """
+    _check_path(path)
+    root, *names = path.split('/')
+    if root or not all(name and name == name.strip(' ') for name in names) or '|' in path or '\\' in path:
+        raise ValidationError(
+            f'a path to write starts with "/" and has no "|", backslash, empty name or space at either end of a name: '
+            f'{path!r}'
+        )
+
+
+def check_put(path: str, content: bytes) -> None:
+    """Check the line that would put a file on the card, without sending it.
+
+    Args:
+        path: Where on the card.
+        content: The whole file.
+
+    Raises:
+        ValidationError: If the path, the size or the length of the line is not safe to send.
+    """
+    BY_NAME['card-put'].render(path, size=len(content), digest=hashlib.sha256(content).hexdigest())
+
+
 @dataclass(frozen=True)
 class Command:
     """One row of the allowlist.
@@ -619,7 +659,8 @@ class Command:
             The wire text, without the trailing carriage return.
 
         Raises:
-            ValidationError: If the argument or a field is missing, unexpected or unsafe.
+            ValidationError: If the argument or a field is missing, unexpected or unsafe, or the line is over
+                MAX_LINE_LENGTH characters.
         """
         if self.arg is None:
             if value is not None:
@@ -630,9 +671,14 @@ class Command:
             self.validate(value)
         checked = {name: _check_field(name, field) for name, field in fields.items()}
         try:
-            return self.wire.format(value, **checked)
+            wire = self.wire.format(value, **checked)
         except KeyError as error:
             raise ValidationError(f'{self.name} needs the field {error}') from None
+        if len(wire) > MAX_LINE_LENGTH:
+            raise ValidationError(
+                f'the line for {self.name} is {len(wire)} characters; the unit takes {MAX_LINE_LENGTH} at most'
+            )
+        return wire
 
 
 COMMANDS = (
@@ -774,6 +820,16 @@ COMMANDS = (
         parse_vmeas_chunk,
         'SOURCE',
         validate_vmeas_source,
+        internal=True,
+    ),
+    Command(
+        'card-put',
+        'put {size} {digest} {}',
+        KIND_UPLOAD,
+        'Put a file on the card.',
+        parse_nothing,
+        'PATH',
+        validate_write_path,
         internal=True,
     ),
 )

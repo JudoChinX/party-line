@@ -67,6 +67,7 @@ _PEEK = re.compile(r'peek 0x([0-9a-f]+) (\d+)')
 _PUT = re.compile(r'put (\d+) ([0-9a-f]{64}) (.+)')
 _RM = re.compile(r'rm (.+)')
 _SNAP = re.compile(r'snap ([12])')
+_STAT = re.compile(r'stat (.+)')
 _POKE = re.compile(r'poke 0x([0-9a-f]+) ((?:[0-9a-f]{2})+)')
 _SPEEDS = {
     termios.B38400: 38400,
@@ -294,7 +295,8 @@ class FakeRT4K:
     `put done`, or it says `put fail: size/sha mismatch`. A frame out of sequence draws a NAK frame with
     `[COM] put fail: seq` on the same line. Lines sent during an upload are swallowed. An abort does nothing on the
     unit (firmware 1.99.26), which then gives up as it does after silence, with a NAK frame (payload 06) and
-    `[COM] put timeout` on the same line; the fake, which has no clock, says that at once. A data frame that comes
+    `[COM] put timeout` on the same line; the fake, which has no clock, says that at once. A file for a folder that is
+    not there is taken whole, then stored as `/.rtl1up.tmp`, with `put err: rename failed (...)` (1.99.26). A data frame that comes
     when no upload runs is taken as a late abort is, which for this frame type is an assumption. What the unit does
     with a data frame of another nonce during an upload was not measured: the fake ignores it.
 
@@ -315,7 +317,8 @@ class FakeRT4K:
     Attributes:
         replies: Wire line to the lines sent back, exactly as sent (the prefix included); each ends in a bare
             newline on the wire. Loaded from the captures; a test may add to it or change it.
-        files: File contents by path, for the transfers later tests drive.
+        files: File contents by path, for the transfers later tests drive. A key that ends in `/`, with no content, is
+            a folder. `stat` answers from it unless `replies` has the line.
         block: The live settings block, zeros until a test sets it; `peek` serves it, `poke` writes it and `sget -a`
             sends it whole.
         osd: The ready line and frames an acknowledged `osd -a` sends, recorded from the unit.
@@ -552,7 +555,9 @@ class FakeRT4K:
             lines = [f'{PREFIX}RT4KPRO, FW Version: {self.firmware}', f'{PREFIX}Build tag: {BUILD_TAG}']
         else:
             lines = (
-                self.replies[line] if line in self.replies else self._block(line) or [f'{PREFIX}Bad Command: {line}']
+                self.replies[line]
+                if line in self.replies
+                else self._stat(line) or self._block(line) or [f'{PREFIX}Bad Command: {line}']
             )
         return ('\n'.join(lines) + '\n').encode('latin-1')
 
@@ -644,6 +649,31 @@ class FakeRT4K:
         dialogue = bool(_SNAP.fullmatch(line) or _RM.fullmatch(line)) and line not in self.replies
         return dialogue or line == 'snap' and (self._link.snaps > 0 or self.faults.snap.busy)
 
+    def _stat(self, line: str) -> list[str]:
+        """What the unit says to `stat`, in its words on firmware 1.99.26; nothing for any other line."""
+        found = _STAT.fullmatch(line)
+        path = found.group(1) if found else ''
+        if path in self.files:
+            said = f'stat t=F sz={len(self.files[path])} mt=1577836800 at=0x20 nm={path}'
+        elif f'{path}/' in self.files:
+            said = f'stat t=D sz=0 mt=1577836800 at=0x10 nm={path}'
+        else:
+            said = 'stat err=2 NOSUCH'
+        return [PREFIX + said] if found else []
+
+    def _store(self, put: _Put) -> str:
+        """Keep a file whose frames have all come, if it can be kept, and give the unit's word on it."""
+        folder = put.path.rsplit('/', 1)[0]
+        if len(put.data) != put.size or hashlib.sha256(put.data).hexdigest() != put.digest:
+            said = 'put fail: size/sha mismatch'
+        elif folder and f'{folder}/' not in self.files and put.path not in self.files:
+            self.files['/.rtl1up.tmp'] = bytes(put.data)
+            said = 'put err: rename failed (upload kept at 0:/.rtl1up.tmp)'
+        else:
+            self.files[put.path] = bytes(put.data)
+            said = 'put done'
+        return said
+
     def _swallow(self) -> None:
         """End the command line that an abort frame began: the unit refuses it, and the line just written is lost."""
         stray, self._link.stray = self._link.stray, b''
@@ -691,10 +721,8 @@ class FakeRT4K:
             elif frame.payload:
                 put.data += frame.payload
             elif not faults.no_done:
-                whole = len(put.data) == put.size and hashlib.sha256(put.data).hexdigest() == put.digest
-                if whole:
-                    self.files[put.path] = bytes(put.data)
-                self._end_upload(faults.done_says or ('put done' if whole else 'put fail: size/sha mismatch'))
+                said = self._store(put)
+                self._end_upload(faults.done_says or said)
 
     def sleep(self, says: str = POWER_ON) -> None:
         """Put the unit to sleep: it answers nothing, whatever the speed, but `pwr on`, which it answers with `says`."""

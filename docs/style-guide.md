@@ -182,6 +182,9 @@ holds nothing but `ver` and `baud` lines and that `rt4k.frames` is empty; every 
 `rt4k.firmware = '1.99.26'`. A gated command is also named in `firmware.py`'s docstring and in each row of the audit's
 Firmware table that lists the gated commands.
 
+A command that writes to the unit's card is an internal row that only `writes._send()` sends, named in `commands.py`
+and as that call's argument in `writes.py`, with its row in the guarantee tests' `WRITE_ROWS` and `_writes`.
+
 A command that changes the unit (writes) is not added to the table lightly: it needs the fence, and the test that
 pins where its word may appear, that `peek`, `poke`, `apply`, `snap` and `rm` already have.
 

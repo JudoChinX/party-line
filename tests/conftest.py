@@ -12,6 +12,7 @@ import pytest
 from party_line import port
 from party_line import session
 from party_line import shot
+from party_line import writes
 from tests.fake_rt4k import FakeRT4K
 
 CEILING_S = 5.0
@@ -25,6 +26,12 @@ def _isolated_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(port, 'DEV', str(tmp_path / 'dev'))
     monkeypatch.setattr(port, 'SYS_TTY', str(tmp_path / 'sys-tty'))
     monkeypatch.setattr(port, 'LOCK', str(tmp_path / 'rt4k-serial.lock'))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_copies(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep the copies of replaced files under tmp_path, never on the real card."""
+    monkeypatch.setattr(writes, 'KEPT', str(tmp_path / 'replaced'))
 
 
 @pytest.fixture(name='rt4k')

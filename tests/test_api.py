@@ -429,6 +429,14 @@ def test_a_missing_file_keeps_the_units_words(rt4k: FakeRT4K) -> None:
     assert (_code(result), result.raw, result.data) == (api.REFUSED, ['stat err=2 NOSUCH'], {'err': '2'})
 
 
+def test_a_missing_file_is_named_by_the_line_that_says_so(rt4k: FakeRT4K) -> None:
+    """A `stat` reply is read whole: the message is the line that says missing, and `raw` is all of the reply."""
+    rt4k.replies['stat /gone'] = ['[COM] stat err=2 NOSUCH', '[COM] something else']
+    result = api.run('stat', '/gone')
+    assert (_code(result), result.raw) == (api.REFUSED, ['stat err=2 NOSUCH', 'something else'])
+    assert result.error is not None and 'NOSUCH' in result.error['message']
+
+
 def test_a_refused_transfer_has_no_fields(rt4k: FakeRT4K) -> None:
     """A read the unit cannot open says so in words and has nothing to put in `data`."""
     result = api.run('get', '/gone')

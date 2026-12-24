@@ -15,7 +15,8 @@ gave on firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vm
 answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open (and, in the
 tests, with the status overlay up). `osd2` is answered with the second text plane recorded on 1.99.26. The
 `osd --cursor` example reads that recorded menu page too. `counters` is answered with the unit's `status` reply recorded
-on 1.99.26. The file in the `get`
+on 1.99.26. `stat` of a path that has no recording, and the upload of `put`, are answered by the fake's own card, in
+the words the unit used on 1.99.26. The file in the `put` examples is invented. The file in the `get`
 example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real one is 22,876
 bytes. The `vmeas` example is the recorded block of an input
 showing 1080p, and the `mode` example reads that block with the recorded menu page up. The values in the `set get`
@@ -56,8 +57,8 @@ in `Result.content`, and `data` holds only `size` and `sha256`).
 
 A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
 guess. A number the package has worked out or checked (`count`, the `size` of `get`, `sget` and `vmeas`, `width`,
-`height`, the decoded `timing` of `vmeas`, the `number` and `slot` of `mode`, and the `cursor` of `osd`) is a JSON
-number, or `null` where the table below says so. `rows` of `osd` and `osd2` is a list of strings.
+`height`, the `size` of `put`, the decoded `timing` of `vmeas`, the `number` and `slot` of `mode`, and the `cursor` of
+`osd`) is a JSON number, or `null` where the table below says so. `rows` of `osd` and `osd2` is a list of strings.
 
 ## Schema version
 
@@ -75,12 +76,12 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | Code | Exit | Meaning |
 |---|---|---|
 | `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
-| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent, with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
-| `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
-| `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
+| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent (for `put`, a `FILE` that is not a readable regular file of 64 MiB at most, a `PATH` that may not be written, or a line over 255 characters), with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
+| `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For `put`, the copy of the file it would replace, or its folder under `replaced/`, cannot be written; nothing was sent to change the card. If the port fails once the upload has begun, `applied` is `null`. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
+| `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. For `put`, if this happens after the upload began, whether the file was written is not known, `applied` is `null` and the message names what settles it: `rt4k stat PATH` when `replaced` is false, and when it is true the `sha256` that `rt4k --json get PATH` gives, to compare with the one in `data`, as `stat` cannot tell two files of one size apart. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
-| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `put`, a `stat` that gives no usable size for the file to be kept, a size that does not agree with what the download said and gave, or an end of the upload that cannot be read (`applied` is `null`); for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
+| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. For `put` also: a file there without `--replace`, a folder at `PATH`, a folder of `PATH` that is not there, a file over 64 MiB that would have to be kept, a `stat` that says neither a file, a folder nor nothing, or an upload the unit ends; `data` then holds `put`'s own keys. |
 | `unsupported` | 2 | The firmware is older than 1.99.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
@@ -111,6 +112,7 @@ it.
 | `mode` | `number`: the input mode number, a number, or `null` where the layout of the `vmeas` block is not known; it is byte `0x18` of the block `vmeas` reads for source 0, so it is there with the menu closed. `slot` and `name`: the trim slot and the name of the mode, a number and text, only for the four numbers measured on firmware 1.99.26 (113 `HDMI. 1080p` slot 3, 120 `MiSTer 240p` slot 10, 121 `MiSTer 480i` slot 11, 124 `MiSTer Gen.` slot 14), else `null`: the number was the slot plus 110 on those four modes, which is not a rule for any other, and the slots rest on array start points inferred from the spacing of the offsets at which the unit's Input Crop trims were seen to change. `shown`: the text the unit shows, text, `null` with no menu page and no status overlay on screen: what follows `Mode:` in the footer of a menu page (`HDMI. 1080p`, or `MiSTer 240p (SNES)` with a core loaded) or what follows `Detected Mode:` on the first page of the status overlay (`HDMI. 1080p (113)`), kept whole. The rows are looked at from the bottom and the first that is one of the two is taken, so a screen that holds both gives the one nearest the bottom. If `number` and `shown` disagree both are given as read and the command succeeds: the number is live and the text is what the unit drew. `raw` is the `vmeas` header line, the `osd` ready line and the row `shown` came from. A screen that cannot be read, or whose ready line gives no usable layout of rows (a closed menu still has its rows), fails the whole command, with the code of that failure (`protocol` for the layout), and has no `data`. |
 | `dv1` | `enabled`: a boolean; `state`: `On` or `Off`. The unit's `peek` row holds the word, 1 for On and 0 for Off; any other word is a `protocol` failure. `raw` is the one line `Auto Load DV1: On` or `Auto Load DV1: Off`, which the package makes, as `set` makes its `name = value` lines. |
 | `remote` | `key`: the button the unit says it pressed. |
+| `put` | `applied`: a boolean, or `null` when a failure leaves it unknown; `path`: as asked; `size`: the file's bytes, a number; `sha256`: their hex digest; `replaced`: a boolean, whether there is a file at `path` that the write replaces, or in a dry run (no `--apply`) would replace; `kept`: the path on the MiSTer of the copy of the old file, or `null` (always in a dry run). All six are always there once the unit was found, in a failure too. `raw` is the unit's `put done`, and empty in a dry run. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
 | `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
@@ -130,11 +132,13 @@ to three decimals, and `null` for a rate that is not known), `mode` the number w
 (`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name) and, when the screen shows one,
 `shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the
 capture's path, `-> file` if it was saved, `, SDR copy <file>` if `--sdr` made one and `(removed from the card)` if it
-was removed, and with `--sdr` `(not HDR, no SDR copy)` at the end for a capture that is not HDR. An error is one line on
-stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an
-error. In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`,
-so a misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written
-as it is.
+was removed, and with `--sdr` `(not HDR, no SDR copy)` at the end for a capture that is not HDR. `put` prints `<PATH>
+written, <n> bytes` and, when an old file was kept, `the old file is kept in <path>` on a second line, or in a dry run
+`<PATH> would be written, <n> bytes` (with `, replacing the file there` when it would be) and `Nothing was changed. Add
+--apply to do it.`. An error is one line on stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the
+unit said follow. Nothing is on stdout for an error. In text mode every character the unit sent below a space or from
+DEL to 0x9F (an escape, say) is printed as `?`, so a misbehaving unit cannot drive the terminal; `--json` escapes them
+as JSON does, and a downloaded file is written as it is.
 
 `-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
 `invalid_argument` before the lock or the port is touched. With `shot --sdr` the same goes for the name of the viewing
@@ -286,6 +290,20 @@ $ rt4k --json wake
 {"schema": 1, "command": "wake", "ok": true, "data": {"woken": false}, "raw": ["Bad Command: pwr on"], "error": null}
 ```
 
+A `put` without `--apply` reads the card and changes nothing:
+
+```
+$ rt4k --json put SNES.rt4 /profile/DV1/SNES.rt4
+{"schema": 1, "command": "put", "ok": true, "data": {"applied": false, "path": "/profile/DV1/SNES.rt4", "size": 13, "sha256": "ded5d9e59e9b9e45965483355e990a6706b04304fec085e48cd128516d501aa0", "replaced": false, "kept": null}, "raw": [], "error": null}
+```
+
+With `--replace --apply` over a file that is there, the old one is kept first:
+
+```
+$ rt4k --json put SNES.rt4 /profile/DV1/SNES.rt4 --replace --apply
+{"schema": 1, "command": "put", "ok": true, "data": {"applied": true, "path": "/profile/DV1/SNES.rt4", "size": 13, "sha256": "ded5d9e59e9b9e45965483355e990a6706b04304fec085e48cd128516d501aa0", "replaced": true, "kept": "/media/fat/party-line/replaced/20261224T101500Z/profile/DV1/SNES.rt4"}, "raw": ["put done"], "error": null}
+```
+
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
 and exits 0; both print nothing.
 
@@ -381,7 +399,8 @@ above were each measured on one unit, on firmware 1.99.26, and the rows are read
 ## The Python API
 
 The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.mode`,
-`api.vmeas`, `settings.dv1`, `settings.read`, `settings.read_all`, `settings.write`, `shot.take`, `shot.get`) each
+`api.vmeas`, `settings.dv1`, `settings.read`, `settings.read_all`, `settings.write`, `shot.take`, `shot.get`,
+`writes.run_put`) each
 return a `Result`, take the port lock, find the unit, do their work and give both back, however it ends.
 `settings.listing()` does not touch the unit or take the lock, and `api.save` returns nothing.
 
@@ -398,6 +417,8 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 | `settings.write(pairs, wait_s=90.0)` | `set`: a list of `(name, value)`. |
 | `shot.take(source, out, rows, step, remove, wait_s=90.0, sdr=False)` | `shot`: `source` is `'input'` or `'output'`; `out` a file or `None`; `sdr` also saves the viewing copy, and needs a file. |
 | `shot.get(path, rows, step, wait_s=90.0)` | `get` of a screenshot, whole, as a band of rows or scaled down. |
+| `writes.run_put(source, path, replace, apply, wait_s=90.0)` | `put`: `source` is the file to send, read whole before the port is opened. |
+| `writes.put(link, content, path, replace, apply)` | `put` on an open session, with the file's bytes, so that a caller with many files reads each when it wants to. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
@@ -405,7 +426,7 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 **The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit
 that is silent, babbles, is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an
 unknown command name, or an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`, `vmeas-info`,
-`vmeas-chunk`), given to `api.run` is a programmer's mistake that argv and the unit cannot cause, and raises
+`vmeas-chunk`, `card-put`), given to `api.run` is a programmer's mistake that argv and the unit cannot cause, and raises
 `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through, after the port is closed, the lock released and, in a
 transfer, the unit told to stop.
 
@@ -428,7 +449,7 @@ too:
 | `Session.download(command)` | One acknowledged download, such as the menu. |
 | `Session.fetch(command, path, offset=0, length=None)` | A file, or a part of it. |
 | `Session.fetch_ranges(command, path, ranges)` | Several parts of a file. |
-| `Session.upload(command, path, content)` | Sends `content` to the card. The unit overwrites a file that is there without asking. No row of the package uploads, so the row is the caller's, of kind `commands.KIND_UPLOAD`, with `{}` for the path, the fields `{size}` and `{digest}`, and an `arg` and a `validate` for the path. It has run against the fake unit only. |
+| `Session.upload(command, path, content)` | Sends `content` to the card. The unit overwrites a file that is there without asking, and this keeps no copy: use `writes.put` for that. The package's one row that uploads, `card-put`, is for `writes` only; a row of the caller's is of kind `commands.KIND_UPLOAD`, with `{}` for the path, the fields `{size}` and `{digest}`, and an `arg` and a `validate` for the path. It has run against the fake unit only. |
 | `Session.transfer()` | A `with` block at 1,000,000 baud. The transfers inside it share one change of speed, and it may be nested. |
 
 The methods of a session raise rather than return a failed `Result`: `commands.ValidationError` for an argument that is

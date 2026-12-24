@@ -6,6 +6,7 @@ import argparse
 import os
 import sys
 from typing import Any
+from typing import Callable
 from typing import Optional
 
 from party_line import api
@@ -13,6 +14,7 @@ from party_line import commands
 from party_line import settings
 from party_line import shot
 from party_line import watch
+from party_line import writes
 
 DV1_HELP = (
     "The unit's Auto Load DV1 setting, On or Off, read from its live settings. It only reads. Offered only on "
@@ -34,6 +36,7 @@ MODE_HELP = (
     'status overlay is up. Offered only on firmware it was measured on.'
 )
 PROG = 'rt4k'
+PUT_HELP = "Put a file on the unit's card; without --apply it only says what would be done."
 SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set get --all`, '
     '`set NAME VALUE [NAME VALUE ...]`.'
@@ -54,6 +57,10 @@ WATCH_HELP = (
 )
 
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
+# The commands that change the card: each is `writes.run_<name>`, with the arguments `_add_writes` gives it.
+_WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
+    'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
+}
 
 
 def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
@@ -84,6 +91,15 @@ def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
             print(_safe_lines(lines))
 
 
+def _add_writes(subparsers: Any) -> None:
+    """Add the subcommands of _WRITES to the parser."""
+    sub = subparsers.add_parser('put', help=PUT_HELP, description=PUT_HELP)
+    sub.add_argument('file', metavar='FILE', help='the file to send')
+    sub.add_argument('path', metavar='PATH', help='where on the card to put it')
+    sub.add_argument('--replace', action='store_true', help='replace a file that is there, keeping a copy of it')
+    sub.add_argument('--apply', action='store_true', help='do it; without this, only say what would be done')
+
+
 def _cursor_lines(data: dict[str, Any]) -> list[str]:
     """What `osd --cursor` prints: each row with text after `> ` if the cursor is on it, else after two spaces."""
     return [
@@ -95,7 +111,8 @@ def _dispatch(args: argparse.Namespace) -> api.Result:
     """Run the command the arguments name, other than the refusal of an output file."""
     if args.command == 'set':
         return _set(args.plan)
-    return _screenshot(args) if args.command == 'shot' or _picture_asked(args) else _plain(args)
+    other = _screenshot if args.command == 'shot' or _picture_asked(args) else _plain
+    return _WRITES.get(args.command, other)(args)
 
 
 def _exit_code(args: argparse.Namespace) -> int:
@@ -130,6 +147,7 @@ def _lines(result: api.Result, extra: bool) -> list[str]:
         'mode': lambda: _mode_lines(result.data),
         'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
         'osd2': lambda: [f'on={result.data["on"]} osk={result.data["osk"]}', *result.data['rows']],
+        'put': lambda: _write_lines(result),
     }
     return own[result.command]() if result.command in own else result.raw
 
@@ -282,6 +300,19 @@ def _watch(args: argparse.Namespace) -> int:
         return 0
 
 
+def _write_lines(result: api.Result) -> list[str]:
+    """What a write prints: what was written and where the old file is kept, or what would be, and that nothing was."""
+    data = result.data
+    size = f'{data["size"]} bytes'
+    if data['applied']:
+        kept = [f'the old file is kept in {data["kept"]}'] if data['kept'] else []
+        lines = [f'{data["path"]} written, {size}', *kept]
+    else:
+        replacing = ', replacing the file there' if data['replaced'] else ''
+        lines = [f'{data["path"]} would be written, {size}{replacing}', 'Nothing was changed. Add --apply to do it.']
+    return lines
+
+
 def build_parser() -> argparse.ArgumentParser:
     """The argument parser: a subcommand for every command that may be run, and `status`.
 
@@ -304,6 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
             if command.name == 'get':
                 sub.add_argument('--rows', metavar='A:B', help='of a screenshot, only rows A up to B (with -o)')
                 sub.add_argument('--step', type=int, metavar='N', help='of a screenshot, scaled down by N (with -o)')
+    _add_writes(subparsers)
     subparsers.add_parser('status', help=STATUS_HELP, description=STATUS_HELP)
     subparsers.add_parser('mode', help=MODE_HELP, description=MODE_HELP)
     subparsers.add_parser('dv1', help=DV1_HELP, description=DV1_HELP)

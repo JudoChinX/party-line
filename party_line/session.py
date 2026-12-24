@@ -178,8 +178,8 @@ def _checked(command: commands.Command, lines: list[str]) -> list[str]:
     """
     if not lines:
         raise NoReplyError(f'no reply to {command.name}')
-    if any(wording.MISSING.fullmatch(text) for text in lines):
-        raise MissingError(lines[-1])
+    if missing := next((text for text in lines if wording.MISSING.fullmatch(text)), None):
+        raise MissingError(missing, lines)
     refused = not command.bad_command_ok and any(text.startswith(wording.BAD_COMMAND) for text in lines)
     if refused or (command.expect is not None and not any(text.startswith(command.expect) for text in lines)):
         raise RefusedError(f'the unit refused {command.name}: {lines[-1]}', lines)

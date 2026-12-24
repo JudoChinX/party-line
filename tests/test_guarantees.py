@@ -15,6 +15,7 @@ from party_line import port
 from party_line import rtl1
 from party_line import session
 from party_line import watch
+from party_line import writes
 from tests.fake_rt4k import FakeRT4K
 from tests.test_cli import subcommands
 
@@ -40,6 +41,7 @@ WIRE_WORDS = {
     'rm',
     'vmeas',
     'status',
+    'put',
 }
 
 
@@ -164,6 +166,7 @@ _driven = {
     'shot': ['output'],
     'vmeas': [],
     'mode': [],
+    'put': [str(LAUNCHER), '/x.bin', '--apply'],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }
@@ -206,7 +209,7 @@ def _talked(lines: list[str]) -> bool:
 def test_only_audited_words_and_frames_reach_the_unit(
     rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Guarantee 2: the first word of every line sent is a wire word, and frames are acknowledgements or aborts."""
+    """Guarantee 2: the first word of every line sent is a wire word; frames are data, acknowledgements or aborts."""
     (tmp_path / 'CORENAME').write_text('SNES', encoding='ascii')
     (tmp_path / 'map.ini').write_text('[cores]\nSNES = DV1/MENU.rt4\n', encoding='ascii')
     monkeypatch.setattr(watch, 'CORENAME', str(tmp_path / 'CORENAME'))
@@ -234,7 +237,7 @@ def test_only_audited_words_and_frames_reach_the_unit(
     words = {line.split()[0] for line in rt4k.lines if line.strip()}
     assert words and words <= commands.wire_words()
     kinds = {frame.kind for frame in rt4k.frames}
-    assert rtl1.TYPE_ACK in kinds and kinds <= {rtl1.TYPE_ACK, rtl1.TYPE_ABORT}
+    assert {rtl1.TYPE_DATA, rtl1.TYPE_ACK} <= kinds <= {rtl1.TYPE_DATA, rtl1.TYPE_ACK, rtl1.TYPE_ABORT}
     assert port.lock_holder() is None
 
 
@@ -348,6 +351,167 @@ def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands()
     modules = sorted(Path(party_line.__file__).parent.glob('*.py'))
     named = {module.name for module in modules if names_a_capture_word(module.read_text(encoding='utf-8'))}
     assert named == CAPTURE_MODULES
+
+
+WRITE_ROWS = frozenset(['card-put'])
+GATE_MODULE = 'writes.py'
+ROW_MODULES = frozenset(['commands.py', GATE_MODULE])
+
+
+def gate_violations(module: str, source: str) -> list[str]:
+    """Where a module names a write row, or uploads, other than the gate allows.
+
+    A row's name is a string of the table's module and of writes.py, and in writes.py only the third argument of a
+    call of `_send`. Only writes.py takes `.upload`, called or not, once, inside `_send`. A name reached by
+    `getattr` is not seen.
+    """
+    tree = ast.parse(source)
+    gated = {
+        id(node.args[2])
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and getattr(node.func, 'id', '') == '_send' and len(node.args) > 2
+    }
+    inside = [
+        id(node)
+        for function in ast.walk(tree)
+        if module == GATE_MODULE and isinstance(function, ast.FunctionDef) and function.name == '_send'
+        for node in ast.walk(function)
+        if isinstance(node, ast.Attribute) and node.attr == 'upload'
+    ]
+    found = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and node.value in WRITE_ROWS:
+            allowed = module in ROW_MODULES and (module != GATE_MODULE or id(node) in gated)
+            found += [] if allowed else [f'names {node.value}']
+        elif isinstance(node, ast.Attribute) and node.attr == 'upload' and id(node) not in inside[:1]:
+            found.append('takes upload')
+    return found
+
+
+_gate_cases = {
+    'a_row_named_elsewhere': ('cli.py', 'x = BY_NAME["card-put"]', True),
+    'a_row_sent_around_the_gate': ('writes.py', 'link.send(BY_NAME["card-put"])', True),
+    'a_row_in_another_argument': ('writes.py', '_send(link, "card-put", row)', True),
+    'a_row_in_another_call': ('writes.py', 'send(link, apply, "card-put")', True),
+    'an_upload_elsewhere': ('api.py', 'link.upload(command, path, content)', True),
+    'a_row_through_the_gate': ('writes.py', '_send(link, apply, "card-put", path)', False),
+    'an_upload_in_the_gate': ('writes.py', 'def _send():\n    link.upload(command, path, content)', False),
+    'an_upload_outside_the_gate': ('writes.py', 'link.upload(command, path, content)', True),
+    'a_second_upload_beside_the_gate': (
+        'writes.py',
+        'def _send():\n    link.upload(a)\ndef put():\n    link.upload(b)',
+        True,
+    ),
+    'a_second_upload_in_the_gate': ('writes.py', 'def _send():\n    link.upload(a)\n    link.upload(b)', True),
+    'an_upload_under_another_name': ('api.py', 'send = link.upload', True),
+    'an_upload_passed_on': ('api.py', 'map(link.upload, rows)', True),
+    'the_table': ('commands.py', 'Command("card-put", "put {}")', False),
+    'the_upload_defined': ('session.py', 'def upload(self):\n    pass', False),
+}
+
+
+@pytest.mark.parametrize('case', _gate_cases.values(), ids=list(_gate_cases))
+def test_the_gate_scan_sees_each_way_around_it(case: tuple[str, str, bool]) -> None:
+    """The scan below is only worth running if it fails on each forbidden form and passes the allowed ones."""
+    module, source, wrong = case
+    assert bool(gate_violations(module, source)) is wrong
+
+
+def test_the_write_rows_go_through_the_gate() -> None:
+    """Guarantee 2: no module sends a write row or a file but through `writes._send()`."""
+    modules = {path.name: path.read_text(encoding='utf-8') for path in Path(party_line.__file__).parent.glob('*.py')}
+    assert {name: gate_violations(name, source) for name, source in modules.items()} == {name: [] for name in modules}
+    assert all(row in string_constants(modules[GATE_MODULE]) for row in WRITE_ROWS)
+    assert {command.name for command in commands.COMMANDS if command.kind == commands.KIND_UPLOAD} <= WRITE_ROWS
+
+
+@pytest.mark.parametrize('row', sorted(WRITE_ROWS - commands.UNGATED))
+def test_the_gate_raises_without_apply(rt4k: FakeRT4K, row: str) -> None:
+    """Guarantee 2: without `apply` the gate raises before it touches the session, so nothing is written."""
+    with pytest.raises(ValueError, match='apply'):
+        getattr(writes, '_send')(None, False, row, '/a')
+    assert rt4k.written == b''
+
+
+# Each write: its arguments with `{file}` for the file to send, the path it changes, and what its line begins with.
+_writes = {
+    'put': {'args': ['put', '{file}', '/scratch/a.bin'], 'target': '/scratch/a.bin', 'wire': 'put '},
+}
+_replacing = {name: case for name, case in _writes.items() if '{file}' in case['args']}
+
+
+def _card_for(rt4k: FakeRT4K, tmp_path: Path, case: dict, there: bool) -> list[str]:
+    """Set up the card for a write, with or without its target, and give the arguments that run it."""
+    source = tmp_path / 'source'
+    source.write_bytes(b'new')
+    rt4k.files['/scratch/'] = b''
+    if there:
+        rt4k.files[case['target']] = b'old'
+    return [str(source) if word == '{file}' else word for word in case['args']]
+
+
+@pytest.mark.parametrize('there', [False, True], ids=['not_there', 'there'])
+@pytest.mark.parametrize('case', _writes.values(), ids=list(_writes))
+def test_a_dry_run_changes_nothing(rt4k: FakeRT4K, tmp_path: Path, case: dict, there: bool) -> None:
+    """Guarantee 2: without --apply only reads go out, no data frame, and the card is as it was."""
+    args = _card_for(rt4k, tmp_path, case, there)
+    before = dict(rt4k.files)
+    assert cli.main([*args, '--replace']) == 0
+    lines = [line for line in rt4k.lines if line.split()[0] not in ('ver', 'baud', 'stat')]
+    assert [line for line in lines if line != 'fwup check'] == []
+    assert rtl1.TYPE_DATA not in [frame.kind for frame in rt4k.frames]
+    assert rt4k.files == before
+
+
+@pytest.mark.parametrize('case', _replacing.values(), ids=list(_replacing))
+def test_a_replace_without_the_flag_changes_nothing(rt4k: FakeRT4K, tmp_path: Path, case: dict) -> None:
+    """Guarantee 2: a file that is there is not written over without --replace."""
+    args = _card_for(rt4k, tmp_path, case, True)
+    before = dict(rt4k.files)
+    assert cli.main([*args, '--apply']) == 1
+    assert not [line for line in rt4k.lines if line.startswith(case['wire'])]
+    assert rt4k.files == before
+
+
+@pytest.mark.parametrize('case', _replacing.values(), ids=list(_replacing))
+def test_no_write_goes_out_without_its_copy(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict
+) -> None:
+    """Guarantee 2: a copy that cannot be written stops the write."""
+    (tmp_path / 'file').write_bytes(b'')
+    monkeypatch.setattr(writes, 'KEPT', str(tmp_path / 'file' / 'replaced'))
+    args = _card_for(rt4k, tmp_path, case, True)
+    before = dict(rt4k.files)
+    assert cli.main([*args, '--replace', '--apply']) == cli.EXIT_CODES['io']
+    assert not [line for line in rt4k.lines if line.startswith(case['wire'])]
+    assert rt4k.files == before
+
+
+@pytest.mark.parametrize('case', _replacing.values(), ids=list(_replacing))
+def test_the_old_file_is_kept_before_the_first_write(
+    rt4k: FakeRT4K, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: dict
+) -> None:
+    """Guarantee 2: the copy is whole on disk when the first write reaches the session."""
+    seen: list[list[bytes]] = []
+    upload, send = session.Session.upload, session.Session.send
+
+    def note() -> None:
+        seen.append([path.read_bytes() for path in (tmp_path / 'replaced').rglob('*') if path.is_file()])
+
+    def noted_upload(link: session.Session, *args: object) -> session.Reply:
+        note()
+        return upload(link, *args)  # type: ignore[arg-type]
+
+    def noted_send(link: session.Session, command: commands.Command, *args: object, **kwargs: object) -> session.Reply:
+        if command.name in WRITE_ROWS:
+            note()
+        return send(link, command, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(session.Session, 'upload', noted_upload)
+    monkeypatch.setattr(session.Session, 'send', noted_send)
+    args = _card_for(rt4k, tmp_path, case, True)
+    assert cli.main([*args, '--replace', '--apply']) == 0
+    assert seen[0] == [b'old']
 
 
 def test_the_launcher_imports_only_sys_and_the_command_line() -> None:
