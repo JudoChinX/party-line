@@ -202,7 +202,7 @@ refused before anything is unpacked (`test_a_cut_short_installer_is_refused`). O
 | Where | What |
 |---|---|
 | `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, its launcher `rt4k.py`, `rt4k-serial.rules`, and with the watcher `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
-| `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. A later run keeps the watcher unless it is given `--no-watcher`. Replaced as a whole on every run, and so are the blocks an earlier version of the installer wrote. The file is built beside the original and moved into place, the card synced before and after. |
+| `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. A later run keeps the watcher unless it is given `--no-watcher`. Replaced as a whole on every run. The file is built beside the original and moved into place, the card synced before and after. |
 | `/media/fat/linux/user-startup.sh.party-line-bak` | A copy of whatever `user-startup.sh` was there, made once, on the first install. Not made by `--uninstall`, not restored by it. |
 | `/media/fat/linux/user-startup.sh.party-line-tmp1.<pid>` to `tmp4` | Scratch files, removed on exit and cleared on the next run. |
 | `/media/fat/linux/` | Created if it does not exist. |
@@ -214,7 +214,7 @@ plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
 starts the watcher (`rt4k watch`) in the background if none is running. The installer does not wait for a boot: it runs
-the same udev steps at once, then stops a watcher that is running, an earlier version's included, and, if the
+the same udev steps at once, then stops a watcher that is running and, if the
 watcher is on, starts the new one once the old one is gone. The new one gets a session of its own (`setsid`), as
 whatever a script leaves running in its own session is killed when the Scripts menu's console closes
 (`test_the_watcher_starts_in_a_session_of_its_own`).

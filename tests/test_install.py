@@ -24,16 +24,8 @@ UDEV_OPEN = '# >>> party-line: udev >>>'
 UDEV_CLOSE = '# <<< party-line: udev <<<'
 WATCH_OPEN = '# >>> party-line: watch >>>'
 WATCH_CLOSE = '# <<< party-line: watch <<<'
-V1_UDEV = [
-    '# >>> retrothink: rt4k-serial udev rule >>>',
-    'old udev body',
-    '# <<< retrothink: rt4k-serial udev rule <<<',
-]
-V1_WATCH = [
-    '# >>> retrothink: DV1 fallback watcher >>>',
-    'old watch body',
-    '# <<< retrothink: DV1 fallback watcher <<<',
-]
+OLD_UDEV = [UDEV_OPEN, 'old udev body', UDEV_CLOSE]
+OLD_WATCH = [WATCH_OPEN, 'old watch body', WATCH_CLOSE]
 
 Install = Callable[..., 'subprocess.CompletedProcess[str]']
 
@@ -268,13 +260,12 @@ def test_creates_user_startup_when_absent(install: Install, card: Path) -> None:
     assert not (card / 'linux' / 'user-startup.sh.party-line-bak').exists()
 
 
-def test_v1_blocks_are_replaced(install: Install, card: Path) -> None:
-    """A file holding v1's blocks ends with only the new ones, and the user's own lines in order."""
-    original = '\n'.join(['#!/bin/sh', 'first', *V1_UDEV, 'between', *V1_WATCH, 'last', ''])
+def test_old_blocks_are_replaced_wherever_they_are(install: Install, card: Path) -> None:
+    """Blocks with another body, moved among the user's lines, end as the new ones, and those lines stay in order."""
+    original = '\n'.join(['#!/bin/sh', 'first', *OLD_UDEV, 'between', *OLD_WATCH, 'last', ''])
     (card / 'linux' / 'user-startup.sh').write_text(original)
     assert install('--with-watcher').returncode == 0
     text = startup_bytes(card).decode()
-    assert 'retrothink' not in text
     assert 'old udev body' not in text
     assert 'old watch body' not in text
     own = [line for line in text.splitlines() if line in ('first', 'between', 'last')]
@@ -284,11 +275,11 @@ def test_v1_blocks_are_replaced(install: Install, card: Path) -> None:
     assert text.splitlines()[-1] == WATCH_CLOSE
 
 
-def test_both_generations_present_at_once(install: Install, card: Path) -> None:
-    """New and v1 blocks together leave one of each new block."""
+def test_blocks_present_twice_leave_one_of_each(install: Install, card: Path) -> None:
+    """A second copy of the blocks is replaced with the first, leaving one of each."""
     install('--with-watcher')
     new = startup_bytes(card).decode()
-    (card / 'linux' / 'user-startup.sh').write_text(new + '\n'.join(V1_UDEV + V1_WATCH) + '\n')
+    (card / 'linux' / 'user-startup.sh').write_text(new + '\n'.join(OLD_UDEV + OLD_WATCH) + '\n')
     assert install('--with-watcher').returncode == 0
     assert startup_bytes(card).decode() == new
 
@@ -329,7 +320,7 @@ def test_install_then_uninstall_restores_every_byte(
 
 def test_crlf_blocks_are_stripped(install: Install, card: Path) -> None:
     """Blocks whose marker lines ended in CR (a file saved on Windows) are still recognised."""
-    text = '\r\n'.join(['#!/bin/sh', 'keep', *V1_UDEV, *V1_WATCH, ''])
+    text = '\r\n'.join(['#!/bin/sh', 'keep', *OLD_UDEV, *OLD_WATCH, ''])
     (card / 'linux' / 'user-startup.sh').write_bytes(text.encode())
     assert install('--uninstall').returncode == 0
     assert startup_bytes(card) == b'#!/bin/sh\r\nkeep\r\n'
@@ -338,8 +329,8 @@ def test_crlf_blocks_are_stripped(install: Install, card: Path) -> None:
 @pytest.mark.parametrize(
     'lines',
     [
-        ['first', V1_UDEV[0], 'unterminated', 'last'],
-        ['first', V1_UDEV[2], V1_UDEV[0], 'last'],
+        ['first', UDEV_OPEN, 'unterminated', 'last'],
+        ['first', UDEV_CLOSE, UDEV_OPEN, 'last'],
         ['first', UDEV_OPEN, UDEV_OPEN, '# <<< party-line: udev <<<', 'last'],
     ],
     ids=['no-close', 'close-first', 'doubled-open'],
@@ -358,11 +349,11 @@ def test_a_broken_block_is_refused_and_nothing_changes(
     assert [path.name for path in (card / 'linux').iterdir()] == ['user-startup.sh']
 
 
-def test_uninstall_strips_both_spellings_and_the_folder(install: Install, card: Path) -> None:
-    """Uninstall removes new and v1 blocks and the folder, keeps the user's lines and the first backup."""
+def test_uninstall_strips_every_block_and_the_folder(install: Install, card: Path) -> None:
+    """Uninstall removes the blocks, a second copy too, and the folder, keeps the user's lines and the first backup."""
     install('--with-watcher')
     path = card / 'linux' / 'user-startup.sh'
-    path.write_text(path.read_text() + '\n'.join(V1_UDEV + V1_WATCH) + '\nafter\n')
+    path.write_text(path.read_text() + '\n'.join(OLD_UDEV + OLD_WATCH) + '\nafter\n')
     done = install('--uninstall')
     assert done.returncode == 0, done.stderr
     assert startup_bytes(card).decode() == STOCK + 'after\n'
@@ -523,7 +514,6 @@ def test_must_run_from_the_repository(install: Install, repo: Path, card: Path) 
     assert not (card / 'party-line').exists()
 
 
-WATCH_V1_OPEN, WATCH_V1_CLOSE = V1_WATCH[0], V1_WATCH[2]
 USER_TAIL = ['user line A', 'user line B', 'zaparoo start']
 
 
@@ -531,13 +521,12 @@ USER_TAIL = ['user line A', 'user line B', 'zaparoo start']
     'lines',
     [
         ['keep1', WATCH_OPEN, UDEV_OPEN, WATCH_CLOSE, UDEV_CLOSE, *USER_TAIL],
-        [V1_UDEV[0], UDEV_OPEN, V1_UDEV[2], UDEV_CLOSE, *USER_TAIL],
         ['keep1', UDEV_OPEN, WATCH_OPEN, WATCH_CLOSE, UDEV_CLOSE, *USER_TAIL],
         ['keep1', WATCH_CLOSE, *USER_TAIL],
         ['keep1', UDEV_OPEN, WATCH_CLOSE, *USER_TAIL],
         ['keep1', UDEV_OPEN, UDEV_CLOSE, UDEV_CLOSE, *USER_TAIL],
     ],
-    ids=['interleaved', 'interleaved-v1', 'nested', 'stray-close', 'wrong-close', 'double-close'],
+    ids=['interleaved', 'nested', 'stray-close', 'wrong-close', 'double-close'],
 )
 @pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
 def test_overlapping_blocks_are_refused_untouched(
@@ -707,12 +696,11 @@ def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) 
         'stop_process',
         'wait_gone',
         'stop_watcher',
-        'stop_v1_watcher',
         'warn_second_adapter',
         'go_live',
     ]
     functions = [re.search(rf'^{name}\(\) \{{\n.*?^\}}\n', text, re.S | re.M) for name in names]
-    constants = re.findall(r'^(?:WATCH_RUNNING|V1_WATCH_RUNNING|V1_INOTIFY_RUNNING)=.*$', text, re.M)
+    constants = re.findall(r'^WATCH_RUNNING=.*$', text, re.M)
     assert all(functions), names
     (tmp_path / 'stubs').mkdir(exist_ok=True)
 
@@ -721,7 +709,7 @@ def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) 
         script.write_text(
             'set -eu\n'
             + '\n'.join(constants)
-            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nV1_WATCHER=0\nSYS_TTY={tmp_path}/tty\n'
+            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nSYS_TTY={tmp_path}/tty\n'
             + ''.join(match.group(0) for match in functions if match)
             + body
         )
@@ -844,42 +832,6 @@ def test_going_live_will_not_start_a_second_watcher(
     assert done.returncode == 0, done.stderr
     assert 'still running; not starting another' in done.stdout
     assert not (tmp_path / 'started').exists()
-
-
-def test_going_live_stops_a_v1_watcher_and_its_helper(
-    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
-) -> None:
-    """When v1's watcher block was removed, its still-running shell and inotifywait are stopped too."""
-    (tmp_path / 'dest').mkdir()
-    (tmp_path / 'dest' / 'rt4k').write_text('exit 0\n')
-    stub('sleep', 'exit 0\n')
-    stub(
-        'ps',
-        'echo "  $(cat v1) root 100 S    /bin/sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
-        'echo "  $(cat editor) root 100 S    vi /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
-        'echo "  $(cat editors) root 100 S    vi a.sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
-        'echo "  $(cat bare) root 100 S    sh /media/fat/retrothink/rt4k-dv1-watch.sh"\n'
-        'echo "  $(cat helper) root 100 S    inotifywait -q -m -e close_write --format %f /tmp"\n'
-        'echo "  $(cat other) root 100 S    inotifywait -m /somewhere/else"\n',
-    )
-    done = live(
-        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >editors\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >bare\n'
-        'tail -f /dev/null >/dev/null 2>&1 &\necho $! >editor\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >v1\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >helper\ntail -f /dev/null >/dev/null 2>&1 &\necho $! >other\n'
-        'V1_WATCHER=1\nWITH_WATCHER=0\ngo_live\n'
-        'for name in v1 bare helper; do wait "$(cat $name)" 2>/dev/null || true; done\n'
-        'for name in v1 bare helper other editor editors; do kill -0 "$(cat $name)" 2>/dev/null && echo "$name-alive" || echo "$name-dead"; done\n'
-        'kill "$(cat other)" "$(cat editor)" "$(cat editors)" 2>/dev/null || true\n'
-    )
-    assert done.returncode == 0, done.stderr
-    assert 'earlier version' in done.stdout
-    assert done.stdout.split()[-6:] == [
-        'v1-dead',
-        'bare-dead',
-        'helper-dead',
-        'other-alive',
-        'editor-alive',
-        'editors-alive',
-    ]
 
 
 @pytest.mark.parametrize('args', [[], ['--with-watcher'], ['--uninstall']])
