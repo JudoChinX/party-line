@@ -65,3 +65,59 @@ def test_ctrl_c_in_a_replace_leaves_everything_in_order(
     assert port.lock_holder() is None
     assert rt4k.files['/a.bin'] == b'old' * 100
     assert [frame.kind for frame in rt4k.frames][-1] == rtl1.TYPE_ABORT
+
+
+_write_texts = {
+    'mv': {
+        'args': ['mv', '/s/a.bin', '/s/b.bin'],
+        'dry': '/s/a.bin would be moved to /s/b.bin',
+        'done': '/s/a.bin moved to /s/b.bin',
+        'keeps': None,
+    },
+    'mv_onto_a_file': {
+        'args': ['mv', '/s/a.bin', '/s/c.bin', '--replace'],
+        'dry': '/s/a.bin would be moved to /s/c.bin, replacing the file there',
+        'done': '/s/a.bin moved to /s/c.bin',
+        'keeps': 'c.bin',
+    },
+    'rm': {
+        'args': ['rm', '/s/a.bin'],
+        'dry': '/s/a.bin would be removed',
+        'done': '/s/a.bin removed',
+        'keeps': 'a.bin',
+    },
+    'mkdir': {
+        'args': ['mkdir', '/s/{braces}'],
+        'dry': '/s/{braces} would be made',
+        'done': '/s/{braces} made',
+        'keeps': None,
+    },
+}
+
+
+@pytest.mark.parametrize('case', _write_texts.values(), ids=list(_write_texts))
+def test_a_card_command_says_what_it_did_and_what_it_would_do(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], tmp_path: Path, case: dict[str, Any]
+) -> None:
+    """A dry run says what would be done and that nothing was; with --apply it says what was and where the old is."""
+    rt4k.files.update({'/s/': b'', '/s/a.bin': b'new', '/s/c.bin': b'old'})
+    assert cli.main(case['args']) == 0
+    assert capsys.readouterr().out.splitlines() == [case['dry'], 'Nothing was changed. Add --apply to do it.']
+    assert cli.main([*case['args'], '--apply']) == 0
+    kept = [str(path) for path in (tmp_path / 'replaced').glob(f'*/s/{case["keeps"]}')]
+    said = [f'the old file is kept in {path}' for path in kept]
+    assert capsys.readouterr().out.splitlines() == [case['done'], *said]
+    assert len(kept) == (case['keeps'] is not None)
+
+
+@pytest.mark.parametrize('command', ['mv', 'rm', 'mkdir'])
+def test_the_help_of_a_card_command_says_what_it_does_without_apply(
+    capsys: pytest.CaptureFixture[str], command: str
+) -> None:
+    """Each says so, and `rm` that a file is copied first and a folder that is not empty is refused."""
+    assert cli.main([command, '--help']) == 0
+    said = ' '.join(capsys.readouterr().out.split())
+    assert 'Without --apply it only says what would be done.' in said
+    if command == 'rm':
+        assert 'a file is copied to the MiSTer first' in said
+        assert 'refuses a folder that is not empty' in said

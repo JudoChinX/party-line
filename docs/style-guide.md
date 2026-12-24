@@ -186,7 +186,7 @@ A command that writes to the unit's card is an internal row that only `writes._s
 and as that call's argument in `writes.py`, with its row in the guarantee tests' `WRITE_ROWS` and `_writes`.
 
 A command that changes the unit (writes) is not added to the table lightly: it needs the fence, and the test that
-pins where its word may appear, that `peek`, `poke`, `apply`, `snap` and `rm` already have.
+pins where its word may appear, that `peek`, `poke`, `apply`, `snap` and the screenshot delete (row `rm`) already have.
 
 ## Commits and pull requests
 

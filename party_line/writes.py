@@ -1,6 +1,7 @@
 """The commands that change the unit's card.
 
-Each reads first, keeps a copy of what it would replace, and sends nothing that changes the card without `apply`.
+Each reads first, keeps a copy of the file it would replace or remove, and sends nothing that changes the card
+without `apply`.
 """
 
 from __future__ import annotations
@@ -17,8 +18,12 @@ from party_line import api
 from party_line import commands
 from party_line import port
 from party_line import session
+from party_line import wording
 
 KEPT = '/media/fat/party-line/replaced'
+# How long `mv`, `rm` and `mkdir` wait for the unit's line. A delete of a large file was not timed, and silence leaves
+# it unknown whether the write was done; a reply ends the wait at once.
+WRITE_FIRST_S = 5.0
 
 _FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
 # The first folder of one time has no number; the others are numbered up to this.
@@ -38,12 +43,11 @@ def _asked(link: session.Session, path: str) -> list[str]:
     return lines
 
 
-def _carried(name: str, data: commands.Data, work: Callable[[], list[str]]) -> api.Result:
+def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: Callable[[], list[str]]) -> api.Result:
     """Run a write's work and give its Result; a failure keeps the data as the work has filled it so far.
 
-    The message of a failure says so when whether the write was done is not known (`applied` is None), with the
-    command that settles it, and where the old file is once a copy was made. `stat` gives only type, size and a time
-    the unit does not set, so for a file that was replaced the command is the one that gives the content's sha256.
+    The message of a failure says so when whether the write was done is not known (`applied` is None), with what
+    `settles` gives, the clause that names what tells, and where the old file is once a copy was made.
     """
     try:
         result = api.Result(name, True, data, work())
@@ -51,9 +55,7 @@ def _carried(name: str, data: commands.Data, work: Callable[[], list[str]]) -> a
         result = api.failure(name, error)
         message = str(error)
         if data['applied'] is None:
-            path = _pasteable(str(data['path']))
-            check = f'the sha256 that rt4k --json get {path} gives' if data.get('replaced') else f'rt4k stat {path}'
-            message += f'; whether it was done is not known: {check} says'
+            message += f'; whether it was done is not known: {settles()}'
         if data.get('kept'):
             message += f'; the old file is kept in {data["kept"]}'
         result.data = data
@@ -111,6 +113,25 @@ def _keep(link: session.Session, path: str, size: str) -> str:
     # save() flushes the copy and its own folder, not the new folders above it.
     os.sync()
     return target
+
+
+def _may_replace(path: str, found: dict[str, str], replace: bool) -> None:
+    """Refuse to write over what is at a path unless it is a file, `replace` is given and a copy of it can be kept.
+
+    Args:
+        path: The target.
+        found: What `_stat` said is there.
+        replace: Whether --replace was given.
+
+    Raises:
+        session.RefusedError: For a folder, a file without `replace`, or a file too large to keep.
+        session.SessionError: If the unit gave no usable size for the file.
+    """
+    if found['t'] == 'D':
+        raise session.RefusedError(f'{path} is a folder, which is never replaced', [])
+    if not replace:
+        raise session.RefusedError(f'{path} is there: --replace replaces it', [])
+    _size(path, found.get('sz', ''))
 
 
 def _need_folder(link: session.Session, path: str) -> None:
@@ -185,6 +206,43 @@ def _send(
     return reply.lines
 
 
+def _settle(data: commands.Data, word: str, send: Callable[[], list[str]], forced: bool = False) -> list[str]:
+    """Send a write that is one line of text, and set `applied` from the whole reply to it.
+
+    The session takes any line it did not expect for a refusal, so a damaged `ok` line would read as "not done" for
+    a write that was. So `applied` is False only when the whole reply is one line the unit is known to refuse with,
+    True only when it is the one `<word> ok`, and None for anything else, silence included. A forced write may
+    have deleted its target before the step that failed, so after one only `Bad Command...` makes it False.
+
+    Args:
+        data: The result's data.
+        word: The command's first word.
+        send: Sends the line through the gate and gives the reply.
+        forced: Whether the line is one that deletes what is in its way, as `mv -f` does.
+
+    Raises:
+        session.RefusedError: For a known refusal, or an error line after a forced write.
+        session.NoReplyError: If the unit says nothing.
+        session.SessionError: For any other reply.
+    """
+    data['applied'] = None
+    try:
+        lines = send()
+    except session.NoReplyError:
+        raise session.NoReplyError(f'no reply to {word}') from None
+    except (session.MissingError, session.RefusedError) as error:
+        lines = error.lines
+    if lines != [f'{word} ok']:
+        if len(lines) == 1 and wording.refuses_write(lines[0], word):
+            if forced and not lines[0].startswith(wording.BAD_COMMAND):
+                raise session.RefusedError(f'the unit answered {word} with an error: {lines[0]}', lines)
+            data['applied'] = False
+            raise session.RefusedError(f'the unit refused {word}: {lines[0]}', lines)
+        raise session.SessionError(f"the unit's answer to {word} cannot be read: {lines!r}")
+    data['applied'] = True
+    return lines
+
+
 def _size(path: str, size: str) -> int:
     """The size `stat` gave for a file that is to be kept, as a number.
 
@@ -196,7 +254,7 @@ def _size(path: str, size: str) -> int:
         raise session.SessionError(f'the unit gave no usable size for {path}: {size!r}')
     if int(size) > session.MAX_FILE:
         raise session.RefusedError(
-            f'{path} is {size} bytes, over the {session.MAX_FILE} that can be kept, so it is not replaced', []
+            f'{path} is {size} bytes, over the {session.MAX_FILE} that can be kept, so it is left as it is', []
         )
     return int(size)
 
@@ -207,7 +265,8 @@ def _stat(link: session.Session, path: str) -> Optional[dict[str, str]]:
     Each whole reply is judged, and it must be one line. An earlier `stat`'s late NOSUCH can arrive alone, ahead of
     this one's answer, so a NOSUCH is not believed once: the path is asked again, and it is None only when that
     second whole reply is the one NOSUCH line too. A path that is there is asked for once. A line that says something
-    is there must be F or D and name the path asked, in any case of letters.
+    is there must name the path asked, in any case of letters, and be F, or D with `sz` exactly `0`, as every folder
+    line measured had: a damaged `t` must not make a file pass for a folder, which is removed without a copy.
 
     Raises:
         session.RefusedError: If the unit says neither.
@@ -222,9 +281,97 @@ def _stat(link: session.Session, path: str) -> Optional[dict[str, str]]:
         head, _, name = line.partition(' nm=')
         fields = commands.parse_fields([head])
         # The card does not tell case apart.
-        if not head.startswith('stat ') or fields.get('t') not in ('F', 'D') or name.lower() != path.lower():
+        known = fields.get('t') == 'F' or (fields.get('t'), fields.get('sz')) == ('D', '0')
+        if not head.startswith('stat ') or not known or name.lower() != path.lower():
             raise session.RefusedError(f'the unit did not say what {path} is: {lines[-1]}', lines)
     return fields
+
+
+def _there(link: session.Session, path: str) -> dict[str, str]:
+    """What is at a path that must hold something, as `_stat` gives it.
+
+    Raises:
+        session.RefusedError: If nothing is there, or the unit does not say what is.
+    """
+    found = _stat(link, path)
+    if found is None:
+        raise session.RefusedError(f'{path} is not there on the card', [])
+    return found
+
+
+def mkdir(link: session.Session, path: str, apply: bool) -> api.Result:
+    """Make a folder on the card, on an open session. Its parents are not made.
+
+    Args:
+        link: The open session.
+        path: The folder to make.
+        apply: Whether to do it; without it the card is only read.
+
+    Returns:
+        A Result whose data has `applied` (None when it is not known) and `path`.
+    """
+    data: commands.Data = {'applied': False, 'path': path}
+
+    def work() -> list[str]:
+        commands.validate_write_path(path)
+        if _stat(link, path) is not None:
+            raise session.RefusedError(f'{path} is there already', [])
+        lines: list[str] = []
+        if apply:
+            lines = _settle(data, 'mkdir', lambda: _send(link, apply, 'card-mkdir', path, first=WRITE_FIRST_S))
+        return lines
+
+    return _carried('mkdir', data, lambda: f'rt4k stat {_pasteable(path)} says', work)
+
+
+def mv(link: session.Session, source: str, target: str, replace: bool, apply: bool) -> api.Result:
+    """Move or rename a file or a folder on the card, on an open session.
+
+    Args:
+        link: The open session.
+        source: The name to move.
+        target: Its new path.
+        replace: Whether a file at the target may be replaced; its content is kept under KEPT first.
+        apply: Whether to do it; without it the card is only read.
+
+    Returns:
+        A Result whose data has `applied` (None when it is not known), `from`, `to`, `replaced` (whether there is a
+        file at the target that the move replaces or would) and `kept` (the copy of that file, or None).
+    """
+    data: commands.Data = {'applied': False, 'from': source, 'to': target, 'replaced': False, 'kept': None}
+
+    def work() -> list[str]:
+        commands.check_mv(source, target, replace)
+        _there(link, source)
+        found = _stat(link, target)
+        if found is not None:
+            _may_replace(target, found, replace)
+        data['replaced'] = found is not None
+
+        def send() -> list[str]:
+            # `-f` only for the file that was found and kept: without it the unit refuses a name that has appeared.
+            if found is None:
+                said = _send(link, apply, 'card-mv', source, first=WRITE_FIRST_S, target=target)
+            else:
+                said = _send(link, apply, 'card-mv-force', source, first=WRITE_FIRST_S, target=target)
+            return said
+
+        lines: list[str] = []
+        if apply:
+            if found is not None:
+                data['kept'] = _keep(link, target, found['sz'])
+            lines = _settle(data, 'mv', send, found is not None)
+        return lines
+
+    def settles() -> str:
+        clause = f'rt4k stat {_pasteable(source)} says, as the name is gone once it was moved'
+        if data['replaced']:
+            # The source alone does not tell: `mv -f` may have deleted the target and moved nothing.
+            old = _pasteable(target)
+            clause += f'; the old file at {old} may be gone either way, which rt4k stat {old} says'
+        return clause
+
+    return _carried('mv', data, settles, work)
 
 
 def put(link: session.Session, content: bytes, path: str, replace: bool, apply: bool) -> api.Result:
@@ -256,18 +403,14 @@ def put(link: session.Session, content: bytes, path: str, replace: bool, apply: 
         found = _stat(link, path)
         if found is None:
             _need_folder(link, path)
-        elif found['t'] == 'D':
-            raise session.RefusedError(f'{path} is a folder, which is never replaced', [])
-        elif not replace:
-            raise session.RefusedError(f'{path} is there: --replace replaces it', [])
         else:
-            _size(path, found.get('sz', ''))
+            _may_replace(path, found, replace)
         data['replaced'] = found is not None
         lines: list[str] = []
         if apply:
             with link.transfer():
                 if found is not None:
-                    data['kept'] = _keep(link, path, found.get('sz', ''))
+                    data['kept'] = _keep(link, path, found['sz'])
                 data['applied'] = None
                 try:
                     lines = _send(link, apply, 'card-put', path, content)
@@ -280,7 +423,81 @@ def put(link: session.Session, content: bytes, path: str, replace: bool, apply: 
                 data['applied'] = True
         return lines
 
-    return _carried('put', data, work)
+    def settles() -> str:
+        # `stat` gives only type, size and a time the unit does not set, so a replaced file is told by its content.
+        pasted = _pasteable(path)
+        told = f'the sha256 that rt4k --json get {pasted} gives' if data['replaced'] else f'rt4k stat {pasted}'
+        return f'{told} says'
+
+    return _carried('put', data, settles, work)
+
+
+def rm(link: session.Session, path: str, apply: bool) -> api.Result:
+    """Remove a file or an empty folder from the card, on an open session; a file is kept under KEPT first.
+
+    Args:
+        link: The open session.
+        path: What to remove.
+        apply: Whether to do it; without it the card is only read.
+
+    Returns:
+        A Result whose data has `applied` (None when it is not known), `path`, `type` (`F` or `D`, as `stat` says),
+        `size` (a file's bytes, None for a folder) and `kept` (the copy of the file, or None).
+    """
+    data: commands.Data = {'applied': False, 'path': path, 'type': None, 'size': None, 'kept': None}
+
+    def work() -> list[str]:
+        commands.validate_write_path(path)
+        found = _there(link, path)
+        data['type'] = found['t']
+        if found['t'] == 'F':
+            data['size'] = _size(path, found.get('sz', ''))
+        lines: list[str] = []
+        if apply:
+            if found['t'] == 'F':
+                data['kept'] = _keep(link, path, found['sz'])
+            lines = _settle(data, 'rm', lambda: _send(link, apply, 'card-rm', path, first=WRITE_FIRST_S))
+        return lines
+
+    return _carried('rm', data, lambda: f'rt4k stat {_pasteable(path)} says', work)
+
+
+def run_mkdir(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Make a folder on the card: take the lock, find the unit, and do as `mkdir` does.
+
+    Args:
+        path: The folder to make.
+        apply: Whether to do it.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `mkdir`; a path that cannot be used is `invalid_argument` and nothing is sent.
+    """
+    try:
+        commands.validate_write_path(path)
+    except commands.ValidationError as error:
+        return api.failure('mkdir', error)
+    return api.with_session('mkdir', wait_s, lambda link: mkdir(link, path, apply))
+
+
+def run_mv(source: str, target: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Move or rename on the card: take the lock, find the unit, and do as `mv` does.
+
+    Args:
+        source: The name to move.
+        target: Its new path.
+        replace: Whether a file at the target may be replaced.
+        apply: Whether to do it.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `mv`; paths that cannot be used are `invalid_argument` and nothing is sent.
+    """
+    try:
+        commands.check_mv(source, target, replace)
+    except commands.ValidationError as error:
+        return api.failure('mv', error)
+    return api.with_session('mv', wait_s, lambda link: mv(link, source, target, replace, apply))
 
 
 def run_put(source: str, path: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
@@ -302,3 +519,21 @@ def run_put(source: str, path: str, replace: bool, apply: bool, wait_s: float = 
     except commands.ValidationError as error:
         return api.failure('put', error)
     return api.with_session('put', wait_s, lambda link: put(link, content, path, replace, apply))
+
+
+def run_rm(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Remove a file or an empty folder from the card: take the lock, find the unit, and do as `rm` does.
+
+    Args:
+        path: What to remove.
+        apply: Whether to do it.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `rm`; a path that cannot be used is `invalid_argument` and nothing is sent.
+    """
+    try:
+        commands.validate_write_path(path)
+    except commands.ValidationError as error:
+        return api.failure('rm', error)
+    return api.with_session('rm', wait_s, lambda link: rm(link, path, apply))

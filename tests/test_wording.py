@@ -61,3 +61,21 @@ _put_refusal_cases = {
 def test_only_a_known_refusal_of_a_put_line_is_one(case: dict) -> None:
     """Anything else may stand for an open upload."""
     assert wording.refuses_put(case['text']) is case['refused']
+
+
+_write_refusals = {
+    'the_words_error': ('mv err=64 EXIST', True),
+    'a_bad_command': ('Bad Command: mv /a|/b', True),
+    'another_words_error': ('rm err=2 NOSUCH', False),
+    'no_name': ('mv err=64', False),
+    'more_after_the_name': ('mv err=64 EXIST mv ok', False),
+    'bytes_before_it': ('x mv err=64 EXIST', False),
+    'the_ok_line': ('mv ok', False),
+}
+
+
+@pytest.mark.parametrize('case', _write_refusals.values(), ids=list(_write_refusals))
+def test_only_the_units_known_lines_refuse_a_write(case: tuple[str, bool]) -> None:
+    """Anything else leaves it unknown whether the write was done."""
+    text, refused = case
+    assert wording.refuses_write(text, 'mv') is refused

@@ -31,12 +31,21 @@ EXIT_CODES = {
     api.UNSUPPORTED: 2,
     api.VERIFY: 1,
 }
+MKDIR_HELP = "Make a folder on the unit's card. Without --apply it only says what would be done."
 MODE_HELP = (
     'The input mode the unit measures, and the mode text it shows on screen when a menu page or the first page of the '
     'status overlay is up. Offered only on firmware it was measured on.'
 )
+MV_HELP = (
+    "Move or rename on the unit's card; a file that --replace moves over is copied to the MiSTer first. Without "
+    '--apply it only says what would be done.'
+)
 PROG = 'rt4k'
 PUT_HELP = "Put a file on the unit's card; without --apply it only says what would be done."
+RM_HELP = (
+    "Remove a file or an empty folder from the unit's card; a file is copied to the MiSTer first. The unit refuses a "
+    'folder that is not empty. Without --apply it only says what would be done.'
+)
 SET_HELP = (
     'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set get --all`, '
     '`set NAME VALUE [NAME VALUE ...]`.'
@@ -56,10 +65,20 @@ WATCH_HELP = (
     f'interrupted. It prints nothing; what it did is in the log, {watch.LOG}.'
 )
 
+# What a write prints when it was done, and what a dry run of it prints; the fields are those of its data.
+_SAID = {
+    'mkdir': ('{path} made', '{path} would be made'),
+    'mv': ('{from} moved to {to}', '{from} would be moved to {to}'),
+    'put': ('{path} written, {size} bytes', '{path} would be written, {size} bytes'),
+    'rm': ('{path} removed', '{path} would be removed'),
+}
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
 # The commands that change the card: each is `writes.run_<name>`, with the arguments `_add_writes` gives it.
 _WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
+    'mkdir': lambda args: writes.run_mkdir(args.path, args.apply, api.LOCK_WAIT_S),
+    'mv': lambda args: writes.run_mv(args.source, args.target, args.replace, args.apply, api.LOCK_WAIT_S),
     'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
+    'rm': lambda args: writes.run_rm(args.path, args.apply, api.LOCK_WAIT_S),
 }
 
 
@@ -93,11 +112,20 @@ def _emit(result: api.Result, as_json: bool, extra: bool = False) -> None:
 
 def _add_writes(subparsers: Any) -> None:
     """Add the subcommands of _WRITES to the parser."""
-    sub = subparsers.add_parser('put', help=PUT_HELP, description=PUT_HELP)
-    sub.add_argument('file', metavar='FILE', help='the file to send')
-    sub.add_argument('path', metavar='PATH', help='where on the card to put it')
-    sub.add_argument('--replace', action='store_true', help='replace a file that is there, keeping a copy of it')
-    sub.add_argument('--apply', action='store_true', help='do it; without this, only say what would be done')
+    put = subparsers.add_parser('put', help=PUT_HELP, description=PUT_HELP)
+    put.add_argument('file', metavar='FILE', help='the file to send')
+    put.add_argument('path', metavar='PATH', help='where on the card to put it')
+    put.add_argument('--replace', action='store_true', help='replace a file that is there, keeping a copy of it')
+    mv = subparsers.add_parser('mv', help=MV_HELP, description=MV_HELP)
+    mv.add_argument('source', metavar='FROM', help='the file or folder on the card')
+    mv.add_argument('target', metavar='TO', help='its new path')
+    mv.add_argument('--replace', action='store_true', help='move over a file that is there, keeping a copy of it')
+    rm = subparsers.add_parser('rm', help=RM_HELP, description=RM_HELP)
+    rm.add_argument('path', metavar='PATH', help='the file or empty folder to remove')
+    mkdir = subparsers.add_parser('mkdir', help=MKDIR_HELP, description=MKDIR_HELP)
+    mkdir.add_argument('path', metavar='PATH', help='the folder to make; its parent must be there')
+    for parser in (put, mv, rm, mkdir):
+        parser.add_argument('--apply', action='store_true', help='do it; without this, only say what would be done')
 
 
 def _cursor_lines(data: dict[str, Any]) -> list[str]:
@@ -147,7 +175,7 @@ def _lines(result: api.Result, extra: bool) -> list[str]:
         'mode': lambda: _mode_lines(result.data),
         'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
         'osd2': lambda: [f'on={result.data["on"]} osk={result.data["osk"]}', *result.data['rows']],
-        'put': lambda: _write_lines(result),
+        **dict.fromkeys(_WRITES, lambda: _write_lines(result)),
     }
     return own[result.command]() if result.command in own else result.raw
 
@@ -303,13 +331,13 @@ def _watch(args: argparse.Namespace) -> int:
 def _write_lines(result: api.Result) -> list[str]:
     """What a write prints: what was written and where the old file is kept, or what would be, and that nothing was."""
     data = result.data
-    size = f'{data["size"]} bytes'
+    done, would = (said.format_map(data) for said in _SAID[result.command])
     if data['applied']:
-        kept = [f'the old file is kept in {data["kept"]}'] if data['kept'] else []
-        lines = [f'{data["path"]} written, {size}', *kept]
+        kept = [f'the old file is kept in {data["kept"]}'] if data.get('kept') else []
+        lines = [done, *kept]
     else:
-        replacing = ', replacing the file there' if data['replaced'] else ''
-        lines = [f'{data["path"]} would be written, {size}{replacing}', 'Nothing was changed. Add --apply to do it.']
+        replacing = ', replacing the file there' if data.get('replaced') else ''
+        lines = [f'{would}{replacing}', 'Nothing was changed. Add --apply to do it.']
     return lines
 
 

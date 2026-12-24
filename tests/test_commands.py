@@ -48,6 +48,20 @@ _render_cases = {
     'snap_take_2': {'name': 'snap-take', 'value': '2', 'expected': 'snap 2'},
     'rm': {'name': 'rm', 'value': '/screenshots/snap 0.png', 'expected': 'rm /screenshots/snap 0.png'},
     'wake': {'name': 'wake', 'value': None, 'expected': 'pwr on'},
+    'card_mv': {
+        'name': 'card-mv',
+        'value': '/a b.bin',
+        'fields': {'target': '/c/d e.bin'},
+        'expected': 'mv /a b.bin|/c/d e.bin',
+    },
+    'card_mv_force': {
+        'name': 'card-mv-force',
+        'value': '/a.bin',
+        'fields': {'target': '/b.bin'},
+        'expected': 'mv -f /a.bin|/b.bin',
+    },
+    'card_rm': {'name': 'card-rm', 'value': '/rt4kup.bin', 'expected': 'rm /rt4kup.bin'},
+    'card_mkdir': {'name': 'card-mkdir', 'value': '/profile/My Profiles', 'expected': 'mkdir /profile/My Profiles'},
     'vmeas_info': {'name': 'vmeas-info', 'value': '2', 'expected': 'vmeas -s 2'},
     'vmeas_chunk': {
         'name': 'vmeas-chunk',
@@ -171,6 +185,46 @@ def test_a_line_of_255_characters_is_rendered_and_one_of_256_is_refused() -> Non
     assert len(row.render(path, size=3, digest='0' * 64)) == commands.MAX_LINE_LENGTH == 255
     with pytest.raises(commands.ValidationError, match='255'):
         row.render(path + 'a', size=3, digest='0' * 64)
+
+
+_target_refuse_cases = {
+    'a_pipe': '/a|b',
+    'two_commands': '/a\rrm /b',
+    'the_root': '/',
+    'relative': 'a.bin',
+    'dotdot': '/a/../b',
+    'not_a_string': 3,
+}
+
+
+@pytest.mark.parametrize('target', list(_target_refuse_cases.values()), ids=list(_target_refuse_cases))
+@pytest.mark.parametrize('name', ['card-mv', 'card-mv-force'])
+def test_a_target_is_held_to_the_rows_path_rule(name: str, target: object) -> None:
+    """Test the second path of a `mv` is checked as the first is."""
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME[name].render('/a.bin', target=target)
+
+
+def test_a_row_without_a_path_rule_takes_no_target() -> None:
+    """Test there is nothing to check a target by, so none is formatted."""
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['peek'].render(offset=0, length=4, target='/b.bin')
+
+
+_line_cases = {
+    'mv': {'name': 'card-mv', 'target': 100},
+    'mv_force': {'name': 'card-mv-force', 'target': 97},
+}
+
+
+@pytest.mark.parametrize('case', _line_cases.values(), ids=list(_line_cases))
+def test_a_mv_line_of_255_characters_is_rendered_and_one_of_256_is_refused(case: dict) -> None:
+    """Test the limit counts both paths."""
+    row = commands.BY_NAME[case['name']]
+    source, target = '/' + 'a' * 150, '/' + 'b' * (case['target'] - 1)
+    assert len(row.render(source, target=target)) == 255
+    with pytest.raises(commands.ValidationError, match='255'):
+        row.render(source, target=target + 'b')
 
 
 _readable_spaced_cases = {
@@ -593,6 +647,10 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'vmeas-info',
         'vmeas-chunk',
         'card-put',
+        'card-mv',
+        'card-mv-force',
+        'card-rm',
+        'card-mkdir',
     }
 
 
@@ -710,13 +768,17 @@ def test_parse_sget_describes_the_block() -> None:
     assert commands.BY_NAME['sget'].parse(b'', {})['ver'] == ''
 
 
-def test_only_load_poke_snap_take_and_rm_expect_a_fixed_line() -> None:
-    """Four rows must see a fixed line, and only 'prof load' repeats its path."""
+def test_only_these_rows_expect_a_fixed_line() -> None:
+    """The rows that must see a fixed line, and only 'prof load' repeats its path."""
     assert [(command.name, command.expect, command.echo) for command in commands.COMMANDS if command.expect] == [
         ('load', 'prof load ok', 'profile'),
         ('poke', 'poke ok', None),
         ('snap-take', 'snap: ', None),
         ('rm', 'rm ok', None),
+        ('card-mv', 'mv ok', None),
+        ('card-mv-force', 'mv ok', None),
+        ('card-rm', 'rm ok', None),
+        ('card-mkdir', 'mkdir ok', None),
     ]
 
 

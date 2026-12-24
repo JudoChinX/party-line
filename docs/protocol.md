@@ -94,9 +94,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends, 22 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
+These are all the first words the package ever sends, 24 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
 `ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`, `status`,
-`put`. The replies, with their prefixes stripped:
+`put`, `mv`, `mkdir`. The replies, with their prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|
@@ -109,6 +109,9 @@ These are all the first words the package ever sends, 22 of them: `ver`, `prof`,
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
 | `status` | five lines that each begin `status `, of `key=value` pairs: `fw`, `tag`, `model`, `ver_int`, `uptime_s`, `baud`; `input_source`, `input_ic`, `output_res`, `sd`, `xfer`; `loop_min_us`, `loop_avg_us`, `loop_max_us`, `loop_n`; `oerr`, `ring_drop`, `queue_drop`, `linedrop`, `u5oerr`; and `profile=<the loaded profile>`, whole with its spaces; at 1,000,000 baud | recorded on 1.99.26 |
 | `put <size> <sha256> <path>` | `put ready nonce=0x<4 hex digits>`, then frames and `put done` (see [Uploads](#uploads)) | measured on 1.99.26 with a separate probe; not run through the package |
+| `mv <from>\|<to>`; `mv -f <from>\|<to>` | `mv ok`, or `mv err=<number> <NAME>` (see [Moving, removing and making folders](#moving-removing-and-making-folders)) | measured on 1.99.26 with a separate probe; not run through the package |
+| `rm <path>` | `rm ok`, or `rm err=<number> <NAME>` | measured on 1.99.26 with a separate probe; through the package, seen for a capture only (see [Screenshots](#screenshots)) |
+| `mkdir <path>` | `mkdir ok`, or `mkdir err=<number> <NAME>` | measured on 1.99.26 with a separate probe; not run through the package |
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
@@ -118,16 +121,17 @@ These are all the first words the package ever sends, 22 of them: `ver`, `prof`,
 On the four input modes read on 1.99.26, the byte at `0x18` of the `vmeas` block for source 0 held the number of the
 input mode in use: 113, 120, 121 and 124. `rt4k mode` reads the number there, so it works with the menu closed.
 
-Paths are absolute on the unit's card for `ls`, `stat`, `get` and `put`. `stat`, `get` and `put` take spaces inside a
-name, which the unit takes whole (measured on 1.99.26 for each word); the package refuses them in an `ls` path (its own
-rule). A path to `put` has no `|`, backslash, empty name or space at either end of a name. `prof load` takes a path
-relative to `/profile`, ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a
-character outside printable ASCII, or more than 200 characters, and any command line of more than 255 characters, not
-counting its `\r`, which the unit drops without a word. A button is one of the names in `commands.REMOTE_KEYS`.
-The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops `ls` at 512 entries and
-says so in an `ls truncated` line, which the package reports as `truncated`.
+Paths are absolute on the unit's card for `ls`, `stat`, `get`, `put`, `mv`, `rm` and `mkdir`. All but `ls` take spaces
+inside a name, which the unit takes whole (measured on 1.99.26 for each word); the package refuses them in an `ls` path
+(its own rule). A path that is written has no `|`, backslash, empty name or space at either end of a name. `prof load`
+takes a path relative to `/profile`, ending in `.rt4`, and may contain spaces. The package refuses any path with a `..`
+segment, a character outside printable ASCII, or more than 200 characters, and any command line of more than 255
+characters, not counting its `\r`, which the unit drops without a word. A button is one of the names in
+`commands.REMOTE_KEYS`. The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops
+`ls` at 512 entries and says so in an `ls truncated` line, which the package reports as `truncated`.
 
-The package waits 0.6 s for the first line of a reply, then 0.18 s after each line for another, and ends a reply
+The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir` and the `rm` of `rt4k rm`; 2 s for the
+capture of `snap` and the `rm` of `shot --rm`), then 0.18 s after each line for another, and ends a reply
 early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`, a missing file, though not
 for `stat`, whose reply is read until the unit goes quiet so that it can be judged whole). It gives up on a reply after
 30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
@@ -282,6 +286,31 @@ can start anywhere, which is what lets a screenshot be read by rows without read
 Measured on one RT4K Pro on firmware 1.99.21: one window of 262,144 bytes takes about 6.6 s. A 1920x1080 screenshot is read in 24
 windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes. On 1.99.26, `rt4k shot output -o FILE
 --sdr --rm` of a 4K HDR capture took 12 min 6 s, with the capture and the viewing copy.
+
+## Moving, removing and making folders
+
+What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the package:
+
+| Sent | Reply |
+|---|---|
+| `mv <from>\|<to>` | `mv ok`, for a file and for a folder; `mv err=64 EXIST` when the new name is taken; `mv err=2 NOSUCH` for a name that is not there |
+| `mv -f <from>\|<to>` | `mv ok` onto a file that is there |
+| `rm <path>` | `rm ok`, for a file and for an empty folder; `rm err=70 NOTEMPTY`; `rm err=2 NOSUCH` |
+| `mkdir <path>` | `mkdir ok`; `mkdir err=64 EXIST`; `mkdir err=2 NOSUCH` when the parent is not there |
+
+- Each answered within 0.1 s. How long the unit takes to delete a large file was not measured, so the package waits 5 s
+  for the line.
+- The package asks what is at each path (`stat`, as for `put`) before it sends the word. It sends `mv -f` only over a
+  file it has found and copied, so the unit refuses a name that appeared in between.
+- It does not send `mv` onto a folder, or of a name onto itself or below itself, compared without case, `.` segments
+  and the dots that end a name (FAT drivers drop them; the unit was not asked). What the unit does with a folder moved
+  below itself was not measured.
+- A `stat` line is believed to name a folder only with `sz=0`, as every folder line measured had; any other folder line
+  is refused, for every command that asks, and nothing is sent. A file that `rm` removes is always copied first.
+- A write was not done only if the whole reply is one line of `Bad Command...` or `<word> err=<number> <NAME>`, and was
+  done only if it is `<word> ok`. After anything else, silence included, the package says that it is not known.
+- An error line after `mv -f` leaves it unknown too: the unit may delete the target before it renames (inferred; only
+  `mv ok` was seen), so the package names a `stat` of both paths.
 
 ## Uploads
 
@@ -549,6 +578,8 @@ The package sends the following, but it has not been run on hardware, or only on
 - `rt4k counters` through the package: it has not been run on a unit. The reply it reads was recorded with a separate
   probe on 1.99.26. Firmware 1.77.0 gave the same five lines to another serial client; no reply from any other firmware
   the package accepts was recorded.
+- `rt4k mv`, `rm` and `mkdir` through the package: they have run against the fake only. The replies they read were
+  measured with a separate probe (see [Moving, removing and making folders](#moving-removing-and-making-folders)).
 - `rt4k put` and `Session.upload()` through the package: they have run against the fake only. What they follow was
   measured with a separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on
   1.99.26.
