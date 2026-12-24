@@ -160,7 +160,7 @@ still be working, what a blinking red LED means and how to recover.
 may not have restarted yet. `applied` is true all the same, and means no more than that the unit answers on that
 version.
 
-`fwup go` has not been run on a unit through the package, and what the unit prints for it is not recorded.
+`fwup go --apply` has not been run on a unit through the package, and what the unit prints for it is not recorded.
 
 ## What `data` holds, per command
 
@@ -417,9 +417,6 @@ $ rt4k --json save DV1/SNES.rt4 --replace --apply
 {"schema": 1, "command": "save", "ok": true, "data": {"applied": true, "path": "/profile/DV1/SNES.rt4", "replaced": true, "kept": "/media/fat/party-line/replaced/20261224T101500Z/profile/DV1/SNES.rt4"}, "raw": ["prof save ok"], "error": null}
 ```
 
-`mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package, nor has `put`: their replies are
-answered here by the fake in the words a separate probe recorded on 1.99.26.
-
 `fwup check`, with a new version staged. The token is a new one each time:
 
 ```
@@ -434,8 +431,7 @@ $ rt4k --json fwup go --apply
 {"schema": 1, "command": "fwup go", "ok": true, "data": {"applied": true, "running": "1.99.21", "staged": "1.99.27", "firmware": "1.99.27"}, "raw": ["fwup ok version=1.99.27 token=1a2b3c4d"], "error": null}
 ```
 
-`fwup check` has not been run on a unit through the package either: the fake answers it in the words a separate probe
-recorded. Nor has `fwup go`, and what the unit prints for it is not recorded, so how the fake answers it is invented.
+What the unit prints for `fwup go` is not recorded, so how the fake answers it is invented.
 
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
 and exits 0; both print nothing.
@@ -596,7 +592,7 @@ too:
 | `Session.download(command)` | One acknowledged download, such as the menu. |
 | `Session.fetch(command, path, offset=0, length=None)` | A file, or a part of it. |
 | `Session.fetch_ranges(command, path, ranges)` | Several parts of a file. |
-| `Session.upload(command, path, content)` | Sends `content` to the card. The unit overwrites a file that is there without asking, and this keeps no copy: use `writes.put` for that. The package's one row that uploads, `card-put`, is for `writes` only; a row of the caller's is of kind `commands.KIND_UPLOAD`, with `{}` for the path, the fields `{size}` and `{digest}`, and an `arg` and a `validate` for the path. It has run against the fake unit only. |
+| `Session.upload(command, path, content)` | Sends `content` to the card. The unit overwrites a file that is there without asking, and this keeps no copy: use `writes.put` for that. The package's one row that uploads, `card-put`, is for `writes` only; a row of the caller's is of kind `commands.KIND_UPLOAD`, with `{}` for the path, the fields `{size}` and `{digest}`, and an `arg` and a `validate` for the path. |
 | `Session.transfer()` | A `with` block at 1,000,000 baud. The transfers inside it share one change of speed, and it may be nested. |
 
 The methods of a session raise rather than return a failed `Result`: `commands.ValidationError` for an argument that is

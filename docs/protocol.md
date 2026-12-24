@@ -9,8 +9,9 @@ what the `party_line` package sends and expects, and says for each part how much
 and `status`, the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in
 `tests/fixtures/` too (see
 [below](#seen-on-19926)). The reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`, `osd2`) were measured with
-another serial client, and then run through the package on the unit, which gave the same replies. `counters` was
-measured with a separate probe and has not been run through the package (see [Not confirmed](#not-confirmed)).
+another serial client, and then run through the package on the unit, which gave the same replies. `counters`, the
+writes to the card and `fwup check` were measured with a separate probe, and then run through the package on the unit
+(see [Seen on 1.99.26](#seen-on-19926)).
 
 ## Contents
 
@@ -112,14 +113,14 @@ These are all the first words the package ever sends, 25 of them: `ver`, `prof`,
 | `stat <path>` | `stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4`, or `stat err=2 NOSUCH` | recorded |
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
 | `status` | five lines that each begin `status `, of `key=value` pairs: `fw`, `tag`, `model`, `ver_int`, `uptime_s`, `baud`; `input_source`, `input_ic`, `output_res`, `sd`, `xfer`; `loop_min_us`, `loop_avg_us`, `loop_max_us`, `loop_n`; `oerr`, `ring_drop`, `queue_drop`, `linedrop`, `u5oerr`; and `profile=<the loaded profile>`, whole with its spaces; at 1,000,000 baud | recorded on 1.99.26 |
-| `put <size> <sha256> <path>` | `put ready nonce=0x<4 hex digits>`, then frames and `put done` (see [Uploads](#uploads)) | measured on 1.99.26 with a separate probe; not run through the package |
-| `mv <from>\|<to>`; `mv -f <from>\|<to>` | `mv ok`, or `mv err=<number> <NAME>` (see [Moving, removing and making folders](#moving-removing-and-making-folders)) | measured on 1.99.26 with a separate probe; not run through the package |
-| `rm <path>` | `rm ok`, or `rm err=<number> <NAME>` | measured on 1.99.26 with a separate probe; through the package, seen for a capture only (see [Screenshots](#screenshots)) |
-| `mkdir <path>` | `mkdir ok`, or `mkdir err=<number> <NAME>` | measured on 1.99.26 with a separate probe; not run through the package |
+| `put <size> <sha256> <path>` | `put ready nonce=0x<4 hex digits>`, then frames and `put done` (see [Uploads](#uploads)) | seen on 1.99.26 |
+| `mv <from>\|<to>`; `mv -f <from>\|<to>` | `mv ok`, or `mv err=<number> <NAME>` (see [Moving, removing and making folders](#moving-removing-and-making-folders)) | seen on 1.99.26 |
+| `rm <path>` | `rm ok`, or `rm err=<number> <NAME>` | seen on 1.99.26 |
+| `mkdir <path>` | `mkdir ok`, or `mkdir err=<number> <NAME>` | seen on 1.99.26 |
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
-| `prof save <path>` | `prof save ok`, or `prof save fail` (see [Saving a profile](#saving-a-profile)) | measured on 1.99.26 with a separate probe; not run through the package |
-| `fwup check` | `fwup ok version=<version> token=<8 hex digits>`, or `fwup fail: no valid /rt4kup.bin` (see [Firmware on the card](#firmware-on-the-card)) | measured on 1.99.26 with a separate probe; not run through the package |
+| `prof save <path>` | `prof save ok`, or `prof save fail` (see [Saving a profile](#saving-a-profile)) | seen on 1.99.26 |
+| `fwup check` | `fwup ok version=<version> token=<8 hex digits>`, or `fwup fail: no valid /rt4kup.bin` (see [Firmware on the card](#firmware-on-the-card)) | seen on 1.99.26 |
 | `fwup go <token>` | not recorded (see [Firmware on the card](#firmware-on-the-card)) | not run through the package |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 | `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
@@ -299,7 +300,7 @@ windows, and a 4K HDR one, 24,896,239 bytes, in 95, which is roughly ten minutes
 
 ## Moving, removing and making folders
 
-What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the package:
+What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separate probe:
 
 | Sent | Reply |
 |---|---|
@@ -325,18 +326,20 @@ What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separat
 
 ## Saving a profile
 
-What the unit does with `prof save`, measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the
-package:
+What the unit does with `prof save`, measured on firmware 1.99.26 on 2026-12-23 with a separate probe:
 
 - `prof save <name>` answered `prof save ok` after 0.06 s: for a new name, for a name already there, and for a name
   with a space inside it.
 - For a name ending in `.rt4`, a file of 23,004 bytes was then at `/profile/<name>`.
 - For a folder that is not there it answered `prof save fail` and made nothing. No other cause of that line was made.
 - The profile that `prof get` names afterwards is the one it named before.
+- Over a file that is there, the file was written anew (2026-12-24, through the package).
+- The file holds 128 bytes of its own, then the 22,876 bytes of the live block (2026-12-24, the block read with `sget`
+  just before and just after the save). The 22,484 bytes that stand still were equal in the file and the live block, all
+  of them, and in 22 of those the live block differed from the loaded profile: the live block is stored whole, not a
+  copy of that profile. What differed is in the part the unit changes by itself.
 
-Not measured on 1.99.26: that the file holds the live settings (taken from the command's name; it was never read back or
-compared with the live block), that a file already there has its content replaced (inferred from the `ok`), and that no
-`.rt4` is added to a name without one (seen on older firmware only).
+Not measured on 1.99.26: that no `.rt4` is added to a name without one (seen on older firmware only).
 
 `rt4k save` asks what is at `/profile/<name>` (`stat`) first, keeps a copy of a profile that is there, and waits 5 s for
 the line. A `prof save fail` over a profile is reported as not known to be undone, as its folder is there and the reason
@@ -345,7 +348,7 @@ is not one that was measured.
 ## Uploads
 
 `Session.upload()` sends a file to the card, for `rt4k put` and for a program that brings a row of its own. What the
-unit does, as below, was measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the package.
+unit does, as below, was measured on firmware 1.99.26 on 2026-12-23 with a separate probe.
 `put` asks what is at the target (`stat`) before anything else, and for the folder of a target that is not there
 (another `stat`, not sent for the card's root, which was not measured), because the unit finds a missing folder only at
 the end. A `NOSUCH` is not believed once, as an earlier `stat`'s late answer can arrive alone: the same path is asked
@@ -361,7 +364,7 @@ a new file in the root, and three for a new file in a folder.
   frame has come. A file of 0 bytes is the empty frame alone.
 - **`put` overwrites a file that is there, without asking.**
 - **`put done` came 0.44 to 0.45 s after the last byte**, for 0, 102, 23,004 and 600,000 bytes alike. The package waits
-  10 s, or 1 s for each 100,000 bytes if that is longer. A larger file was not timed on 1.99.26.
+  10 s, or 1 s for each 100,000 bytes if that is longer. The delay after a larger file was not measured.
 - **A failed upload leaves the old file whole** and no part of the new one under its name, in all the failures made: a
   wrong digest, silence, an abort frame and a folder that is not there.
 - **After silence the unit gives up**: a NAK frame (type 5, payload `06`) and `put timeout` 4.4 to 4.5 s after the last
@@ -397,7 +400,7 @@ the rest of the file. More than 1,024 other lines in one upload is an error.
 ## Firmware on the card
 
 The unit installs the firmware staged as `/rt4kup.bin`. What it says of one, measured on firmware 1.99.26 on 2026-12-23
-with a separate probe, not through the package:
+with a separate probe:
 
 | Sent | Reply |
 |---|---|
@@ -411,7 +414,7 @@ gives a version and a token of 1 to 16 hex digits.
 serial client. That client's flashes installed the staged file and restarted the unit, which was back after 41 s on the
 last of them. **What the unit prints for `fwup go` is not recorded.** So the package takes only a whole reply of one
 `Bad Command...` line for a refusal; after anything else it closes the port without changing the speed back, and looks
-for the unit on a new connection. It has not been run on a unit through the package.
+for the unit on a new connection. `--apply` has not been run on a unit through the package.
 
 ## The settings block
 
@@ -616,6 +619,23 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   - In both, every row of the copy was equal to the one another implementation of the same conversion makes of the
     same picture.
   - `status`, `osd`, `mode`, `dv1`, `set get bezel.zoom` and `watch --once` answered as before.
+- On 2026-12-24, with the package installed on the MiSTer, the menu core loaded and profile `DV1/MENU.rt4`, the writes
+  run dry and then with `--apply`, the card read back with another serial client and compared by SHA-256, and every file
+  replaced or removed kept on the MiSTer byte for byte. Times are of the whole command, run over ssh:
+  - `mkdir` of a new folder answered `mkdir ok`; of one that is there, the package refused before any write.
+  - `put` of 23,004 bytes as a new file: `put done`, about 5 s. Over a file: refused without `--replace`, the file
+    untouched; with it, `put done`. Into a folder that is not there: refused before any write. A file of 5,078,176 bytes
+    took 61 s as a new file and 185 s with `--replace`.
+  - `mv` to a new name: `mv ok`. Over a file: refused without `--replace`; with it, `mv ok`.
+  - `rm` of a file and of an empty folder: `rm ok`. Of a folder that is not empty: `rm err=70 NOTEMPTY`, reported as
+    `refused` with `applied` false. Of a name that is not there: refused before any write.
+  - `put` and `rm` of a path with a space in it worked.
+  - `save` as a new profile: `prof save ok`, 23,004 bytes. Over it: refused without `--replace`; with it,
+    `prof save ok` ([Saving a profile](#saving-a-profile)). `prof get` named the same loaded profile afterwards.
+  - `counters` gave the same 21 keys as another serial client read from the unit.
+  - `fwup check`: running 1.99.26, staged 1.99.26, 7 s in all, the token in `raw` only. `fwup go` without `--apply` gave
+    the same two versions and `Nothing was changed.`, and `ver` still said 1.99.26.
+  - `status`, `osd`, `mode`, `dv1`, `set get bezel.zoom`, `watch --once` and `shot output --step 4 --rm` as before.
 
 ## Not confirmed
 
@@ -623,22 +643,16 @@ The package sends the following, but it has not been run on hardware, or only on
 
 - Reads on any firmware but 1.99.21 and 1.99.26. The package accepts firmware from 1.99.0.
 - The remote keys other than `menu`, `down` and `pwr`.
-- `rt4k counters` through the package: it has not been run on a unit. The reply it reads was recorded with a separate
-  probe on 1.99.26. Firmware 1.77.0 gave the same five lines to another serial client; no reply from any other firmware
-  the package accepts was recorded.
-- `rt4k mv`, `rm` and `mkdir` through the package: they have run against the fake only. The replies they read were
-  measured with a separate probe (see [Moving, removing and making folders](#moving-removing-and-making-folders)).
-- `rt4k fwup check` through the package: it has run against the fake only. The replies it reads were measured with a
-  separate probe on 1.99.26 (see [Firmware on the card](#firmware-on-the-card)).
-- `rt4k fwup go` through the package, and what the unit prints for it: it has run against the fake only, whose restart
-  and every reply to `fwup go` are invented.
-- `rt4k save` through the package: it has run against the fake only. The reply it reads was measured with a separate
-  probe (see [Saving a profile](#saving-a-profile)), and `prof save fail` was seen only for a folder that is not there.
-- What `prof save` writes: no saved profile was read back or compared with the live block, so that it holds a `set`
-  change, or the whole block, and that it replaces the content of a file already there, are not confirmed.
-- `rt4k put` and `Session.upload()` through the package: they have run against the fake only. What they follow was
-  measured with a separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on
-  1.99.26.
+- `rt4k counters` on any firmware but 1.99.26: firmware 1.77.0 gave the same five lines to another serial client; no
+  reply from any other firmware the package accepts was recorded.
+- `rt4k fwup check` through the package with nothing staged: that reply was measured with a separate probe (see
+  [Firmware on the card](#firmware-on-the-card)).
+- `rt4k fwup go --apply`, and what the unit prints for `fwup go`: it has run against the fake only, whose restart and
+  every reply to `fwup go` are invented.
+- A `set` change saved with `rt4k save` and loaded again: not tried. The live block is stored whole, so it is expected
+  to be there.
+- A `prof save fail` over a profile that is there: the line was seen only for a folder that is not there.
+- An `mv` over a file that the unit refuses, and a card with no space left.
 - What happens when `put done` is lost: the package's abort frame then goes out after the unit's own timer has run, so
   the unit takes it for the start of a command line; whether the bare line ending that follows clears it was not
   measured.
@@ -657,8 +671,8 @@ The package sends the following, but it has not been run on hardware, or only on
   pictures the tests make only.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
-- The installer's live steps on a real MiSTer (reloading and triggering udev, stopping and starting the watcher): they
-  are tested only against a fake card and through stub tools.
+- The installer's udev reload and trigger, a first install and `--uninstall` on a real MiSTer: they are tested only
+  against a fake card and through stub tools.
 - The ranges of the Input Crop trims: 2,500 presses to the right of Left Trim and Right Trim reached +2500 with no
   stop, and 2,500 presses to the left came back to +0 with no stop; the negative side was not reached, and Top and
   Bottom Trim were not walked. So there is no range to take and the sixteen trim rows are read-only.

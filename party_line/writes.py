@@ -804,8 +804,8 @@ def run_save(name: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAI
 def save(link: session.Session, name: str, replace: bool, apply: bool) -> api.Result:
     """Save the unit's live settings as a profile, on an open session.
 
-    The unit is taken to write all its live settings as they are when the line arrives; no saved file has been compared
-    with them. A folder that is not there is not asked for first: the unit refuses the line at once and makes nothing.
+    The unit writes its whole live settings block, not the loaded profile (seen on firmware 1.99.26). A folder that is
+    not there is not asked for first: the unit refuses the line at once and makes nothing.
 
     Args:
         link: The open session.
