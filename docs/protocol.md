@@ -326,6 +326,11 @@ a new file in the root, and three for a new file in a folder.
   `put timeout`, `put aborted` or `put: ...`. Any other `put ...` line but `put done` may be a damaged `put done`, so
   the package reports that it is not known whether the file was stored, and sends no abort frame, as the unit has
   already ended the upload.
+- **A `put err: ...` over a file that is there does not say the old one is still there**: the unit writes the upload to
+  a temporary name and renames it at the end, and may delete the old file before the rename (inferred, not measured;
+  the one `put err` seen was for a missing folder, which a target that is there has). So `rt4k put --replace` then says
+  that it is not known. `put fail: ...` and `put timeout` were measured to leave the old file whole, and
+  `Bad Command...` and `put: ...` come before anything is written.
 
 While the frames are going the package reads without waiting after each one, so a unit that has given up is not sent
 the rest of the file. More than 1,024 other lines in one upload is an error.

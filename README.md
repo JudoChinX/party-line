@@ -200,13 +200,15 @@ refused before anything is sent.
 the copy cannot be made, nothing is sent. Nothing empties that folder: delete the folders in it that you no longer want
 (`rm -r /media/fat/party-line/replaced/<time>`); they may be the only copies of what was on the card.
 
-A write is never retried. If the unit's last word is lost, `rt4k` says that it is not known whether the file was
-written, and names what settles it. When nothing was there before, that is `rt4k stat PATH`. When a file was replaced,
-it is the `sha256` that `rt4k --json get PATH` gives, to compare with that of `FILE`: `stat` gives no more than type,
-size and time, so it cannot tell two files of one size apart, and the time of a file written this way says nothing. The
-port is held throughout: a 5 MB file takes about a minute, and about three when it replaces one, as the old one is read
-first (estimated from another serial client's timings; not run through the package). Meanwhile the [optional
-watcher](#the-optional-watcher) does not wait, so a core switched then keeps its old profile until the next change.
+A write is never retried. If the unit's last word is lost, or is a `put err: ...` for a file that was being replaced
+(the unit may delete the old file before the rename that failed: inferred, not measured), `rt4k` says that it is not
+known whether the file was written, and names what settles it. When nothing was there before, that is `rt4k stat PATH`.
+When a file was replaced, it is the `sha256` that `rt4k --json get PATH` gives, to compare with that of `FILE`: `stat`
+gives no more than type, size and time, so it cannot tell two files of one size apart, and the time of a file written
+this way says nothing. The port is held throughout: a 5 MB file takes about a minute, and about three when it replaces
+one, as the old one is read first (estimated from another serial client's timings; not run through the package).
+Meanwhile the [optional watcher](#the-optional-watcher) does not wait, so a core switched then keeps its old profile
+until the next change.
 
 ## The optional watcher
 
