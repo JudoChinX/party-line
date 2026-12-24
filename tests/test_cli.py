@@ -38,6 +38,7 @@ SUBCOMMANDS = {
     'sget',
     'dv1',
     'struct',
+    'counters',
     'remote',
     'load',
     'wake',

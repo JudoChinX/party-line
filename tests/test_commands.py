@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -537,6 +538,76 @@ def test_poke_refuses_data_that_carries_a_second_command() -> None:
     """Test a carriage return in poke's data never reaches the wire."""
     with pytest.raises(commands.ValidationError):
         commands.BY_NAME['poke'].render(offset=0, data='00\rrm x')
+
+
+def test_counters_are_every_field_the_unit_gave() -> None:
+    """Test each key of the recorded reply is kept as text, and the profile's name whole with its spaces."""
+    data = commands.BY_NAME['counters'].parse(_recorded_rows('text17-status'))
+    keys = 'fw tag model ver_int uptime_s baud input_source input_ic output_res sd xfer loop_min_us loop_avg_us '
+    keys += 'loop_max_us loop_n oerr ring_drop queue_drop linedrop u5oerr profile'
+    assert set(data) == set(keys.split())
+    assert all(isinstance(value, str) for value in data.values())
+    assert data['profile'] == '_CRT Emulation/CRT TV and PVM Emulation by Kuro Houou/JVC D-Series-D200 - 4K HDR.rt4'
+    assert (data['fw'], data['linedrop'], data['uptime_s']) == ('1.99.26', '3', '1000')
+
+
+@pytest.mark.parametrize('key', ['oerr', 'ring_drop', 'queue_drop', 'linedrop'])
+def test_counters_without_a_loss_counter_are_nothing(key: str) -> None:
+    """Test a reply that lost any one of the four loss counters gives nothing."""
+    lines = [re.sub(rf' {key}=\S+', '', line) for line in _recorded_rows('text17-status')]
+    assert lines != _recorded_rows('text17-status')
+    assert not commands.parse_counters(lines)
+
+
+def test_more_counters_than_the_cap_are_nothing() -> None:
+    """Test 64 keys are taken and 65 give nothing."""
+    losses = 'status oerr=0 ring_drop=0 queue_drop=0 linedrop=0'
+    extra = [f'status key{number}=1' for number in range(commands.MAX_COUNTERS - 4)]
+    assert len(commands.parse_counters([losses, *extra])) == commands.MAX_COUNTERS == 64
+    assert not commands.parse_counters([losses, *extra, 'status one_more=1'])
+
+
+_LOSSES = 'status oerr=0 ring_drop=0 queue_drop=0 linedrop=0'
+_LOSS_DATA = {'oerr': '0', 'ring_drop': '0', 'queue_drop': '0', 'linedrop': '0'}
+# The recorded reply's fourth and fifth lines with the line break between them lost.
+_JOINED = ''.join((FIXTURES / 'text17-status.raw').read_text('latin-1').splitlines()[3:5])[len('[COM] ') :]
+
+_status_line_cases = {
+    'a_nul_before_the_first_line': {'lines': [f'\x00[COM] {_LOSSES}'], 'expected': _LOSS_DATA},
+    'a_profile_line_that_lost_its_status_word': {
+        'lines': [_LOSSES, 'profile=_CRT Emulation/JVC.rt4'],
+        'expected': _LOSS_DATA,
+    },
+    'a_line_that_is_not_the_replys': {
+        'lines': [_LOSSES, '[MCU] note queue_drop=9 profile=x y'],
+        'expected': _LOSS_DATA,
+    },
+    'no_status_line_at_all': {'lines': ['oerr=1 ring_drop=1 queue_drop=1 linedrop=1'], 'expected': {}},
+    'an_empty_profile': {'lines': [_LOSSES, 'status profile='], 'expected': {**_LOSS_DATA, 'profile': ''}},
+    'a_profile_that_holds_the_word_itself': {
+        'lines': [_LOSSES, 'status profile=a=b profile=status c.rt4'],
+        'expected': {**_LOSS_DATA, 'profile': 'a=b profile=status c.rt4'},
+    },
+    'a_profile_line_joined_to_the_one_before': {
+        'lines': [_JOINED],
+        'expected': {
+            **_LOSS_DATA,
+            'linedrop': '3',
+            'u5oerr': '0[COM]',
+            'profile': '_CRT Emulation/CRT TV and PVM Emulation by Kuro Houou/JVC D-Series-D200 - 4K HDR.rt4',
+        },
+    },
+}
+
+
+@pytest.mark.parametrize(
+    'lines, expected',
+    [(case['lines'], case['expected']) for case in _status_line_cases.values()],
+    ids=list(_status_line_cases.keys()),
+)
+def test_counters_are_read_only_from_status_lines(lines: list[str], expected: dict[str, str]) -> None:
+    """Test only what follows `status ` is read, and the profile's line is never cut at a space."""
+    assert commands.parse_counters(lines) == expected
 
 
 def test_parse_fields_is_linear_on_a_long_line() -> None:

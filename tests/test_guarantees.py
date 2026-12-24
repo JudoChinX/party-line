@@ -39,6 +39,7 @@ WIRE_WORDS = {
     'snap',
     'rm',
     'vmeas',
+    'status',
 }
 
 
@@ -155,6 +156,7 @@ _driven = {
     'sget': [],
     'dv1': [],
     'struct': [],
+    'counters': [],
     'remote': ['menu'],
     'load': ['DV1/MENU.rt4'],
     'wake': [],

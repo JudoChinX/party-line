@@ -38,8 +38,8 @@ trust what comes back, and does not fight other tools for the port.
   the package, and no `eval`, `exec`, `compile` or `__import__` (guarantee 1).
 - It reads no environment variable. Paths and clocks that tests change are module constants.
 - It does not flash firmware, and no command of it uploads a file. No command sends `fwup`, `put`, `mv`, `i2cr`,
-  `i2cw` or `fpga`, or any word not in the table below. `Session.upload()`, for a program that imports the package,
-  sends a file's bytes after a line that program builds; no row of the table is such a line.
+  `i2crb`, `i2cw` or `fpga`, or any word not in the table below. `Session.upload()`, for a program that imports the
+  package, sends a file's bytes after a line that program builds; no row of the table is such a line.
 - No command it sends carries file content or a rename. By themselves, only `snap` (the unit saves a capture) and `rm`
   (sent only for the capture the same run took, after it was fetched and saved) are meant to change the unit's card.
   `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu can,
@@ -112,7 +112,7 @@ to talk.
 
 ## Everything it can send
 
-The first word of every line a command sends is one of these 20, which is `commands.wire_words()`: the first
+The first word of every line a command sends is one of these 21, which is `commands.wire_words()`: the first
 word of each row of the table in `commands.py`, plus the word the session sends for itself (`baud`).
 
 | First word | What is sent | What it does to the unit |
@@ -131,6 +131,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
 | `baud` | `baud <n>`; `baud ok` | Changes the line speed: `baud 1000000` and `baud 2000000` only. (500,000 is a speed the connect probe listens at, never one it asks for.) |
 | `struct` | `struct` | Reads the layout of the settings block. |
+| `status` | `status` | Reads the unit's own counters and the loaded profile, for `rt4k counters`, at 1,000,000 baud. Reading it starts the `loop_*` figures again. |
 | `peek` | `peek 0x<offset> <length>` | Reads the settings block, for `set` and for `dv1` (one word, 4 bytes at `0x1eac`). Only `settings.py` sends it. |
 | `poke` | `poke 0x<offset> <bytes>` | Writes at most 64 bytes of the settings block. Only `settings.py` sends it. |
 | `apply` | `apply full` | Applies the settings block. Only `settings.py` sends it. |
@@ -283,6 +284,10 @@ start until the unit says it is done (`test_a_capture_that_never_ends_is_given_u
 262,144 bytes, 30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048
 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256
 rows, a number 9 digits, 16,384 ranges. The reads added since add these:
+- **`counters`** takes at most 64 keys, and without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop` the reply
+  is a `protocol` failure. `test_more_counters_than_the_cap_are_nothing`,
+  `test_counters_without_a_loss_counter_are_nothing` and `test_counters_that_cannot_be_used_are_a_protocol_error`.
+  Only what follows `status ` on a line is read: `test_counters_are_read_only_from_status_lines`.
 - **`sget`** takes a block no larger than the window (262,144 bytes) and of exactly the size its ready line gives, read
   before any data is taken: a size that is missing, not a plain number of at most 9 digits or over the window is aborted
   before a byte is accepted. `test_a_sized_download_over_a_window_is_aborted_before_any_data`,
@@ -456,8 +461,8 @@ example with the device's serial number) before it is used.
 | Older than 1.99.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. | Against the fake only. |
 | 1.99.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
+| 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads but `counters`, whose reply was recorded on 1.99.26 only, and the `snap` status line. |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
@@ -485,11 +490,13 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   over it.
 - **Windows, not whole files.** A file is read 262,144 bytes at a time, each window acknowledged, checked against the
   SHA-256, bounded in time and retried, so a stall costs a window, not a file.
-- **2,000,000 baud for commands, 1,000,000 for transfers.** The unit's serial chip overruns at 2,000,000 on long
-  replies (measured on firmware 1.75.0 to 1.86.0, not repeated). The package finds the speed at connect, since a run that died leaves the unit at the transfer speed.
-  A long text reply needs the transfer speed too: the seven-row reply of `vmeas` lost bytes in 16 of 20 reads at
-  2,000,000 baud and in none of 40 at 1,000,000, seen on firmware 1.99.26 with another serial client, so `vmeas`
-  reads its block at 1,000,000 baud, in one stay, and its one-line header at 2,000,000, where it was never short.
+- **2,000,000 baud for commands, 1,000,000 for transfers and long replies.** The unit's serial chip overruns at
+  2,000,000 on long replies (measured on firmware 1.75.0 to 1.86.0, not repeated). The package finds the speed at
+  connect, since a run that died leaves the unit at the transfer speed. A long text reply needs the transfer speed too:
+  the seven-row reply of `vmeas` lost bytes in 16 of 20 reads at 2,000,000 baud and in none of 40 at 1,000,000, seen on
+  firmware 1.99.26 with another serial client, so `vmeas` reads its block at 1,000,000 baud, in one stay, and its
+  one-line header at 2,000,000, where it was never short. The five-line reply to `status` lost bytes in one of four
+  readings at 2,000,000 baud on 1.99.26, so `counters` reads it at 1,000,000 too.
 - **Settings are pinned to a measured layout.** Writing the unit's memory is only done where the layout has been
   measured exactly; an unknown firmware is read-only by refusal, not by guess.
 - **No standing process.** There is no daemon. The watcher is optional, polls a file twice a second, and takes the port
@@ -501,17 +508,18 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Testing strategy
 
-- **A fake RT4K on a pty** (`tests/fake_rt4k.py`). It answers lines from replies **recorded from an RT4K Pro on
-  firmware 1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26: the
-  `vmeas` headers and 224-byte blocks (`vmeas-*.raw`, with the menu core loaded and, for source 0, three other cores),
-  the menu planes of `osd` with a menu page open and with the status overlay up (`osd-menu-open*.raw`,
-  `osd-status.raw`), the second text plane (`osd2.raw`), and a sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`.
-  What `sget` returns and the word `dv1` reads come from the fake's own settings block, and its `sget` ready line has the
-  form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card, on which the
-  pictures a capture makes, HDR ones included, are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is
-  in the tree), and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes.
-  It takes an upload's frames, checks their order, size and digest, and can give up, refuse or fall silent part way.
-  The package runs against it through a real tty, termios and `select`.
+- **A fake RT4K on a pty** (`tests/fake_rt4k.py`). It answers lines from replies **recorded from an RT4K Pro on firmware
+  1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26: the `vmeas`
+  headers and 224-byte blocks (`vmeas-*.raw`, with the menu core loaded and, for source 0, three other cores), the menu
+  planes of `osd` with a menu page open and with the status overlay up (`osd-menu-open*.raw`, `osd-status.raw`), the
+  second text plane (`osd2.raw`), the reply to `status` (`text17-status.raw`), and a sleeping unit's `Power On
+  Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`. What `sget` returns and the word `dv1` reads come
+  from the fake's own settings block, and its `sget` ready line has the form seen on 1.99.26; it serves frames for
+  acknowledged transfers, keeps a settings block and a card, on which the pictures a capture makes, HDR ones included,
+  are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is in the tree), and can be made to fail:
+  silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. It takes an upload's frames, checks
+  their order, size and digest, and can give up, refuse or fall silent part way. The package runs against it through a
+  real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
   stalls are decided by what the unit does, never by how fast the machine is; no test sleeps to decide an outcome.
 - **One case-dict and `parametrize`** for tests with many inputs.

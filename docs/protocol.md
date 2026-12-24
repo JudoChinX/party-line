@@ -5,10 +5,12 @@ what the `party_line` package sends and expects, and says for each part how much
 "recorded" were captured from **one RT4K Pro on firmware 1.99.21**, or where a row says so on 1.99.26, and are kept in
 `tests/fixtures/`. Where a reply was not recorded there, this page says so; the list is at the end,
 [Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
-[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas`,
-the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in `tests/fixtures/` too (see
+[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas`
+and `status`, the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in
+`tests/fixtures/` too (see
 [below](#seen-on-19926)). The reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`, `osd2`) were measured with
-another serial client, and then run through the package on the unit, which gave the same replies.
+another serial client, and then run through the package on the unit, which gave the same replies. `counters` was
+measured with a separate probe and has not been run through the package (see [Not confirmed](#not-confirmed)).
 
 ## Contents
 
@@ -59,10 +61,15 @@ not told `baud ok` in time goes back to its old speed by itself; if the package 
 it waits 5.3 s, sets its own line back and gives up. The package asks for 1,000,000 and 2,000,000 only; 500,000 is a speed it listens at while probing, never one it
 requests.
 
-Listings (`ls`) and every binary transfer run at **1,000,000 baud**, and the package returns to 2,000,000 afterwards.
+Listings (`ls`), every binary transfer and `status` run at **1,000,000 baud**, and the package returns to 2,000,000
+afterwards.
 The reason is an overrun: an earlier measurement, with `TIOCGICOUNT` on firmware 1.75.0 to 1.86.0, found the unit's
 FT232R overrunning its 256-byte receive FIFO at 2,000,000 baud on every 2,048-byte frame and not at 1,000,000. It
-has not been repeated on 1.99.21. Short text commands stay at 2,000,000.
+has not been repeated on 1.99.21. Short text commands stay at 2,000,000, `status` excepted.
+
+The reply to `status`, five lines, was seen on 1.99.26 with a separate probe to lose bytes at 2,000,000 baud: in one of
+four readings `queue_drop=0 ` was missing and a NUL stood before the first line. The four at 1,000,000 were whole. The
+unit's `oerr`, `ring_drop` and `queue_drop` stayed 0 through it.
 
 The block `vmeas` returns is read at 1,000,000 baud too, in one stay for all its requests: seen with another serial
 client at 2,000,000, the seven-row reply to `vmeas -s N 0 224` lost bytes in 16 of 20 reads, and at 1,000,000 none of 40
@@ -87,9 +94,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends, 20 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
-`ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The
-replies, with their prefixes stripped:
+These are all the first words the package ever sends, 21 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
+`ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`, `status`.
+The replies, with their prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|
@@ -100,6 +107,7 @@ replies, with their prefixes stripped:
 | `ls <dir>` | one `ent t=<F or D> sz=<bytes> mt=<unix time> nm=<name>` for each entry, then `ls end <n>`; at 1,000,000 baud | recorded |
 | `stat <path>` | `stat t=F sz=23004 mt=1787774028 at=0x20 nm=/profile/DV1/MENU.rt4`, or `stat err=2 NOSUCH` | recorded |
 | `struct` | `struct size=22876 poke_limit=22504 pad0=9696 ver=109` | recorded |
+| `status` | five lines that each begin `status `, of `key=value` pairs: `fw`, `tag`, `model`, `ver_int`, `uptime_s`, `baud`; `input_source`, `input_ic`, `output_res`, `sd`, `xfer`; `loop_min_us`, `loop_avg_us`, `loop_max_us`, `loop_n`; `oerr`, `ring_drop`, `queue_drop`, `linedrop`, `u5oerr`; and `profile=<the loaded profile>`, whole with its spaces; at 1,000,000 baud | recorded on 1.99.26 |
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
@@ -379,7 +387,7 @@ rebuilds a band of rows, or a copy scaled down by averaging runs of pixels, as a
 The unit was updated from 1.99.21 to 1.99.26 (build `b1203d`, the same `struct` line) on 2026-12-09, and what follows
 was seen on it that day, on one RT4K Pro. The package's fake answers these as the unit did.
 
-- `ls`, `stat` (also of a path with a space under `/screenshots`), `get`, `osd`, `struct` and `status` worked as
+- `ls`, `stat` (also of a path with a space under `/screenshots`), `get`, `osd`, `struct` and `rt4k status` worked as
   on 1.99.21. A missing file is `stat err=2 NOSUCH` and `get err: cannot open <path>`.
 - `remote menu`, `remote down` and `remote pwr` (`Serial Remote: pwr`, after which the unit sleeps); `load DV1/MENU.rt4`
   answered `prof load ok`.
@@ -492,6 +500,9 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   `osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x...`, 4,096 bytes in two data frames, the SHA-256
   response frame and `[COM] osd done`. `osd2 state` answered `osd2 on=0 osk=0 rows=4 cols=32 stride=64` with the menu
   closed, with the main menu open, one page deeper and with the status overlay up: `on` and `osk` were 0 in all four.
+- On 2026-12-23, with a separate probe, `status` answered five lines, recorded at 1,000,000 baud (`text17-status.raw`); why it is
+  read at that speed is under [Speed](#speed). Reading it starts the `loop_*` figures again. `linedrop` seems to count
+  command lines over 255 characters: it said 3 after three of them were sent (inferred).
 - On 2026-12-23, with the package installed on the MiSTer, the menu core loaded, a 1080p input and a 4K60 HDR
   output:
   - `rt4k set get --all` read the 59 settings in 15.6 s, starting `rt4k` included. Every value was equal to the same
@@ -518,6 +529,9 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.99.0, but has not been run on 1.99.0 to
   1.99.20.
 - The remote keys other than `menu`, `down` and `pwr`.
+- `rt4k counters` through the package: it has not been run on a unit. The reply it reads was recorded with a separate
+  probe on 1.99.26. Firmware 1.77.0 gave the same five lines to another serial client; no reply from any other firmware
+  the package accepts was recorded.
 - `Session.upload()` through the package: it has run against the fake only. What it follows was measured with a
   separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on 1.99.26.
 - `osd2` on any firmware but 1.99.26.
@@ -562,3 +576,7 @@ The package sends the following, but it has not been run on hardware, or only on
   them because its settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement;
   nothing was measured on 1.99.21 for them.
 - The RT4K CE: not tested at all.
+
+The package does not send `i2cr` or `i2crb`. On 1.99.26 `i2cr 0x39 0x00` answered `I2C 0x39 reg 0x00 = 0xFF`, twice,
+while `i2crb 0x39 0x00` with 1, 16 and 128 answered `I2C 0x39 reg 0x00 NAK after 0 bytes`; bare, each answers only
+`usage: i2cr` or `usage: i2crb`. Read together, `i2cr` seems to print 0xFF for a chip that is not there (inferred).

@@ -39,7 +39,9 @@ SET_HELP = (
     '`set NAME VALUE [NAME VALUE ...]`.'
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
-STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
+STATUS_HELP = (
+    "The unit, the loaded profile, the input and the output, in one call. The unit's own counters are `counters`."
+)
 VMEAS_HELP = (
     "The unit's own measurement of one of its inputs: its header and, on firmware 1.99.26, the decoded timing. "
     'Offered only on firmware it was measured on.'

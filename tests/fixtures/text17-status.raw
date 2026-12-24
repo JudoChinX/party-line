@@ -1,0 +1,5 @@
+[COM] status fw=1.99.26 tag=b1203d model=0 ver_int=109 uptime_s=1000 baud=1000000
+[COM] status input_source=0 input_ic=2 output_res=0 sd=1 xfer=0
+[COM] status loop_min_us=795 loop_avg_us=1417 loop_max_us=14418 loop_n=3242
+[COM] status oerr=0 ring_drop=0 queue_drop=0 linedrop=3 u5oerr=0
+[COM] status profile=_CRT Emulation/CRT TV and PVM Emulation by Kuro Houou/JVC D-Series-D200 - 4K HDR.rt4
