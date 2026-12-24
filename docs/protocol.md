@@ -4,8 +4,8 @@ RetroTINK has not published a specification for the RT4K's extended serial inter
 what the `party_line` package sends and expects, and says for each part how much is known. Replies marked
 "recorded" were captured from **one RT4K Pro on firmware 1.99.21**, or where a row says so on 1.99.26, and are kept in
 `tests/fixtures/`. Where a reply was not recorded there, this page says so; the list is at the end,
-[Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
-[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas`
+[Not confirmed](#not-confirmed). What was seen on firmware 1.99.26 is under
+[Seen on 1.99.26](#seen-on-19926), and on 1.99.34, where the unit now is, under [Seen on 1.99.34](#seen-on-19934); most of it was not kept as recordings. The exceptions are the replies to `vmeas`
 and `status`, the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in
 `tests/fixtures/` too (see
 [below](#seen-on-19926)). The reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`, `osd2`) were measured with
@@ -29,6 +29,7 @@ writes to the card and `fwup check` were measured with a separate probe, and the
 - [The settings block](#the-settings-block)
 - [Screenshots](#screenshots)
 - [Seen on 1.99.26](#seen-on-19926)
+- [Seen on 1.99.34](#seen-on-19934)
 - [Not confirmed](#not-confirmed)
 
 ## Transport
@@ -121,7 +122,7 @@ These are all the first words the package ever sends, 25 of them: `ver`, `prof`,
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `prof save <path>` | `prof save ok`, or `prof save fail` (see [Saving a profile](#saving-a-profile)) | seen on 1.99.26 |
 | `fwup check` | `fwup ok version=<version> token=<8 hex digits>`, or `fwup fail: no valid /rt4kup.bin` (see [Firmware on the card](#firmware-on-the-card)) | seen on 1.99.26 |
-| `fwup go <token>` | not recorded (see [Firmware on the card](#firmware-on-the-card)) | not run through the package |
+| `fwup go <token>` | `fwup: flashing /rt4kup.bin (bootloader console: FTDI only)`, then NUL bytes (see [Firmware on the card](#firmware-on-the-card)) | seen on 1.99.26 |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 | `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
 | `vmeas -s <source> <offset> <length>` | rows `vmeas <5 hex digits> <hex bytes>`, 32 bytes each, in the form `peek` uses: seven rows for `0 224`, 224 bytes for every source. A request past the end of the block is refused whole, `vmeas: bad range`; `vmeas -s 4` and `vmeas -h` answer `vmeas: usage` | seen on 1.99.26; the `0 224` reply recorded for the four sources |
@@ -410,11 +411,19 @@ with a separate probe:
 `rt4k fwup check` sends it at 2,000,000 baud and waits up to 29 s for the first line. It believes a `fwup ok` line that
 gives a version and a token of 1 to 16 hex digits.
 
-`rt4k fwup go --apply` sends `fwup go <token>` at 1,000,000 baud, the one speed the word has been sent at, by another
-serial client. That client's flashes installed the staged file and restarted the unit, which was back after 41 s on the
-last of them. **What the unit prints for `fwup go` is not recorded.** So the package takes only a whole reply of one
-`Bad Command...` line for a refusal; after anything else it closes the port without changing the speed back, and looks
-for the unit on a new connection. `--apply` has not been run on a unit through the package.
+`rt4k fwup go --apply` sends `fwup go <token>` at 1,000,000 baud, the one speed the word has been sent at. It was
+run on a unit once, on 2026-12-24, from 1.99.26 to 1.99.34, with every byte logged:
+
+| After the sending | What |
+|---|---|
+| 3.3 s | `fwup: flashing /rt4kup.bin (bootloader console: FTDI only)` |
+| 3.3 to 5.7 s | some hundreds of NUL bytes, which look like a console at another speed (inferred) |
+| 21, 29 and 37 s | no answer to `ver` at any of the three speeds; two NUL bytes at 29 s |
+| 44.5 s | `Bad Command: x` to a bare line ending, then `ver` answered with 1.99.34, at 2,000,000 baud |
+
+The unit's USB port stayed there throughout. What it prints when it refuses is not recorded. So the package takes only a
+whole reply of one `Bad Command...` line for a refusal; after anything else it closes the port without changing the speed
+back, and looks for the unit on a new connection.
 
 ## The settings block
 
@@ -431,13 +440,13 @@ The package pokes at most 64 bytes at a time, in lower-case hex, and reads a rep
 contiguous from the offset asked for and number at most 64.
 
 A write is allowed only when the firmware **and** the unit's `struct` line equal a layout the package has measured,
-exactly. There are two today, firmware `1.99.21` and firmware `1.99.26`, each with `struct size=22876 poke_limit=22504 pad0=9696 ver=109` (the same line). On any
+exactly. There are three today, firmware `1.99.21`, `1.99.26` and `1.99.34`, each with `struct size=22876 poke_limit=22504 pad0=9696 ver=109` (the same line). On any
 other the setting commands answer `unsupported` and send nothing but the connection's own lines (`\r\n`, `ver`, the `baud` handshake) and `struct`. The sequence is `struct`;
 a `poke` for each setting; one `apply full`; a `peek` for each setting, which must return the bytes that were
 written. Every offset the package knows lies below `poke_limit`.
 
 Auto Load DV1 is a 32-bit little-endian word at live offset `0x1eac` (file offset `0x1f2c`): 1 when the setting is On
-and 0 when it is Off. `rt4k dv1` reads it with `struct` and one `peek 0x1eac 4`, only on firmware 1.99.26 and only on
+and 0 when it is Off. `rt4k dv1` reads it with `struct` and one `peek 0x1eac 4`, only on firmware 1.99.26 and 1.99.34 and only on
 a layout the package has measured, and answers `protocol` for any other word or for a row of another offset or length.
 It is not a row of the catalog, so no name reaches it and `rt4k set` cannot write it. Loading a profile did not change
 it. This was measured on 1.99.26 by moving the setting on the unit's own menu; see [Seen on 1.99.26](#seen-on-19926).
@@ -637,18 +646,35 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
     the same two versions and `Nothing was changed.`, and `ver` still said 1.99.26.
   - `status`, `osd`, `mode`, `dv1`, `set get bezel.zoom`, `watch --once` and `shot output --step 4 --rm` as before.
 
+## Seen on 1.99.34
+
+The unit was flashed from 1.99.26 to 1.99.34 (build `b1222b`, the same `struct` line) on 2026-12-24
+([Firmware on the card](#firmware-on-the-card)). The same day, with the menu core and profile `DV1/MENU.rt4` loaded:
+
+- `mkdir`, `put`, `mv`, `rm` and `save`, dry and with `--apply`, `counters`, `fwup check` and `fwup go` without `--apply`
+  answered as on 1.99.26. `shot output --step 4 --sdr --rm` saved both pictures and removed the capture.
+- The live block, read with another serial client before and after the flash with the same profile loaded, differed in 12
+  bytes, all where the unit keeps updating it.
+- One notch on the unit's own menu moved the offset the catalog has, for every row but the trims of `MiSTer 240p`,
+  `MiSTer 480i` and `MiSTer Gen.`. **Encoding has four values: Off, Y/C Separate, Simple and Full, stored as 0 to 3.**
+  Before, the catalog had Off and On, On being 1, as firmware 1.99.21's menu had. The firmware's changelog has Y/C
+  Separate from 1.99.24 on and the four values on 1.99.26; it was not looked at there.
+- `mode`, `vmeas`, `osd2`, `sget`, `dv1`, `set get --all` and `set` ran through the package. `dv1` followed the menu from
+  On to Off and back. Seven settings were written and read back, and the menu page showed the five of them it holds. The
+  `vmeas` block of the 1080p input gave the same timing and mode number as before; the address in its header moved.
+
 ## Not confirmed
 
 The package sends the following, but it has not been run on hardware, or only on firmware older than 1.99.26:
 
-- Reads on any firmware but 1.99.21 and 1.99.26. The package accepts firmware from 1.99.0.
+- Reads on any firmware but 1.99.21, 1.99.26 and 1.99.34. The package accepts firmware from 1.99.0.
 - The remote keys other than `menu`, `down` and `pwr`.
-- `rt4k counters` on any firmware but 1.99.26: firmware 1.77.0 gave the same five lines to another serial client; no
+- `rt4k counters` on any firmware but 1.99.26 and 1.99.34: firmware 1.77.0 gave the same five lines to another serial client; no
   reply from any other firmware the package accepts was recorded.
 - `rt4k fwup check` through the package with nothing staged: that reply was measured with a separate probe (see
   [Firmware on the card](#firmware-on-the-card)).
-- `rt4k fwup go --apply`, and what the unit prints for `fwup go`: it has run against the fake only, whose restart and
-  every reply to `fwup go` are invented.
+- `rt4k fwup go --apply` when the unit refuses it or the install fails: both have run against the fake only, whose replies
+  are invented.
 - A `set` change saved with `rt4k save` and loaded again: not tried. The live block is stored whole, so it is expected
   to be there.
 - A `prof save fail` over a profile that is there: the line was seen only for a folder that is not there.
@@ -656,16 +682,16 @@ The package sends the following, but it has not been run on hardware, or only on
 - What happens when `put done` is lost: the package's abort frame then goes out after the unit's own timer has run, so
   the unit takes it for the start of a command line; whether the bare line ending that follows clears it was not
   measured.
-- `osd2` on any firmware but 1.99.26.
+- `osd2` on any firmware but 1.99.26 and 1.99.34.
 - What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
   in every state tried too.
-- `rt4k vmeas` on any firmware but 1.99.26, where nothing about it was measured; a block of more than 256 bytes,
+- `rt4k vmeas` on any firmware but 1.99.26 and 1.99.34, where nothing about it was measured; a block of more than 256 bytes,
   which the package reads in requests of 256 bytes and which was never seen; and `rt4k vmeas --source 1` and `2`,
   whose replies were seen only with another serial client.
 - `rt4k mode`, `rt4k vmeas` and the trim rows through the package on the `MiSTer 480i` and `MiSTer Gen.` input modes:
   the package was run on the unit with the other two modes only. A mode other than the four read is given a number and
   no name or slot.
-- `rt4k dv1` on any firmware but 1.99.26: the word was read on one unit and one firmware, and the offset was not
+- `rt4k dv1` on any firmware but 1.99.26 and 1.99.34: the word was read on one unit, and the offset was not
   measured on 1.99.21.
 - `rt4k shot ... --sdr` on a capture of the input, and on one that is not HDR (which gets no copy): both were run on
   pictures the tests make only.
@@ -697,6 +723,7 @@ The package sends the following, but it has not been run on hardware, or only on
 - The ranges above, Refl. Inset's base and the trim rows were measured on firmware 1.99.26 only. Firmware 1.99.21 gets
   them because its settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement;
   nothing was measured on 1.99.21 for them.
+- Encoding on 1.99.21, whose menu had Off and On: a stored 1 is named `Y/C Separate` there too, and 2 and 3 were not tried.
 - The RT4K CE: not tested at all.
 
 The package does not send `i2cr` or `i2crb`. On 1.99.26 `i2cr 0x39 0x00` answered `I2C 0x39 reg 0x00 = 0xFF`, twice,

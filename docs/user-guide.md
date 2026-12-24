@@ -60,14 +60,14 @@ is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
 | `counters` | `rt4k counters` | The unit's own counters: lost bytes, uptime, loop times. Reading restarts the `loop_*` figures. |
 | `struct` | `rt4k struct` | The layout of the unit's settings block, and whether the package knows it. |
 | `osd` | `rt4k osd [--cursor]` | The on-screen menu, as text; `--cursor` marks the row the menu's cursor is on with `> `. |
-| `osd2` | `rt4k osd2` | The unit's second text plane (1.99.26 only). What it means is not known: its rows do not show that anything is on the screen. |
+| `osd2` | `rt4k osd2` | The unit's second text plane (1.99.26 and 1.99.34 only). What it means is not known: its rows do not show that anything is on the screen. |
 | `ls` | `rt4k ls DIR` | List a folder on the card, up to 1,023 entries. |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |
 | `get` | `rt4k get PATH [-o FILE] [--rows A:B] [--step N]` | Copy a file from the card to stdout, or to `FILE`. |
-| `sget` | `rt4k sget [-o FILE]` | Copy the unit's live settings block to stdout, or to `FILE` (1.99.26 only). |
-| `vmeas` | `rt4k vmeas [--source N]` | The unit's own measurement of one of its inputs, 0 to 3 (default 0), with its timing decoded (1.99.26 only). |
-| `mode` | `rt4k mode` | The input mode the unit measures, and the mode text on the screen, if there is any (1.99.26 only). |
-| `dv1` | `rt4k dv1` | Whether the unit's Auto Load DV1 is `On` or `Off` (1.99.26 only). It cannot change it. |
+| `sget` | `rt4k sget [-o FILE]` | Copy the unit's live settings block to stdout, or to `FILE` (1.99.26 and 1.99.34 only). |
+| `vmeas` | `rt4k vmeas [--source N]` | The unit's own measurement of one of its inputs, 0 to 3 (default 0), with its timing decoded (1.99.26 and 1.99.34 only). |
+| `mode` | `rt4k mode` | The input mode the unit measures, and the mode text on the screen, if there is any (1.99.26 and 1.99.34 only). |
+| `dv1` | `rt4k dv1` | Whether the unit's Auto Load DV1 is `On` or `Off` (1.99.26 and 1.99.34 only). It cannot change it. |
 | `set` | `rt4k set list`, `set get NAME...`, `set get --all`, `set NAME VALUE...` | List, read and write named settings. |
 | `shot` | `rt4k shot input\|output [-o FILE] [--rows A:B] [--step N] [--rm] [--sdr]` | Capture the input or output picture; see [Screenshots](#screenshots). |
 | `put` | `rt4k put FILE PATH [--replace] [--apply]` | Put a file on the unit's card; see [Changing the card](#changing-the-card). |
@@ -81,7 +81,7 @@ is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
 | `wake` | `rt4k wake` | Wake the unit from sleep. It then loads its start-up profile, not the one it had before. |
 | `watch` | `rt4k watch [--once]` | The optional watcher; see [The watcher](#the-watcher). |
 
-"1.99.26 only" is the RT4K firmware the command was measured on; on any other it says `unsupported`. A command that fails
+"1.99.26 and 1.99.34 only" is the RT4K firmware the command was measured on; on any other it says `unsupported`. A command that fails
 prints `rt4k: <code>: <message>` and exits non-zero ([the codes](api.md#error-codes-and-exit-statuses)).
 
 ## Settings
@@ -95,7 +95,7 @@ rt4k set bezel.style pvm                      # a choice, by its label, in any c
 rt4k set get --all                            # every setting; about 16 s, with the port held
 ```
 
-Settings work on firmware 1.99.21 and 1.99.26 only. On any other firmware `set` says `unsupported` and reads and writes
+Settings work on firmware 1.99.21, 1.99.26 and 1.99.34 only. On any other firmware `set` says `unsupported` and reads and writes
 nothing. Every value is checked before it is sent and read back afterwards. The sixteen Input Crop trims can be read but
 not changed ([which rows belong to which input mode](api.md#reading-the-trims-of-the-mode-on-screen)).
 
@@ -160,7 +160,8 @@ or when it is plugged in with its blue reset button held. `rt4k rm /rt4kup.bin -
 
 ## Flashing
 
-**`rt4k fwup go --apply` has never been run on a unit.** Until it has, use the RT4K's own updater.
+`rt4k fwup go --apply` has flashed one RT4K Pro once, from 1.99.26 to 1.99.34, which took about 45 seconds. A flash that
+fails was never seen, so be where you can reach the RT4K's power and reset button.
 
 ```sh
 rt4k fwup check                # which version is staged on the card, and which the RT4K runs

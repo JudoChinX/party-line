@@ -19,6 +19,10 @@ that is what the slot numbers rest on; the slots of other input modes are not kn
 for the mode on screen: the mode comes from `rt4k mode`, and its rows are the ones to read. The ranges and the Refl.
 Inset base were measured on firmware 1.99.26 only; firmware 1.99.21 has them, and the trims, only because its
 settings-block layout line is the same, which is an inference, not a measurement.
+On 2026-12-24, on firmware 1.99.34, one notch of every row but the trims of three input modes (MiSTer 240p, MiSTer 480i
+and MiSTer Gen.) moved the same offset on the unit's own menu. Encoding was seen to have four values there, Off, Y/C
+Separate, Simple and Full; the changelog of the firmware has them on 1.99.26 too. Firmware 1.99.21 had two, Off and On,
+so a stored 1 is named wrongly there and 2 and 3 were not tried on it. No range was walked again.
 A row's offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and
 scale are what the unit's menu shows for the stored number.
 Values are little-endian.
@@ -193,8 +197,8 @@ SETTINGS = (
         'advanced.crt_effects.composite.encoding',
         9668,
         'u8',
-        labels={0: 'Off', 1: 'On'},
-        desc='Advanced -> Advanced CRT Effects -> Encoding',
+        labels={0: 'Off', 1: 'Y/C Separate', 2: 'Simple', 3: 'Full'},
+        desc='Advanced -> Advanced CRT Effects -> Encoding (before firmware 1.99.24 the menu had Off and On only, On stored as 1)',
     ),
     Setting(
         'advanced.crt_effects.composite.standard',

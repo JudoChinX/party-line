@@ -162,7 +162,8 @@ still be working, what a blinking red LED means and how to recover.
 may not have restarted yet. `applied` is true all the same, and means no more than that the unit answers on that
 version.
 
-`fwup go --apply` has not been run on a unit through the package, and what the unit prints for it is not recorded.
+It was run on a unit once, from 1.99.26 to 1.99.34. After 3.3 s the unit printed `fwup: flashing /rt4kup.bin (bootloader
+console: FTDI only)`, which `raw` holds, then NUL bytes, and it answered on the new version within 45 s of the sending.
 
 ## What `data` holds, per command
 
@@ -433,7 +434,7 @@ $ rt4k --json fwup go 1.99.27 --apply
 {"schema": 1, "command": "fwup go", "ok": true, "data": {"applied": true, "running": "1.99.21", "staged": "1.99.27", "firmware": "1.99.27"}, "raw": ["fwup ok version=1.99.27 token=1a2b3c4d"], "error": null}
 ```
 
-What the unit prints for `fwup go` is not recorded, so how the fake answers it is invented.
+A unit printed a line of its own for `fwup go`, which would be the last of `raw`; the fake prints nothing.
 
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
 and exits 0; both print nothing.
@@ -523,7 +524,7 @@ rt4k set get output.input_crop.mister_240p.top_trim output.input_crop.mister_240
     output.input_crop.mister_240p.left_trim output.input_crop.mister_240p.right_trim
 ```
 
-`rt4k mode` is offered on firmware 1.99.26 only, so on any other firmware the rows can be read but the mode on screen
+`rt4k mode` is offered on firmware 1.99.26 and 1.99.34 only, so on any other firmware the rows can be read but the mode on screen
 cannot be learned through the package. Any other number, and a `name` of `null`, has no trim rows: the slots of other input modes were not measured. The four
 above were each measured on one unit, on firmware 1.99.26, and the rows are read-only.
 
