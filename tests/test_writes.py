@@ -194,7 +194,11 @@ _mixed_stat_cases = {
 
 @pytest.mark.parametrize('said', _mixed_stat_cases.values(), ids=list(_mixed_stat_cases))
 def test_a_stat_reply_is_judged_whole(card: FakeRT4K, tmp_path: Path, said: list[str]) -> None:
-    """One line, about the path asked, or nothing is written: a reply of two lines never reads as "not there"."""
+    """A reply that is not one `stat` line about the path asked is refused, and nothing is written.
+
+    Refused are two lines, whether the file is there in the first or the second, or a `get` error follows; one line
+    of another command, a `get` error or an `ls` line; and one `stat` line that names another path or none.
+    """
     card.files[CARD] = b'old'
     card.replies[f'stat {CARD}'] = [f'[COM] {line}' for line in said]
     before = dict(card.files)

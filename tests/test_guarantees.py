@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 import party_line
+from party_line import api
 from party_line import cli
 from party_line import commands
 from party_line import port
@@ -363,15 +364,52 @@ def test_only_the_commands_table_and_the_shot_module_name_the_capture_commands()
     assert named == CAPTURE_MODULES
 
 
-def takes_the_delete_row(source: str) -> bool:
-    """Whether the source takes the screenshot delete from the table: a subscript `BY_NAME['rm']`."""
-    return any(
-        isinstance(node, ast.Subscript)
-        and getattr(node.value, 'attr', getattr(node.value, 'id', '')) == 'BY_NAME'
-        and isinstance(node.slice, ast.Constant)
-        and node.slice.value == 'rm'
-        for node in ast.walk(ast.parse(source))
-    )
+# The functions that look a row up by a variable, which the scan cannot read, and why none of them sends the row `rm`.
+GUARDED_LOOKUPS = {
+    # `test_the_write_rows_go_through_the_gate` lets only the rows in WRITE_ROWS, written out, be passed to it.
+    'writes.py': ('_send',),
+    # `run` refuses an internal row, which `rm` is, before it sends anything. `_wake` is called by `run` after that,
+    # and takes the row only to parse a reply with it. `status` takes the names in `api._STATUS`.
+    'api.py': ('run', '_wake', 'status'),
+}
+
+
+def _is_the_table(node: ast.AST) -> bool:
+    """Whether a node is the table of rows, `BY_NAME`, through its module or by its name alone."""
+    return getattr(node, 'attr', getattr(node, 'id', '')) == 'BY_NAME'
+
+
+def _looked_up(tree: ast.AST) -> list[ast.expr]:
+    """What each `BY_NAME[...]` and `BY_NAME.get(...)` in the tree looks up."""
+    keys = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Subscript) and _is_the_table(node.value):
+            keys.append(node.slice)
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'get':
+            keys += node.args[:1] if _is_the_table(node.func.value) else []
+    return keys
+
+
+def _may_be_the_delete(key: ast.expr) -> bool:
+    """Whether a key is `'rm'`, or is not written out and so could be; of an `a if b else c`, whether `a` or `c` is."""
+    if isinstance(key, ast.IfExp):
+        return _may_be_the_delete(key.body) or _may_be_the_delete(key.orelse)
+    return not isinstance(key, ast.Constant) or key.value == 'rm'
+
+
+def takes_the_delete_row(source: str, guarded: tuple[str, ...] = ()) -> bool:
+    """Whether the source takes the screenshot delete from the table, or looks up a row that could be it.
+
+    It sees `BY_NAME['rm']`, `BY_NAME.get('rm')` and either with a key that is not written out. The first lookup by a
+    plain variable in each function named in `guarded` is let through. It does not see the table under another name, or
+    a row found by going through the table.
+    """
+    tree = ast.parse(source)
+    let_through = set()
+    for function in ast.walk(tree):
+        if isinstance(function, ast.FunctionDef) and function.name in guarded:
+            let_through.update([id(key) for key in _looked_up(function) if isinstance(key, ast.Name)][:1])
+    return any(_may_be_the_delete(key) and id(key) not in let_through for key in _looked_up(tree))
 
 
 _delete_cases = {
@@ -380,6 +418,16 @@ _delete_cases = {
     'another_row': ('x = commands.BY_NAME["card-rm"]', False),
     'another_table': ('x = DONE["rm"]', False),
     'the_bare_word': ('x = "rm"', False),
+    'the_row_by_get': ('x = commands.BY_NAME.get("rm")', True),
+    'the_row_by_get_with_a_default': ('x = BY_NAME.get("rm", None)', True),
+    'a_row_by_a_variable': ('x = commands.BY_NAME[row]', True),
+    'a_row_by_get_and_a_variable': ('x = BY_NAME.get(row)', True),
+    'a_row_by_a_name_put_together': ('x = BY_NAME["r" + "m"]', True),
+    'the_row_as_one_of_two': ('x = BY_NAME["ls" if there else "rm"]', True),
+    'two_other_rows': ('x = BY_NAME["ls" if there else "stat"]', False),
+    'another_row_by_get': ('x = commands.BY_NAME.get("card-rm")', False),
+    'another_table_by_get': ('x = DONE.get("rm")', False),
+    'another_table_by_a_variable': ('x = DONE[row]', False),
 }
 
 
@@ -390,10 +438,42 @@ def test_the_scan_sees_the_screenshot_delete(case: tuple[str, bool]) -> None:
     assert takes_the_delete_row(source) is found
 
 
+_guarded_cases = {
+    'the_lookup_let_through': ('def _send():\n    BY_NAME[row]', False),
+    'a_second_one_beside_it': ('def _send():\n    BY_NAME[row]\n    BY_NAME[other]', True),
+    'one_in_another_function': ('def _send():\n    BY_NAME[row]\ndef put():\n    BY_NAME[row]', True),
+    'one_outside_a_function': ('BY_NAME[row]', True),
+    'the_delete_written_out': ('def _send():\n    BY_NAME["rm"]', True),
+    'the_delete_written_out_beside_it': ('def _send():\n    BY_NAME[row]\n    BY_NAME.get("rm")', True),
+}
+
+
+@pytest.mark.parametrize('case', _guarded_cases.values(), ids=list(_guarded_cases))
+def test_a_guarded_function_is_let_through_one_lookup(case: tuple[str, bool]) -> None:
+    """Naming a function in GUARDED_LOOKUPS lets through one lookup by a variable there, and nothing else."""
+    source, found = case
+    assert takes_the_delete_row(source, ('_send',)) is found
+
+
+def test_the_guarded_lookups_cannot_reach_the_screenshot_delete() -> None:
+    """What the reasons beside GUARDED_LOOKUPS rest on, and that each function named there still needs its place."""
+    assert 'rm' not in WRITE_ROWS
+    assert commands.BY_NAME['rm'].internal
+    assert 'rm' not in getattr(api, '_STATUS')
+    for module, functions in GUARDED_LOOKUPS.items():
+        source = (Path(party_line.__file__).parent / module).read_text(encoding='utf-8')
+        for function in functions:
+            assert takes_the_delete_row(source, tuple(name for name in functions if name != function)), function
+
+
 def test_only_the_shot_module_sends_the_screenshot_delete() -> None:
     """The delete that keeps no copy is taken from the table by one module."""
     modules = Path(party_line.__file__).parent.glob('*.py')
-    named = {module.name for module in modules if takes_the_delete_row(module.read_text(encoding='utf-8'))}
+    named = {
+        module.name
+        for module in modules
+        if takes_the_delete_row(module.read_text(encoding='utf-8'), GUARDED_LOOKUPS.get(module.name, ()))
+    }
     assert named == {'shot.py'}
 
 
