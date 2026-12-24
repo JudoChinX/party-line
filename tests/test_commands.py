@@ -285,8 +285,13 @@ def test_downloads_are_acknowledged_or_ranged() -> None:
     assert [
         (command.name, command.kind)
         for command in commands.COMMANDS
-        if command.parse in {commands.parse_osd, commands.parse_file, commands.parse_sget}
-    ] == [('osd', commands.KIND_ACKED), ('get', commands.KIND_RANGED), ('sget', commands.KIND_ACKED)]
+        if command.parse in {commands.parse_osd, commands.parse_osd2, commands.parse_file, commands.parse_sget}
+    ] == [
+        ('osd', commands.KIND_ACKED),
+        ('osd2', commands.KIND_ACKED),
+        ('get', commands.KIND_RANGED),
+        ('sget', commands.KIND_ACKED),
+    ]
 
 
 def test_every_argument_row_has_a_validator() -> None:
@@ -542,6 +547,12 @@ def test_osd_has_at_most_256_rows() -> None:
     result = commands.parse_osd(b'A' * 4096, {'rows': '9999', 'width': '1', 'stride': '1'})
     assert len(result['rows']) == commands.MAX_OSD_ROWS == 256
     assert result['cursor'] is None
+
+
+def test_osd2_has_at_most_256_rows() -> None:
+    """Test the second plane's rows have the menu's cap, however many its ready line claims."""
+    ready = {'on': '0', 'osk': '0', 'rows': '9999', 'cols': '1', 'stride': '1'}
+    assert len(commands.parse_osd2(b'A' * 4096, ready)['rows']) == commands.MAX_OSD_ROWS == 256
 
 
 def test_parse_file() -> None:

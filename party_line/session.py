@@ -44,6 +44,8 @@ WINDOW_ATTEMPTS = 4
 WINDOW_MAX_S = 30.0
 
 _ABORT_DRAIN_S = 1.5
+# The other line that closes a transfer, for the verbs whose transfer the unit closes under another command's name.
+_ALSO_CLOSING = {'osd2': 'osd done', 'sget': 'get done'}
 _BAD_COMMAND = 'Bad Command'
 _CONFIRMED = re.compile(r'baud confirmed (\d+)')
 _DONE = re.compile(r'[a-z]+ done')
@@ -470,7 +472,8 @@ class Session:
     def _closing(self, verb: str) -> None:
         """Read the line with which the unit closes an acknowledged transfer, `<verb> done`.
 
-        For `sget` that line is `get done`, as firmware 1.99.26 prints it, and `sget done` is taken as well.
+        For `sget` that line is `get done` and for `osd2` it is `osd done`, as firmware 1.99.26 prints them;
+        `sget done` and `osd2 done` are taken as well.
 
         The unit prints it after the transfer's last frame, and answers no command written before it has: the next
         line is written only once this has read it. A unit that does not send it is not an error: the wait is
@@ -479,7 +482,7 @@ class Session:
         """
         if not self._closes:
             return
-        closing = (f'{verb} done', 'get done') if verb == 'sget' else (f'{verb} done',)
+        closing = (f'{verb} done', _ALSO_CLOSING.get(verb))
         end = _now() + DONE_S
         seen = 0
         found = False

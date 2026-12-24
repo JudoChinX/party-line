@@ -2,8 +2,8 @@
 
 Pure functions and constants, no I/O: version parsing, the minimum versions
 for the features that need one, the firmware the settings layout was
-measured on, and the firmware that `sget`, `vmeas`, `mode` and `dv1` were
-measured on. `MEASURED_READS` lists those versions exactly; a version that is
+measured on, and the firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1`
+were measured on. `MEASURED_READS` lists those versions exactly; a version that is
 not in it (a later patch release, a fourth part, a garbled text) is not
 offered them.
 

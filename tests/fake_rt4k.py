@@ -200,7 +200,8 @@ class _Send:
     """One acknowledged transfer in progress: the frames still owed to the client, one per acknowledgement.
 
     The verb is the word the unit puts in the lines that close the transfer, `<verb> done` and `<verb> aborted`: the
-    command's first word, except for `sget`, which the unit closes and aborts as `get`.
+    command's first word, except for `sget`, which the unit closes and aborts as `get`, and `osd2`, which it closes as
+    `osd` (the abort line is assumed).
     """
 
     nonce: int
@@ -235,7 +236,8 @@ def _osd_capture(stem: str = 'osd-acked-1M') -> tuple[str, list[rtl1.Frame]]:
     """The ready line and the frames of a recorded acknowledged `osd -a`; its baud handshake lines are left out.
 
     The default is the closed menu on firmware 1.99.21; `osd-menu-open` and `osd-menu-open-snes` are a menu page,
-    and `osd-status` the status overlay, recorded on firmware 1.99.26.
+    and `osd-status` the status overlay, recorded on firmware 1.99.26. `osd2` is the second text plane, what an
+    acknowledged `osd2 -a` gave on firmware 1.99.26, with the same transfer shape.
     """
     raw = (FIXTURES / f'{stem}.raw').read_bytes()
     start = raw.index(rtl1.MAGIC)
@@ -253,7 +255,7 @@ class FakeRT4K:
       line, `[COM] get aborted`; the next command is answered as usual. The fake sends each frame whole when the
       previous one is acknowledged, so the frame that a client's abort overtakes is already on the line when the abort
       is read, and the fake prints the line after it. `get` was measured on 2026-12-11 and `sget -a` the same way on
-      firmware 1.99.26, which answered `[COM] get aborted` too; for `osd` the fake assumes the same shape,
+      firmware 1.99.26, which answered `[COM] get aborted` too; for `osd` and `osd2` the fake assumes the same shape,
       `[COM] osd aborted`.
     - With no transfer running the unit prints nothing, takes the frame for the start of a command line, and
       answers the next line written with `Bad Command: ` and the frame's bytes up to the first NUL, where a C string
@@ -581,11 +583,12 @@ class FakeRT4K:
     def _transfer(self, line: str) -> bool:
         """Start an acknowledged transfer if the line asks for one the fake serves; False if it does not."""
         found = _GET.fullmatch(line)
-        started = line not in self.replies and (line in ('osd -a', 'sget -a') or found is not None)
+        started = line not in self.replies and (line in ('osd -a', 'osd2 -a', 'sget -a') or found is not None)
         if started and line == 'sget -a':
             self._serve_sget()
         elif started and found is None:
-            ready, frames = self.osd
+            # The unit names `osd` in the line that closes an `osd2 -a` too.
+            ready, frames = self.osd if line == 'osd -a' else _osd_capture('osd2')
             self._begin('osd', ready, frames[0].nonce, frames)
         elif started and found is not None:
             self._serve_get(int(found.group(1)), int(found.group(2)), found.group(3))

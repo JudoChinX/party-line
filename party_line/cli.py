@@ -122,11 +122,12 @@ def _finish(args: argparse.Namespace) -> int:
 
 
 def _lines(result: api.Result, extra: bool) -> list[str]:
-    """What a plain command prints: `dv1`'s state, the rows of the screen for `osd`, what `mode` found, else the reply."""
+    """What a plain command prints: `dv1`'s state, the rows of the screen for `osd` (for `osd2`, under its `on` and `osk`), what `mode` found, else the reply."""
     own = {
         'dv1': lambda: [result.data['state']],
         'mode': lambda: _mode_lines(result.data),
         'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
+        'osd2': lambda: [f'on={result.data["on"]} osk={result.data["osk"]}', *result.data['rows']],
     }
     return own[result.command]() if result.command in own else result.raw
 

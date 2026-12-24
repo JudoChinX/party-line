@@ -5,6 +5,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import Callable
 from typing import Iterator
+from typing import Optional
 
 import pytest
 
@@ -220,6 +221,21 @@ def test_a_done_line_ahead_of_a_slow_ready_line_is_not_the_reply(
     assert fields['nonce'] == '0x5B16'
 
 
+def test_a_late_osd2_done_line_is_not_the_reply(
+    link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The unit closes `osd2 -a` with `osd done`; one that arrives late is dropped: no refusal, and not the reply."""
+    script = _scripted(clock, monkeypatch)
+    script((0.0, b'[COM] osd done\n'))
+    with pytest.raises(session.NoReplyError):
+        getattr(link, '_ready')('osd2 -a')
+    ready = b'[COM] osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x5B16\n'
+    script((0.0, b'[COM] osd done\n'), (1.0, ready))
+    line, fields = getattr(link, '_ready')('osd2 -a')
+    assert line == 'osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x5B16'
+    assert fields['nonce'] == '0x5B16'
+
+
 def test_a_lone_done_line_is_no_reply_not_a_refusal(
     link: session.Session, clock: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -309,3 +325,19 @@ def test_an_sget_closed_by_sget_done_is_read_too(rt4k: FakeRT4K, link: session.S
     assert _spent(clock, lambda: link.download(SGET)) < session.DONE_S
     assert getattr(link, '_closes')
     assert _spent(clock, lambda: link.download(SGET)) < session.DONE_S
+
+
+OSD2 = commands.Command('osd2', 'osd2 -a', commands.KIND_ACKED, '', commands.parse_file)
+_osd2_closings = {'as_the_unit_does': None, 'by_its_own_name': 'osd2'}
+
+
+@pytest.mark.parametrize('word', _osd2_closings.values(), ids=list(_osd2_closings))
+def test_an_osd2_closed_by_either_line_keeps_the_closing_wait_on(
+    rt4k: FakeRT4K, link: session.Session, clock: SimpleNamespace, word: Optional[str]
+) -> None:
+    """Firmware 1.99.26 closes `osd2 -a` with `osd done`, and `osd2 done` is taken too: neither costs a wait."""
+    rt4k.faults.done.word = word
+    for _ in range(2):
+        assert _spent(clock, lambda: link.download(OSD2)) < session.DONE_S
+        assert getattr(link, '_closes')
+    assert link.notes == []

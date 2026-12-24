@@ -5,10 +5,11 @@ what the `party_line` package sends and expects, and says for each part how much
 "recorded" were captured from **one RT4K Pro on firmware 1.99.21**, or where a row says so on 1.99.26, and are kept in
 `tests/fixtures/`. Where a reply was not recorded there, this page says so; the list is at the end,
 [Not confirmed](#not-confirmed). What was seen on firmware 1.99.26, where the unit now is, is under
-[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas` and
-the `osd` planes of a menu page and of the status overlay, which are in `tests/fixtures/` too (see
-[below](#seen-on-19926)). The four reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`) were measured with
-another serial client and then run through the package on the unit, which gave the same replies.
+[Seen on 1.99.26](#seen-on-19926); most of it was not kept as recordings. The exceptions are the replies to `vmeas`,
+the `osd` planes of a menu page and of the status overlay and the `osd2` plane, which are in `tests/fixtures/` too (see
+[below](#seen-on-19926)). The reads added since 0.3.0 (`sget`, `vmeas`, `mode`, `dv1`, `osd2`) were measured with
+another serial client. All but `osd2` were then run through the package on the unit, which gave the same replies;
+`osd2` has not been run through the package on a unit.
 
 ## Contents
 
@@ -86,9 +87,9 @@ ordinary command: the firmware gate applies, and `pwr on` is sent once.
 
 ## Text commands
 
-These are all the first words the package ever sends, 19 of them: `ver`, `prof`, `input`, `output`, `osd`, `ls`,
-`stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The replies,
-with their prefixes stripped:
+These are all the first words the package ever sends, 20 of them: `ver`, `prof`, `input`, `output`, `osd`, `osd2`,
+`ls`, `stat`, `get`, `sget`, `remote`, `pwr`, `baud`, `struct`, `peek`, `poke`, `apply`, `snap`, `rm`, `vmeas`. The
+replies, with their prefixes stripped:
 
 | Sent | Reply | State |
 |---|---|---|
@@ -139,11 +140,12 @@ A5 5A | nonce (2, little-endian) | length (2, little-endian) | type (1) | sequen
 
 ## Acknowledged transfers
 
-`osd -a` (the menu), `get -a ...` (a file) and `sget -a` (the live settings block) are answered with a text ready
-line and then frames:
+`osd -a` (the menu), `osd2 -a` (the second text plane), `get -a ...` (a file) and `sget -a` (the live settings block)
+are answered with a text ready line and then frames:
 
 ```
 osd ready rows=32 stride=64 width=40 cells=2048 nonce=0xBFAD     (recorded)
+osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x7CD2  (recorded on 1.99.26)
 get ready off=0 len=23004 total=23004 nonce=0x5B16                (recorded)
 sget ready size=22876 ver=109 nonce=0x5911                         (seen on 1.99.26)
 ```
@@ -176,11 +178,12 @@ frame in flight, as an aborted `get` is.
 **The closing line.** After the transfer's last frame the unit prints one text line that names the command and says it
 is done: `[COM] get done` after `get -a ...`, `[COM] osd done` after `osd -a`. It ends both recordings
 (`get-profile.raw` and `osd-acked-1M.raw`, made on firmware 1.99.21) and was seen again on 1.99.26. After `sget -a` it
-is `[COM] get done` as well, not `sget done` (22,876 bytes, on 1.99.26); the package takes either. The unit answers no
+is `[COM] get done` as well, not `sget done` (22,876 bytes, on 1.99.26), and after `osd2 -a` it is `[COM] osd done`,
+not `osd2 done` (the recording `osd2.raw`, 1.99.26); the package takes either for each. The unit answers no
 command written before it has printed the line: on 1.99.26 the next `get` of a multi-range read, written at once, was
 answered with `get done` alone, and the `baud` after an `osd` or a one-window `get` went unanswered. So the package, after
 every acknowledged window, **reads lines until it has `<verb> done`, where the verb is the first word of the command it
-sent (`get` or `sget` for `sget`), before it writes anything else.** That is so for a window whose digest did not
+sent (`get` or `sget` for `sget`, `osd` or `osd2` for `osd2`), before it writes anything else.** That is so for a window whose digest did not
 match as well: every frame was
 acknowledged, so the line is coming before the retry can be heard. The wait is 1 s at most and 8 lines at most. A unit
 that does not send the line is not an error; once a window has ended without it, the package stops waiting for it for
@@ -206,6 +209,14 @@ the status overlay):
 
 So the bit alone would mark the status lines too, and the package takes the first row whose first colour byte is
 exactly `0x40`. The same byte was seen on the cursor's row on 1.75.0, with another serial client.
+
+`osd2 -a` returns the unit's second text plane in the same way: 2,048 character cells then 2,048 colour bytes, in rows
+of a stride of 64, of which the ready line's `rows` (4) are used and the package keeps `cols` (32) of each. What
+follows was seen on 1.99.26 with a separate probe. It came as two data frames of 2,048 bytes and the response frame. Sent no
+acknowledgement, the unit sent one data frame and then `[COM] osd timeout` about 4 s after the command. The package turns the cells into text rows, takes `on` and `osk` from
+the ready line, and reads nothing from the colours. It does not send `osd2 state`. The plane held the same bytes with
+the menu closed and with it open, ` Profile Loaded ` and ` MENU `, while `on` was 0: it reads as the text of the last
+pop-up (inferred; no pop-up was watched), so the rows do not show that anything is on the screen.
 
 **Aborting.** To stop a transfer the package sends one abort frame (type 6) with the transfer's nonce and the next
 expected sequence number, then discards what the unit still sends for 1.5 s. A window is aborted when no byte arrives
@@ -404,7 +415,7 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 - On 2026-12-13, `sget -a` was answered `sget ready size=22876 ver=109 nonce=0x...`, then 22,876 bytes in frames of
   2,048 bytes, the SHA-256 response frame, and `[COM] get done`. An `sget -a` aborted after three acknowledged frames
   was answered with the data frame in flight and then `[COM] get aborted`, and `ver` answered next. This was seen with
-  another client; `rt4k sget` was run later (the last item of this list).
+  another client; `rt4k sget` was run later (the item of 2026-12-17 below).
 - On 2026-12-13, with a menu page open and with the status overlay up, `osd -a` held the footer and the `Detected Mode:`
   row described under [Acknowledged transfers](#acknowledged-transfers). The mode number the overlay printed, 113, was
   the byte at `0x18` of the `vmeas` block, and for the four modes the number was the Input Crop trim slot of the mode
@@ -421,11 +432,11 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   PlayStation core, and 7.867 kHz and 42.3 Hz with the ao486 core, which is not a believable rate there: the clock is
   confirmed on three modes and doubtful on the `MiSTer Gen.` mode. Bytes from `0xd0` changed between reads with the
   menu core (a 1080p input), and with no other core. The byte at `0x18` held 113, 120, 121 and 124 with the four
-  cores. This was seen with another serial client; `rt4k vmeas` was run later (the last item of this list).
+  cores. This was seen with another serial client; `rt4k vmeas` was run later (the item of 2026-12-17 below).
 - On 2026-12-13, the word at live offset `0x1eac` read `01000000` with Auto Load DV1 On on the unit's menu; `00000000`
   after the menu turned it Off; still `00000000` after a profile was loaded while it was Off, with the menu still saying
   Off; and `01000000` after the menu turned it On again. Either arrow key toggled the row. This was seen with another
-  serial client, and only on firmware 1.99.26; `rt4k dv1` was run later (the last item of this list).
+  serial client, and only on firmware 1.99.26; `rt4k dv1` was run later (the item of 2026-12-17 below).
 - On 2026-12-17, with the package installed on the MiSTer: `rt4k sget` gave 22,876 bytes, equal in their first
   22,496 to the block another serial client read next (nine bytes differed, all after that, where the unit keeps
   updating the block). `rt4k vmeas` and `rt4k vmeas --source 3` gave the same header line and the same 224 bytes
@@ -436,6 +447,10 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
   with the status overlay up (`HDMI. 1080p (113)`, `MiSTer 240p (SNES) (120)`). `rt4k dv1` gave On, then Off
   after the setting was turned off, then On again. `rt4k set get` read the four trims of each of the two modes as
   the unit's Scaling/Cropping page showed them: 0 on all four, and -21, -9, -103 and -57.
+- On 2026-12-23, with a separate probe and not through this package: `osd2 -a` was acknowledged, and answered
+  `osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x...`, 4,096 bytes in two data frames, the SHA-256
+  response frame and `[COM] osd done`. `osd2 state` answered `osd2 on=0 osk=0 rows=4 cols=32 stride=64` with the menu
+  closed, with the main menu open, one page deeper and with the status overlay up: `on` and `osk` were 0 in all four.
 
 ## Not confirmed
 
@@ -444,6 +459,9 @@ The package sends the following, but it has not been run on hardware, or only on
 - Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
   2,000,000 baud, but has not been run there.
 - The remote keys other than `menu`, `down` and `pwr`.
+- `rt4k osd2` through the package on a unit, and `osd2` on any firmware but 1.99.26.
+- What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
+  in every state tried too.
 - `rt4k vmeas` on any firmware but 1.99.26, where nothing about it was measured; a block of more than 256 bytes,
   which the package reads in requests of 256 bytes and which was never seen; and `rt4k vmeas --source 1` and `2`,
   whose replies were seen only with another serial client.
@@ -475,8 +493,8 @@ The package sends the following, but it has not been run on hardware, or only on
   the selection moved bit `0x40` from one label's own cells to the other's. So what `rt4k osd` gives as `cursor` with a
   dialog up is not known: `null`, or the page's own row, is expected.
 - The colour of the cursor's row on any firmware but 1.75.0 and 1.99.26, 1.99.21 included.
-- The line an aborted `osd` transfer prints (the fake says `osd aborted`, as an assumption), and whether a line feed in
-  the nonce of a late abort ends the unit's command line early.
+- The line an aborted `osd` or `osd2` transfer prints (the fake says `osd aborted` for both, as an assumption),
+  and whether a line feed in the nonce of a late abort ends the unit's command line early.
 - The ranges above, Refl. Inset's base and the trim rows were measured on firmware 1.99.26 only. Firmware 1.99.21 gets
   them because its settings-block layout line is the same as 1.99.26's, which is an inference, not a measurement;
   nothing was measured on 1.99.21 for them.

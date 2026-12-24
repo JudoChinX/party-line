@@ -31,6 +31,7 @@ SUBCOMMANDS = {
     'input',
     'output',
     'osd',
+    'osd2',
     'ls',
     'stat',
     'get',

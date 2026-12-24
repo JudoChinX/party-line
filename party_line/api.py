@@ -49,6 +49,8 @@ _CODES = (
     (OSError, IO),
 )
 _FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
+# The rows of the table that run only on the firmware they were measured on.
+_GATED = frozenset(['osd2', 'sget'])
 _STATUS = ('ver', 'profile', 'input', 'output')
 
 
@@ -106,14 +108,16 @@ def _answer(
     link: session.Session, command: commands.Command, value: Optional[str], offset: int, length: Optional[int]
 ) -> Result:
     """Send one command and turn what comes back into its Result."""
-    if command.name == 'sget':
-        check_measured(link, 'sget')
+    if command.name in _GATED:
+        check_measured(link, command.name)
     if command.kind in (commands.KIND_ACKED, commands.KIND_RANGED):
         if command.kind == commands.KIND_ACKED:
             reply = link.download(command, sized=command.name == 'sget')
         else:
             reply = link.fetch(command, str(value), offset, length)
         data = command.parse(reply.content, reply.ready)
+        if command.name == 'osd2' and not data:
+            raise session.SessionError(f'the unit gave no usable on, osk and rows for osd2: {reply.lines!r}')
     else:
         reply = link.send(command, value)
         data = command.parse(reply.lines)
