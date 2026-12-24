@@ -35,7 +35,8 @@ MODE_HELP = (
 )
 PROG = 'rt4k'
 SET_HELP = (
-    'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set NAME VALUE [NAME VALUE ...]`.'
+    'List, read and write named settings: `set list`, `set get NAME [NAME ...]`, `set get --all`, '
+    '`set NAME VALUE [NAME VALUE ...]`.'
 )
 SHOT_HELP = "Capture the unit's input or output picture to its card, and with -o fetch it."
 STATUS_HELP = 'The unit, the loaded profile, the input and the output, in one call.'
@@ -176,22 +177,24 @@ def _picture_asked(args: argparse.Namespace) -> bool:
     return args.command == 'get' and (args.rows is not None or args.step is not None)
 
 
-def _plan(parser: argparse.ArgumentParser, words: list[str]) -> tuple[str, list[str]]:
-    """What the words after `set` ask for: ('list', []), ('get', names) or ('set', [name, value, ...]).
+def _plan(parser: argparse.ArgumentParser, words: list[str], every: bool) -> tuple[str, list[str]]:
+    """What the words after `set` ask for: ('list', []), ('get', names), ('all', []) or ('set', [name, value, ...]).
 
     Raises:
-        SystemExit: Through the parser's error, for `list` with words after it, `get` without a name, or a name
-            without its value.
+        SystemExit: Through the parser's error, for `--all` with anything but `get` and no names, `list` with words
+            after it, `get` without a name, or a name without its value.
     """
     action = words[0] if words[0] in ('get', 'list') else 'set'
     rest = words[1:] if action != 'set' else words
+    if every and (action != 'get' or rest):
+        parser.error('--all goes with set get and no names')
     if action == 'list' and rest:
         parser.error('set list takes no names')
-    if action == 'get' and not rest:
+    if action == 'get' and not rest and not every:
         parser.error('set get needs a setting name')
     if action == 'set' and len(rest) % 2:
         parser.error('set takes NAME VALUE pairs; one name has no value')
-    return action, rest
+    return 'all' if every else action, rest
 
 
 def _refused(args: argparse.Namespace, output: Optional[str]) -> Optional[api.Result]:
@@ -220,10 +223,13 @@ def _run(args: argparse.Namespace) -> api.Result:
 def _set(plan: tuple[str, list[str]]) -> api.Result:
     """Run what `set` asks for."""
     action, words = plan
-    if action == 'list':
-        return settings.listing()
-    pairs = list(zip(words[::2], words[1::2]))
-    return settings.read(words, api.LOCK_WAIT_S) if action == 'get' else settings.write(pairs, api.LOCK_WAIT_S)
+    calls = {
+        'all': lambda: settings.read_all(api.LOCK_WAIT_S),
+        'get': lambda: settings.read(words, api.LOCK_WAIT_S),
+        'list': settings.listing,
+        'set': lambda: settings.write(list(zip(words[::2], words[1::2])), api.LOCK_WAIT_S),
+    }
+    return calls[action]()
 
 
 def _saved(result: api.Result, output: str) -> api.Result:
@@ -301,6 +307,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = subparsers.add_parser('set', help=SET_HELP, description=SET_HELP)
     sub.add_argument('words', metavar='WORD', nargs='+')
+    sub.add_argument('--all', action='store_true', help='with get, every setting (13 s or more, with the port held)')
     sub = subparsers.add_parser('watch', help=WATCH_HELP, description=WATCH_HELP)
     sub.add_argument('--once', action='store_true', help='act on the current core and exit')
     return parser
@@ -321,7 +328,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     try:
         args = parser.parse_args(argv)
         if args.command == 'set':
-            args.plan = _plan(parser, args.words)
+            args.plan = _plan(parser, args.words, args.all)
     except SystemExit as stop:
         return stop.code if isinstance(stop.code, int) else 2
     return _exit_code(args)

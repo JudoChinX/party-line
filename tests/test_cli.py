@@ -731,6 +731,7 @@ _set_usage = {
     'list_with_a_name': ['set', 'list', 'bezel.style'],
     'a_name_without_its_value': ['set', 'bezel.style'],
     'an_odd_number_of_words': ['set', 'bezel.style', 'pvm', 'bezel.zoom'],
+    'all_alone': ['set', '--all'],
 }
 
 
@@ -741,6 +742,32 @@ def test_set_given_an_incomplete_command_is_a_usage_error_and_sends_nothing(
     """The parser's refusal: exit 2, usage on stderr, the port untouched."""
     assert cli.main(args) == 2
     assert 'usage: rt4k' in capsys.readouterr().err
+    assert rt4k.written == b''
+
+
+def test_set_get_all_prints_every_setting(rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str]) -> None:
+    """One line `name = value` for each setting of the catalog."""
+    assert cli.main(['set', 'get', '--all']) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert [line.split(' = ')[0] for line in lines] == [row.name for row in catalog.SETTINGS]
+    assert len(lines) == 59
+    assert sum(line.startswith('peek ') for line in rt4k.lines) == 59
+
+
+_all_not_alone = {
+    'get_with_a_name_and_all': ['set', 'get', 'bezel.style', '--all'],
+    'list_with_all': ['set', 'list', '--all'],
+    'a_write_with_all': ['set', 'bezel.style', 'pvm', '--all'],
+}
+
+
+@pytest.mark.parametrize('args', _all_not_alone.values(), ids=list(_all_not_alone))
+def test_set_all_with_anything_but_get_alone_is_a_usage_error(
+    rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """`--all` goes with `set get` and nothing else: exit 2, and the port untouched."""
+    assert cli.main(args) == 2
+    assert '--all goes with set get and no names' in capsys.readouterr().err
     assert rt4k.written == b''
 
 
@@ -764,10 +791,11 @@ def test_set_given_a_name_or_value_that_does_not_fit_is_exit_2_and_sends_nothing
     assert rt4k.written == b''
 
 
-def test_set_help_says_its_three_forms(capsys: pytest.CaptureFixture[str]) -> None:
+def test_set_help_says_its_forms(capsys: pytest.CaptureFixture[str]) -> None:
     """`set --help` shows the forms, and the main help lists the subcommand."""
     assert cli.main(['set', '--help']) == 0
-    assert 'set get NAME' in capsys.readouterr().out
+    out = ' '.join(capsys.readouterr().out.split())
+    assert 'set get NAME' in out and 'set get --all' in out
 
 
 CARD = '/screenshots/snap 0.png'

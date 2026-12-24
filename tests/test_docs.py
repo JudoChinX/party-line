@@ -131,6 +131,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('mode', None): _menu_open,
     ('set list', None): _plain,
     ('set get advanced.crt_effects.bezel.zoom', None): _plain,
+    ('set get --all', None): _plain,
     ('set advanced.crt_effects.bezel.zoom -5', None): _plain,
     ('shot output', None): _plain,
     ('load DV1/MENU.rt4', None): _reply('prof load DV1/MENU.rt4', ['[COM] prof load ok']),
