@@ -160,7 +160,8 @@ def test_close_releases_the_port_once(rt4k: FakeRT4K) -> None:
 
 def _transfer(link: session.Session, work: Callable[[], _T]) -> _T:
     """Run work at the transfer speed, through the session's own bracket."""
-    return getattr(link, '_transfer')(work)
+    with link.transfer():
+        return work()
 
 
 def _fds() -> int:
