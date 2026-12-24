@@ -495,7 +495,7 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 ## File sizes
 
 Re-measured at the last commit that changed a module's size. `Lines` is `wc -l party_line/*.py`; `Statements` is the
-`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,106 in all on 3.9). Every statement is covered.
+`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,114 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
@@ -503,8 +503,8 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `__main__.py` | 10 | 5 |
 | `api.py` | 518 | 226 |
 | `catalog.py` | 770 | 94 |
-| `cli.py` | 334 | 183 |
-| `commands.py` | 709 | 226 |
+| `cli.py` | 343 | 187 |
+| `commands.py` | 717 | 230 |
 | `firmware.py` | 174 | 54 |
 | `port.py` | 354 | 175 |
 | `rtl1.py` | 151 | 62 |
@@ -512,7 +512,7 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `settings.py` | 436 | 195 |
 | `shot.py` | 560 | 245 |
 | `watch.py` | 193 | 105 |
-| **Total** | **5,319** | **2,107** |
+| **Total** | **5,336** | **2,115** |
 
 ## Verification
 
