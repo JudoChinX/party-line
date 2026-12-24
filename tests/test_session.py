@@ -223,8 +223,8 @@ def test_a_unit_that_answers_at_no_speed_is_no_reply(rt4k: FakeRT4K) -> None:
 
 
 _unsupported_cases = {
-    'too_old': {'firmware': '1.74.0'},
-    'just_below': {'firmware': '1.74.99'},
+    'too_old': {'firmware': '1.98.0'},
+    'just_below': {'firmware': '1.98.99'},
     'garbled_digit': {'firmware': '1.9\xb2'},
     'not_a_version': {'firmware': 'beta'},
 }
@@ -235,7 +235,7 @@ def test_firmware_that_cannot_be_read_is_unsupported(rt4k: FakeRT4K, case: dict)
     """Too old or unparseable firmware is refused, with the descriptor closed and the speed left alone."""
     rt4k.firmware = case['firmware']
     before = _fds()
-    with pytest.raises(session.UnsupportedError):
+    with pytest.raises(session.UnsupportedError, match=r'older than 1\.99\.0'):
         session.connect()
     assert _fds() == before
     assert rt4k.lines == ['ver']

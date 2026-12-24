@@ -1061,7 +1061,7 @@ class Session:
         self.model = found['model']
         self.firmware = found['firmware']
         if not firmware.supports_reads(self.firmware):
-            raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.75.0 or not a version')
+            raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.99.0 or not a version')
         self._negotiate(RUN_BAUD)
 
     def wake(self) -> Reply:

@@ -372,7 +372,7 @@ def _reply(wire: str, lines: list[str]) -> Callable[[FakeRT4K], None]:
 _failure_cases: dict[str, dict[str, Any]] = {
     'unplugged': {'setup': _fault('eio'), 'args': ['ver'], 'code': api.IO, 'unplugged': 1},
     'silent': {'setup': _fault('silent'), 'args': ['ver'], 'code': api.NO_REPLY},
-    'old_firmware': {'setup': _firmware('1.74.0'), 'args': ['ver'], 'code': api.UNSUPPORTED},
+    'old_firmware': {'setup': _firmware('1.98.0'), 'args': ['ver'], 'code': api.UNSUPPORTED},
     'babbling': {'setup': _fault('babble'), 'args': ['ver'], 'code': api.PROTOCOL},
     'refused': {
         'setup': _reply('remote menu', ['[COM] Bad Command: remote menu']),

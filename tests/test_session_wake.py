@@ -88,7 +88,7 @@ def test_wake_on_a_sleeping_unit_that_says_bad_command_is_a_success(rt4k: FakeRT
 
 def test_wake_still_refuses_firmware_it_cannot_read(rt4k: FakeRT4K) -> None:
     """A unit that answers `ver` with old firmware is not sent `pwr on`."""
-    rt4k.firmware = '1.74.0'
+    rt4k.firmware = '1.98.0'
     with pytest.raises(session.UnsupportedError):
         session.wake([])
     assert rt4k.lines == ['ver']

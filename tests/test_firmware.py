@@ -50,15 +50,16 @@ def test_a_version_of_many_dots_is_not_split_into_all_its_pieces() -> None:
 
 
 _gate_cases = {
-    'read_below': {'text': '1.74.9', 'reads': False, 'shot': False, 'measured_reads': False},
-    'read_boundary': {'text': '1.75.0', 'reads': True, 'shot': False, 'measured_reads': False},
+    'read_below': {'text': '1.98.9', 'reads': False, 'shot': False, 'measured_reads': False},
+    'read_boundary': {'text': '1.99.0', 'reads': True, 'shot': False, 'measured_reads': False},
+    'the_old_floor': {'text': '1.75.0', 'reads': False, 'shot': False, 'measured_reads': False},
     'shot_below': {'text': '1.99.8', 'reads': True, 'shot': False, 'measured_reads': False},
     'shot_boundary': {'text': '1.99.9', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured': {'text': '1.99.21', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured_later': {'text': '1.99.26', 'reads': True, 'shot': True, 'measured_reads': True},
     'just_after_measured': {'text': '1.99.27', 'reads': True, 'shot': True, 'measured_reads': False},
     'measured_with_a_fourth_part': {'text': '1.99.26.0', 'reads': True, 'shot': True, 'measured_reads': False},
-    'two_parts_at_boundary': {'text': '1.75', 'reads': True, 'shot': False, 'measured_reads': False},
+    'two_parts_below': {'text': '1.98', 'reads': False, 'shot': False, 'measured_reads': False},
     'two_parts_below_shot': {'text': '1.99', 'reads': True, 'shot': False, 'measured_reads': False},
     'four_parts_past_shot': {'text': '1.99.9.1', 'reads': True, 'shot': True, 'measured_reads': False},
     'newer_major': {'text': '2.0', 'reads': True, 'shot': True, 'measured_reads': False},

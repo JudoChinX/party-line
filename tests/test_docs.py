@@ -86,7 +86,7 @@ def _held(_rt4k: FakeRT4K, patch: pytest.MonkeyPatch) -> None:
 
 def _old(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
     """A unit whose firmware is older than the package reads."""
-    rt4k.firmware = '1.74.0'
+    rt4k.firmware = '1.98.0'
 
 
 def _quiet_listing(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:

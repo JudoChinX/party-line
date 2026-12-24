@@ -475,8 +475,8 @@ was seen on it that day, on one RT4K Pro. The package's fake answers these as th
 
 The package sends the following, but it has not been run on hardware, or only on firmware older than 1.99.26:
 
-- Reads on any firmware before 1.99.21. The package accepts firmware from 1.75.0, the first with serial over USB at
-  2,000,000 baud, but has not been run there.
+- Reads on any firmware before 1.99.21. The package accepts firmware from 1.99.0, but has not been run on 1.99.0 to
+  1.99.20.
 - The remote keys other than `menu`, `down` and `pwr`.
 - `osd2` on any firmware but 1.99.26.
 - What `osd2`'s `on` says: it was 0 in every state tried, and no other value has been seen. What `osk` means: it was 0
