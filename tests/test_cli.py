@@ -96,7 +96,7 @@ def _fault(name: str) -> Callable[[FakeRT4K], None]:
 
 def _firmware(rt4k: FakeRT4K) -> None:
     """A unit whose firmware is too old to read."""
-    rt4k.firmware = '1.74.0'
+    rt4k.firmware = '1.98.0'
 
 
 def _nothing(_rt4k: FakeRT4K) -> None:

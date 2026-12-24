@@ -5,7 +5,8 @@ for the features that need one, the firmware the settings layout was
 measured on, and the firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1`
 were measured on. `MEASURED_READS` lists those versions exactly; a version that is
 not in it (a later patch release, a fourth part, a garbled text) is not
-offered them.
+offered them. A firmware older than `MIN_READ`, 1.99.0, is not talked to past
+the probe `ver`.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
 1.99.26 only, where the block is 224 bytes. Its pixel clock field was
@@ -30,7 +31,7 @@ MAX_PART_DIGITS = 9
 MAX_PARTS = 4
 MEASURED_READS = ('1.99.26',)
 MIN_PARTS = 2
-MIN_READ = (1, 75, 0)
+MIN_READ = (1, 99, 0)
 MIN_SHOT = (1, 99, 9)
 # The input modes read on firmware 1.99.26, by the number the unit's measurement holds for each.
 MODE_NAMES = {113: 'HDMI. 1080p', 120: 'MiSTer 240p', 121: 'MiSTer 480i', 124: 'MiSTer Gen.'}

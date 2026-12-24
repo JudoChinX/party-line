@@ -80,7 +80,7 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
 | `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
-| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
+| `unsupported` | 2 | The firmware is older than 1.99.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
 Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
@@ -332,11 +332,11 @@ $ rt4k --json input
 {"schema": 1, "command": "input", "ok": false, "data": {}, "raw": ["Bad Command: input"], "error": {"code": "refused", "message": "the unit refused input: Bad Command: input"}}
 ```
 
-`unsupported`, here a firmware older than 1.75.0:
+`unsupported`, here a firmware older than 1.99.0:
 
 ```
 $ rt4k --json ver
-{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "unsupported", "message": "firmware '1.74.0' is older than 1.75.0 or not a version"}}
+{"schema": 1, "command": "ver", "ok": false, "data": {}, "raw": [], "error": {"code": "unsupported", "message": "firmware '1.98.0' is older than 1.99.0 or not a version"}}
 ```
 
 `verify_failed`, here a unit that said it took the write and kept the old value. `data` holds what it read back:
