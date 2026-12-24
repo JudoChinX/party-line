@@ -118,6 +118,7 @@ These are all the first words the package ever sends, 25 of them: `ver`, `prof`,
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
 | `prof save <path>` | `prof save ok`, or `prof save fail` (see [Saving a profile](#saving-a-profile)) | measured on 1.99.26 with a separate probe; not run through the package |
 | `fwup check` | `fwup ok version=<version> token=<8 hex digits>`, or `fwup fail: no valid /rt4kup.bin` (see [Firmware on the card](#firmware-on-the-card)) | measured on 1.99.26 with a separate probe; not run through the package |
+| `fwup go <token>` | not recorded (see [Firmware on the card](#firmware-on-the-card)) | not run through the package |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 | `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
 | `vmeas -s <source> <offset> <length>` | rows `vmeas <5 hex digits> <hex bytes>`, 32 bytes each, in the form `peek` uses: seven rows for `0 224`, 224 bytes for every source. A request past the end of the block is refused whole, `vmeas: bad range`; `vmeas -s 4` and `vmeas -h` answer `vmeas: usage` | seen on 1.99.26; the `0 224` reply recorded for the four sources |
@@ -136,10 +137,11 @@ than 255 characters, not counting its `\r`, which the unit drops without a word.
 `ls` at 512 entries and says so in an `ls truncated` line, which the package reports as `truncated`.
 
 The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir`, `prof save` and the `rm` of `rt4k rm`; 2 s
-for the capture of `snap` and the `rm` of `shot --rm`; 29 s for `fwup check`), then 0.18 s after each line for another, and ends a reply early
-at a line that settles it (`Bad Command`, an expected line such as `prof load ok`, `ls end`, a missing file, though not
-for `stat`, whose reply is read until the unit goes quiet so that it can be judged whole). It gives up on a reply after
-30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
+for the capture of `snap` and the `rm` of `shot --rm`; 29 s for `fwup check` and `fwup go`), then 0.18 s after each line
+for another, and ends a reply early at a line that settles it (`Bad Command`, an expected line such as `prof load ok`,
+`ls end`, a missing file, though not for `stat`, whose reply is read until the unit goes quiet so that it can be judged
+whole, and not for `fwup go`, whose reply is read the same way). It gives up on a reply after 30 s or 1,024 lines, and
+on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
 
 ## RTL1 frames
 
@@ -401,6 +403,12 @@ with a separate probe, not through the package:
 `rt4k fwup check` sends it at 2,000,000 baud and waits up to 29 s for the first line. It believes a `fwup ok` line that
 gives a version and a token of 1 to 16 hex digits.
 
+`rt4k fwup go --apply` sends `fwup go <token>` at 1,000,000 baud, the one speed the word has been sent at, by another
+serial client. That client's flashes installed the staged file and restarted the unit, which was back after 41 s on the
+last of them. **What the unit prints for `fwup go` is not recorded.** So the package takes only a whole reply of one
+`Bad Command...` line for a refusal; after anything else it closes the port without changing the speed back, and looks
+for the unit on a new connection. It has not been run on a unit through the package.
+
 ## The settings block
 
 `struct` describes the unit's live settings block. On the recorded unit it says
@@ -619,6 +627,8 @@ The package sends the following, but it has not been run on hardware, or only on
   measured with a separate probe (see [Moving, removing and making folders](#moving-removing-and-making-folders)).
 - `rt4k fwup check` through the package: it has run against the fake only. The replies it reads were measured with a
   separate probe on 1.99.26 (see [Firmware on the card](#firmware-on-the-card)).
+- `rt4k fwup go` through the package, and what the unit prints for it: it has run against the fake only, whose restart
+  and every reply to `fwup go` are invented.
 - `rt4k save` through the package: it has run against the fake only. The reply it reads was measured with a separate
   probe (see [Saving a profile](#saving-a-profile)), and `prof save fail` was seen only for a folder that is not there.
 - What `prof save` writes: no saved profile was read back or compared with the live block, so that it holds a `set`

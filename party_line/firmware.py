@@ -6,7 +6,7 @@ measured on, and the firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1`
 were measured on. `MEASURED_READS` lists those versions exactly; a version that is
 not in it (a later patch release, a fourth part, a garbled text) is not
 offered them. A firmware older than `MIN_READ`, 1.99.0, is not talked to past
-the probe `ver`.
+the probe `ver`, and a staged firmware older than it is not flashed.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
 1.99.26 only, where the block is 224 bytes. Its pixel clock field was

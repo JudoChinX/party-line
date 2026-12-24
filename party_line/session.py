@@ -76,6 +76,7 @@ MissingError = errors.MissingError
 NoReplyError = errors.NoReplyError
 RefusedError = errors.RefusedError
 UnsupportedError = errors.UnsupportedError
+UnreadableVersionError = errors.UnreadableVersionError
 
 
 class _Mismatch(SessionError):
@@ -354,6 +355,7 @@ class Session:
     Attributes:
         baud: The speed both ends are believed to be at.
         firmware: The firmware version, as `ver` gave it; empty until found.
+        heard: The lines of the reply being read or last read, kept also when the reading failed.
         model: The unit's model name, as `ver` gave it; empty until found.
         notes: Things that went wrong without failing the call, such as a failed return to RUN_BAUD.
     """
@@ -362,6 +364,7 @@ class Session:
         """Take over an open port; the caller has set its speed."""
         self.baud = 0
         self.firmware = ''
+        self.heard: list[str] = []
         self.model = ''
         self.notes: list[str] = []
         self._buffer = b''
@@ -497,9 +500,9 @@ class Session:
         self._buffer = b''
         self._pos = 0
         self._echoed = False
+        self.heard = lines = []  # also here, so that what was read outlasts a failure
         if line:
             self._write(line.encode('latin-1') + b'\r')
-        lines: list[str] = []
         start = _now()
         deadline = start + first
         limit = start + MAX_REPLY_S
@@ -881,8 +884,8 @@ class Session:
     def close(self) -> None:
         """Close the port; safe to call twice."""
         if self._fd >= 0:
-            os.close(self._fd)
-            self._fd = -1
+            fd, self._fd = self._fd, -1  # first: a close that fails has released the descriptor all the same
+            os.close(fd)
 
     def download(self, command: commands.Command, sized: bool = False) -> Reply:
         """Run one acknowledged download, such as the menu, at TRANSFER_BAUD.
@@ -1097,7 +1100,7 @@ class Session:
 
         Raises:
             NoReplyError: If `ver` is not answered at any speed.
-            UnsupportedError: If the firmware cannot be read or is older than MIN_READ.
+            UnsupportedError: If the firmware is older than MIN_READ; an UnreadableVersionError if it cannot be read.
             SessionError: If the climb back to RUN_BAUD fails.
             port.PortError: If the line refuses a speed.
         """
@@ -1116,7 +1119,8 @@ class Session:
         self.model = found['model']
         self.firmware = found['firmware']
         if not firmware.supports_reads(self.firmware):
-            raise UnsupportedError(f'firmware {self.firmware!r} is older than 1.99.0 or not a version')
+            kind = UnsupportedError if firmware.parse_version(self.firmware) else UnreadableVersionError
+            raise kind(f'firmware {self.firmware!r} is older than 1.99.0 or not a version', self.firmware)
         self._negotiate(RUN_BAUD)
 
     def transfer(self) -> _Stay:
