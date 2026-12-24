@@ -12,8 +12,7 @@
 # the udev rule in /run/udev/rules.d/. user-startup.sh in /media/fat/linux/ gets marked blocks: the
 # udev rename directly after the shebang (it must run before Zaparoo starts)
 # and, with --with-watcher, the watcher at the bottom. Re-running replaces the
-# blocks rather than adding more, and blocks an earlier version wrote under the
-# project's old name are replaced too. user-startup.sh is backed up once, to
+# blocks rather than adding more. user-startup.sh is backed up once, to
 # user-startup.sh.party-line-bak, and --uninstall does not restore it.
 # --uninstall removes from /media/fat/party-line/ only what the installer put
 # there. Anything else stays, such as replaced/, which holds copies of files
@@ -34,14 +33,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # The wrapper's command line is kept this short on purpose: BusyBox `ps` truncates a long line, which would cut
 # off ` watch` and hide a running watcher from the pattern below.
 WATCH_RUNNING='[p]ython3 /media/fat/party-line/rt4k\.py watch$'
-V1_WATCH_RUNNING='[ /][s]h [^ ]*/rt4k-dv1-watch\.sh$'
-V1_INOTIFY_RUNNING='[i]notifywait -q -m -e close_write --format %f /tmp'
 
-# Every marker pair this installer writes or replaces: "<opening line>|<closing line>".
+# Every marker pair this installer writes: "<opening line>|<closing line>".
 PAIRS='# >>> party-line: udev >>>|# <<< party-line: udev <<<
-# >>> party-line: watch >>>|# <<< party-line: watch <<<
-# >>> retrothink: rt4k-serial udev rule >>>|# <<< retrothink: rt4k-serial udev rule <<<
-# >>> retrothink: DV1 fallback watcher >>>|# <<< retrothink: DV1 fallback watcher <<<'
+# >>> party-line: watch >>>|# <<< party-line: watch <<<'
 
 TMP1="$STARTUP.party-line-tmp1.$$"
 TMP2="$STARTUP.party-line-tmp2.$$"
@@ -51,7 +46,6 @@ SYS_TTY=/sys/class/tty
 WATCHER=keep
 WITH_WATCHER=0
 UNINSTALL=0
-V1_WATCHER=0
 
 usage() {
     sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'
@@ -120,7 +114,7 @@ drop_newline() {
     fi
 }
 
-# Write FILE without any block this installer writes or v1 wrote to DEST. A
+# Write FILE without any block this installer writes to DEST. A
 # block at the very end of a file whose last line had no newline was written
 # without one, so that the line before it keeps the newline it never had:
 # stripping gives the original bytes back.
@@ -173,16 +167,6 @@ wait_gone() {
 
 stop_watcher() {
     stop_process "$WATCH_RUNNING"
-}
-
-# The earlier version's watcher is a shell loop and an inotifywait child; its
-# block going from user-startup.sh does not stop either.
-stop_v1_watcher() {
-    if is_running "$V1_WATCH_RUNNING" || is_running "$V1_INOTIFY_RUNNING"; then
-        stop_process "$V1_WATCH_RUNNING"
-        stop_process "$V1_INOTIFY_RUNNING"
-        echo "stopped the earlier version's watcher, which was still running"
-    fi
 }
 
 # Keep the first user-startup.sh this installer sees; install only, so the
@@ -244,7 +228,6 @@ uninstall() {
     fi
     if [ "$LIVE" -eq 1 ]; then
         stop_watcher
-        [ "$V1_WATCHER" -eq 0 ] || stop_v1_watcher
         rm -f /run/udev/rules.d/99-rt4k-serial.rules
     fi
     remove_folder
@@ -320,7 +303,6 @@ warn_second_adapter() {
 go_live() {
     sh "$HERE/mister/user-startup.udev.sh" || true
     stop_watcher
-    [ "$V1_WATCHER" -eq 0 ] || stop_v1_watcher
     if [ "$WITH_WATCHER" -eq 1 ]; then
         # The old watcher may still be exiting; never run two.
         if wait_gone "$WATCH_RUNNING"; then
@@ -353,9 +335,6 @@ done
 [ "$UNINSTALL" -eq 0 ] || [ "$WATCHER" = keep ] || usage
 
 rm -f "$STARTUP".party-line-tmp[1-4].*
-if [ -f "$STARTUP" ] && grep -q '^# >>> retrothink: DV1 fallback watcher >>>' "$STARTUP"; then
-    V1_WATCHER=1
-fi
 # An update must not quietly turn the watcher off. The marker line may end in a CR, as block_script allows.
 if [ "$WATCHER" = keep ] && [ -f "$STARTUP" ] &&
     tr -d '\r' <"$STARTUP" | grep -q '^# >>> party-line: watch >>>$'; then

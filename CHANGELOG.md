@@ -8,6 +8,11 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Removed
+
+- The installer no longer cleans up after the version of this project that was called retrothink, which no release
+  held. To update from it, install 0.7.0 first.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
