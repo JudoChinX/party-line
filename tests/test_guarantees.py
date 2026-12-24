@@ -219,6 +219,8 @@ def test_only_audited_words_and_frames_reach_the_unit(
         ['shot', 'input', '-o', str(tmp_path / 'shot.png')],
     ]
     runs += [['shot', 'output', '-o', str(tmp_path / 'shot2.png'), '--rm'], ['shot', 'output']]
+    rt4k.faults.snap.hdr = True
+    runs += [['shot', 'output', '-o', str(tmp_path / 'hdr.png'), '--sdr']]
     runs += [['get', '/screenshots/snap 0.png', '-o', str(tmp_path / 'band.png'), '--rows', '0:2', '--step', '2']]
     runs += _also_driven
     for args in runs:

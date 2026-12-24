@@ -86,12 +86,14 @@ class Snap:
             idle.
         lost: The `lost` count `snap` reports once a capture has been taken.
         size: The width and height of the pictures a capture makes, which are patterned stored PNGs.
+        hdr: Whether those pictures carry the `cICP` chunk of an HDR one.
     """
 
     busy: bool = False
     polls: int = 2
     lost: int = 0
     size: tuple[int, int] = (8, 6)
+    hdr: bool = False
 
 
 @dataclass
@@ -549,7 +551,7 @@ class FakeRT4K:
         elif taken:
             name = f'snap {self._link.snaps}.png'
             width, height = self.faults.snap.size
-            self.files[f'/screenshots/{name}'] = pngs.stored_png(pngs.pixels(width, height))
+            self.files[f'/screenshots/{name}'] = pngs.stored_png(pngs.pixels(width, height), self.faults.snap.hdr)
             self._link.snaps += 1
             self._link.polls = self.faults.snap.polls
             lines = [f'{PREFIX}snap: {name} {width}x{height}']

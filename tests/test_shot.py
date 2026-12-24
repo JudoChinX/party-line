@@ -350,7 +350,14 @@ def test_a_capture_is_asked_for_and_polled_until_the_unit_is_idle(rt4k: FakeRT4K
     """`snap`, `snap 2` for the output, then `snap` every SNAP_POLL_S until it says idle; nothing is fetched."""
     result = shot.take('output', None, None, 1, False)
     assert result.ok and result.raw == ['/screenshots/snap 0.png']
-    assert result.data == {'path': '/screenshots/snap 0.png', 'width': 8, 'height': 6, 'saved': None, 'removed': False}
+    assert result.data == {
+        'path': '/screenshots/snap 0.png',
+        'width': 8,
+        'height': 6,
+        'saved': None,
+        'sdr': None,
+        'removed': False,
+    }
     assert _snaps(rt4k) == ['snap', 'snap 2', 'snap', 'snap', 'snap']
     assert sleeps.count(shot.SNAP_POLL_S) == 3
     assert not _gets(rt4k) and '/screenshots/snap 0.png' in rt4k.files

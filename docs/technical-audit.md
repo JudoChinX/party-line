@@ -100,7 +100,7 @@ to talk.
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all with the layout gate. |
-| `shot` | Screenshots: take, wait, read the PNG by rows, remove. |
+| `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
 
@@ -155,7 +155,7 @@ While running (`rt4k`, `python3 -m party_line`):
 | Where | What | When |
 |---|---|---|
 | `/tmp/rt4k-serial.lock/` (a folder holding `pid`) | The port lock. Made by renaming `/tmp/rt4k-serial.lock.<pid>.new` into place; a stale one is moved to `/tmp/rt4k-serial.lock.<pid>.<n>.stale` and deleted; dropped through `.<pid>.<n>.drop`. | Every command that opens the port. |
-| The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. | `get -o`, `shot -o`, `sget -o`. |
+| The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. With `--sdr`, `shot` also writes the viewing copy of an HDR capture, `<file>` with a final `.png` replaced by `-sdr.png` (or `-sdr.png` added), the same way; that name is checked before the port too. | `get -o`, `shot -o`, `sget -o`. |
 | `/tmp/party-line/watch.log` | One line per event, each at most 512 characters, with control characters replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
@@ -295,6 +295,13 @@ device or the user can send. The limits are: a reply 30 s and 1,024 lines, a lin
 - **`dv1`** takes four bytes at `0x1eac` and nothing else: a `peek` answered for another offset or length, or a word
   that is neither 0 nor 1, is a `protocol` failure. `test_dv1_whose_peek_answers_another_offset_or_length_is_a_protocol_error`
   and `test_dv1_of_a_value_other_than_0_or_1_is_a_protocol_error`.
+- **`shot --sdr`** expands the picture's data to at most one byte past height × (1 + 3 × width), with sides of at most
+  8,192, and needs exactly that many bytes, the end of the stream and rows that use no filter; a picture that gives less
+  or more is a `protocol` failure. It takes one `IDAT` chunk and refuses a second as it is met, so a file of many cannot
+  fill the memory either. `test_a_stream_that_expands_past_its_picture_is_cut_off`,
+  `test_a_picture_of_many_data_chunks_is_refused_without_keeping_them`,
+  `test_a_stream_that_is_not_the_rows_its_header_gives_is_refused`, `test_a_damaged_stream_is_a_zlib_error` and
+  `test_a_copy_that_cannot_be_made_is_a_protocol_error`.
 - `test_a_babbling_unit_is_cut_off_by_the_line_cap`, `test_a_babbling_unit_is_cut_off_by_the_clock` and
   `test_a_line_that_is_far_too_long_is_an_error`.
 - `test_a_unit_that_stops_sending_is_an_error`, `test_a_unit_that_trickles_bytes_is_cut_off_at_the_window_deadline`
