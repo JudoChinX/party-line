@@ -354,6 +354,79 @@ def test_uninstall_strips_both_spellings_and_the_folder(install: Install, card: 
     assert (card / 'linux' / 'user-startup.sh.party-line-bak').read_bytes() == STOCK.encode()
 
 
+def _old_copy(card: Path) -> Path:
+    """A file kept from the unit's card, as a write that replaced it would have left it."""
+    path = card / 'party-line' / 'replaced' / '20261224T101500Z' / 'profile' / 'DV1' / 'MENU.rt4'
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'the only copy\x00\r\n')
+    return path
+
+
+def test_uninstall_keeps_the_old_copies(install: Install, card: Path) -> None:
+    """What was replaced on the unit's card may be nowhere else: the copies stay, the rest of the folder goes."""
+    install('--with-watcher')
+    copy = _old_copy(card)
+    for name in ('.hidden', '..odd'):
+        (card / 'party-line' / name).write_bytes(b'x')
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert sorted(path.name for path in (card / 'party-line').iterdir()) == ['replaced']
+    assert copy.read_bytes() == b'the only copy\x00\r\n'
+    assert f'kept {card}/party-line/replaced: it holds files that were replaced or removed' in done.stdout
+    assert startup_bytes(card) == STOCK.encode()
+
+
+def test_uninstall_keeps_the_old_copies_with_no_tr_and_no_basename(
+    shell: list[str], install: Install, card: Path, stub: Callable[[str, str], None]
+) -> None:
+    """Telling the folder of copies from the rest takes no program that could be missing and delete them."""
+    if Path(shell[0]).name == 'busybox':
+        pytest.skip('busybox sh runs its own tr and basename, so stubs cannot stand in for them')
+    install()
+    copy = _old_copy(card)
+    # Editing user-startup.sh needs tr, so there is none to edit here.
+    (card / 'linux' / 'user-startup.sh').unlink()
+    stub('tr', 'exit 1\n')
+    stub('basename', 'exit 1\n')
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert sorted(path.name for path in (card / 'party-line').iterdir()) == ['replaced']
+    assert copy.read_bytes() == b'the only copy\x00\r\n'
+
+
+def test_uninstall_tells_the_folder_of_copies_in_any_case(install: Install, card: Path) -> None:
+    """The MiSTer's card does not tell case apart, so the name on it may be spelled in any."""
+    install()
+    _old_copy(card)
+    other = card / 'party-line' / 'Replaced'
+    other.mkdir()
+    (other / 'copy').write_bytes(b'x')
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert sorted(path.name for path in (card / 'party-line').iterdir()) == ['Replaced', 'replaced']
+    assert (other / 'copy').read_bytes() == b'x'
+
+
+@pytest.mark.parametrize('empty', [True, False], ids=['empty', 'missing'])
+def test_uninstall_removes_the_folder_with_no_old_copies(install: Install, card: Path, empty: bool) -> None:
+    """An empty folder of copies is nothing to keep."""
+    install()
+    if empty:
+        (card / 'party-line' / 'replaced').mkdir()
+    done = install('--uninstall')
+    assert done.returncode == 0, done.stderr
+    assert not (card / 'party-line').exists()
+    assert 'kept' not in done.stdout
+
+
+def test_an_upgrade_leaves_the_old_copies(install: Install, card: Path) -> None:
+    """A second install does not touch what was kept."""
+    install()
+    copy = _old_copy(card)
+    assert install('--with-watcher').returncode == 0
+    assert copy.read_bytes() == b'the only copy\x00\r\n'
+
+
 def test_uninstall_on_a_card_without_it(install: Install, card: Path) -> None:
     """Nothing installed, nothing to strip: it succeeds and changes nothing."""
     done = install('--uninstall')

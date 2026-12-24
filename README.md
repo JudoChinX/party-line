@@ -47,14 +47,16 @@ has; the package is written for 3.9 and later):
 git clone https://github.com/JudoChinX/party-line.git && cd party-line
 sh install.sh                  # the package and the udev rename
 sh install.sh --with-watcher   # also start the watcher at every boot
-sh install.sh --uninstall      # remove it all
+sh install.sh --uninstall      # remove it, keeping any replaced/ folder
 ```
 
 It puts the package, the `rt4k` wrapper and its short launcher `rt4k.py` in `/media/fat/party-line/` (`rt4k` runs
 the installed copy whatever folder you run it from) and adds marked blocks to `/media/fat/linux/user-startup.sh`: the udev
 rename directly after the shebang, so it runs before Zaparoo, and, with `--with-watcher`, the watcher at the bottom. The
 file is backed up once, to `user-startup.sh.party-line-bak`. Re-running is safe, and a re-run without `--with-watcher`
-removes the watcher block. `sh install.sh --uninstall` removes the folder, both blocks and the rule, and gives back
+removes the watcher block. `sh install.sh --uninstall` removes the folder, both blocks and the rule (a `replaced/`
+folder that holds anything stays, with `/media/fat/party-line/` around it, as it may be the only copy of files that were
+on the RT4K's card), and gives back
 every byte of your `user-startup.sh` if it existed before the install (a file the installer created is left with its
 shebang); it does not restore the backup. Your `dv1-map.ini` is kept across re-installs.
 The full list of what it writes is in [the audit](docs/technical-audit.md#everything-it-writes-on-the-mister).

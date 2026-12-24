@@ -198,7 +198,9 @@ Tests: `test_wrapper_and_launcher_are_the_documented_files`, `test_wrapper_ignor
 `test_the_watcher_is_found_only_as_the_wrapper_starts_it` and `test_the_launcher_imports_only_sys_and_the_command_line`.
 
 `--uninstall` removes the blocks, the rule copy and `/media/fat/party-line/` (including the map, saying so), and stops
-the watcher. It leaves the backup `user-startup.sh.party-line-bak`, if one was made, on the card, and the unit's tty
+the watcher. If `/media/fat/party-line/replaced/`, the folder for copies of files replaced or removed on the unit's
+card, holds anything, it is left as it is with the folder around it, the rest is removed, and the installer says so
+(`test_uninstall_keeps_the_old_copies`, `test_an_upgrade_leaves_the_old_copies`). It leaves the backup `user-startup.sh.party-line-bak`, if one was made, on the card, and the unit's tty
 keeps the name `/dev/rt4k-serial` until a reboot; everything else is as the user had it. Installing and then
 uninstalling gives back every byte of `user-startup.sh` if it existed before the install; if the installer created it,
 it is left with its shebang.

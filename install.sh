@@ -5,7 +5,7 @@
 #
 #   sh install.sh                  install the package and the udev rename
 #   sh install.sh --with-watcher   also start the watcher at every boot
-#   sh install.sh --uninstall      remove it all
+#   sh install.sh --uninstall      remove it, keeping the replaced/ folder
 #
 # Everything lands in /media/fat/party-line/, except the backup of user-startup.sh and, live,
 # the udev rule in /run/udev/rules.d/. user-startup.sh in /media/fat/linux/ gets marked blocks: the
@@ -14,6 +14,9 @@
 # blocks rather than adding more, and blocks an earlier version wrote under the
 # project's old name are replaced too. user-startup.sh is backed up once, to
 # user-startup.sh.party-line-bak, and --uninstall does not restore it.
+# /media/fat/party-line/replaced/ is for copies of files replaced or removed on
+# the RT4K's card: if it holds anything, --uninstall leaves it and removes the
+# rest of the folder.
 #
 # PARTY_LINE_FAT=<dir> replaces /media/fat everywhere and skips the live steps
 # (reloading udev, starting and stopping the watcher), for trying it out.
@@ -47,7 +50,7 @@ UNINSTALL=0
 V1_WATCHER=0
 
 usage() {
-    sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'
     exit "${1:-2}"
 }
 
@@ -196,6 +199,24 @@ replace_startup() {
     sync
 }
 
+# Remove the installed folder, all but replaced/ if that holds anything: it may
+# be the only copy of what was on the RT4K's card. A listing that fails counts
+# as holding something.
+remove_folder() {
+    if [ -d "$DEST/replaced" ] && [ -n "$(ls -A "$DEST/replaced" 2>&1)" ]; then
+        for entry in "$DEST"/* "$DEST"/.[!.]* "$DEST"/..?*; do
+            # The MiSTer's card does not tell case apart, so the folder may be spelled in any.
+            case "${entry##*/}" in
+            [Rr][Ee][Pp][Ll][Aa][Cc][Ee][Dd]) ;;
+            *) rm -rf "$entry" ;;
+            esac
+        done
+        echo "kept $DEST/replaced: it holds files that were replaced or removed on the RT4K's card"
+    else
+        rm -rf "$DEST"
+    fi
+}
+
 uninstall() {
     if [ -f "$STARTUP" ]; then
         strip_into "$STARTUP" "$TMP1"
@@ -207,9 +228,9 @@ uninstall() {
         rm -f /run/udev/rules.d/99-rt4k-serial.rules
     fi
     if [ -f "$DEST/dv1-map.ini" ]; then
-        echo "removing $DEST/dv1-map.ini with the folder"
+        echo "removing $DEST/dv1-map.ini"
     fi
-    rm -rf "$DEST"
+    remove_folder
     echo "party-line removed from $FAT."
     [ "$LIVE" -eq 0 ] || echo "Reboot to restore the RT4K's /dev/ttyUSB name."
 }
