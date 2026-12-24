@@ -94,7 +94,7 @@ to talk.
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
 | `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set` and `watch`, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
-| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
+| `firmware` | Version parsing, the minimum versions (reads 1.75.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
@@ -106,7 +106,7 @@ to talk.
 
 ## Everything it can send
 
-The first word of every line that can reach the unit is one of these 19, which is `commands.wire_words()`: the first
+The first word of every line that can reach the unit is one of these 20, which is `commands.wire_words()`: the first
 word of each row of the table in `commands.py`, plus the word the session sends for itself (`baud`).
 
 | First word | What is sent | What it does to the unit |
@@ -116,6 +116,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `input` | `input` | Reads the selected input. |
 | `output` | `output` | Reads the selected output. |
 | `osd` | `osd -a` | Reads the on-screen menu, as an acknowledged transfer. `rt4k mode` also sends it, after its `vmeas` reads, only on firmware 1.99.26. |
+| `osd2` | `osd2 -a` | Reads the unit's second text plane, as an acknowledged transfer. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
 | `ls` | `ls <dir>` | Lists a folder on the card. |
 | `stat` | `stat <path>` | Reads a file's size and time. |
 | `get` | `get -a -o <offset> -l <length> -- <path>` | Reads a window of a file on the card. |
@@ -218,8 +219,9 @@ whatever the unit's menu can, including saving a profile.)
 - `test_the_scan_sees_a_capture_word_however_it_is_quoted` shows that the scan finds a word however it is quoted.
 - `test_a_conversation_is_told_from_its_probe` shows that the traffic check does not mistake a bare connection for a
   command.
-- The four reads offered only on the firmware they were measured on send nothing past the connect probe on any
-  other: `test_sget_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
+- The five reads offered only on the firmware they were measured on send nothing past the connect probe on any
+  other: `test_osd2_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
+  `test_sget_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
   `test_vmeas_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
   `test_mode_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver` and
   `test_dv1_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`, with
@@ -273,6 +275,10 @@ device or the user can send. The limits are: a reply 30 s and 1,024 lines, a lin
 - **The cursor of `osd`** is the number of one of the rows returned, so below 256: only the first colour byte of each
   of those rows is looked at, and none unless the ready line's `cells` is `rows` × `stride`.
   `test_the_cursor_is_a_row_of_the_screen` and `test_osd_whose_colours_cannot_be_placed_has_no_cursor`.
+- **`osd2`** is one acknowledged transfer of one window, cut into at most 256 rows, and takes from the ready line
+  `on` and `osk`, as text, and `rows`, `cols` and `stride`, as numbers of at most 9 digits; without an `on` and an
+  `osk`, at least one row and `cols` from 1 to `stride` it is a `protocol` failure.
+  `test_osd2_has_at_most_256_rows` and `test_osd2_without_usable_fields_is_a_protocol_error`.
 - **`vmeas`** reads at most 4,096 bytes, in requests of at most 256 (one request of 224 on 1.99.26), from a source 0 to
   3; its header must give a plain size from 1 to 4,096 for the source asked, else no block is requested. The
   requests of a block are bounded by that size (at most 16, of at most 256 bytes) and are all sent in one stay; every
@@ -422,14 +428,14 @@ example with the device's serial number) before it is used.
 | Firmware | What the package does | Tested |
 |---|---|---|
 | Older than 1.75.0, or not a version | `unsupported`; nothing after the probe `ver` is sent. | Against the fake only. |
-| 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
-| 1.99.21 | Everything but `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `sget`, `vmeas`, `mode` and `dv1` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). |
-| Later than 1.99.26 | Reads and `shot` pass the gate. `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
+| 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
+| 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
+| 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe and has not been run through the package on the unit. |
+| Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
-`sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
-is matched exactly. 1.99.21, which reports the same settings layout line, gets `unsupported` for all four, because what each
+`osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
+is matched exactly. 1.99.21, which reports the same settings layout line, gets `unsupported` for all five, because what each
 reads was measured on 1.99.26 and a layout line does not say the rest is the same.
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
@@ -470,7 +476,7 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   firmware 1.99.21** (`tests/fixtures/`) and, for what was only seen later, from an RT4K Pro on firmware 1.99.26: the
   `vmeas` headers and 224-byte blocks (`vmeas-*.raw`, with the menu core loaded and, for source 0, three other cores),
   the menu planes of `osd` with a menu page open and with the status overlay up (`osd-menu-open*.raw`,
-  `osd-status.raw`), and a sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`.
+  `osd-status.raw`), the second text plane (`osd2.raw`), and a sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`.
   What `sget` returns and the word `dv1` reads come from the fake's own settings block, and its `sget` ready line has the
   form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card,
   and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. The

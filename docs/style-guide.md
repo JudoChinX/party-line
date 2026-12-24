@@ -110,8 +110,8 @@ def _check_path(path: str) -> None:
 - **Test names are sentences**: `test_a_stalled_window_is_aborted_once_and_asked_for_again`. A reader should learn the
   behaviour from the list of names.
 - **The fake RT4K** (`tests/fake_rt4k.py`) is a unit on a pty. Its replies come from `tests/fixtures/`, recorded from an
-  RT4K Pro, most on firmware 1.99.21 and, for what was seen later (`vmeas`, and the `osd` planes of a menu page and of
-  the status overlay), on 1.99.26. A test that needs a fault turns on one of `fake.faults`. Where the fake cannot make
+  RT4K Pro, most on firmware 1.99.21 and, for what was seen later (`vmeas`, the `osd` planes of a menu page and of
+  the status overlay, and the `osd2` plane), on 1.99.26. A test that needs a fault turns on one of `fake.faults`. Where the fake cannot make
   the failure, a test patches the code under test (`port.find_tty`, `port.take_lock`, `session.Session.close`), and
   says so.
 - **No test sleeps to decide an outcome.** A clock is injected (`session._now`, `shot._now`, the `_sleep` hooks) and

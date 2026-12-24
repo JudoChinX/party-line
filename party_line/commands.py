@@ -133,6 +133,21 @@ def _number(fields: dict[str, str], key: str) -> int:
     return int(value) if value.isdecimal() and len(value) <= MAX_NUMBER_DIGITS else 0
 
 
+def _osd_rows(data: bytes, rows: int, width: int, stride: int) -> list[str]:
+    """The text rows of a plane of character cells: cut by stride, trimmed to width, then of trailing spaces.
+
+    NUL is a space and any other unprintable cell a dot. There are none when width is not from 1 to stride, and
+    never more rows than the data holds or MAX_OSD_ROWS.
+    """
+    count = min(rows, MAX_OSD_ROWS, (len(data) + stride - 1) // stride) if 0 < width <= stride else 0
+    text = []
+    for row in range(count):
+        cells = data[row * stride : row * stride + width]
+        line = ''.join(chr(cell) if cell in _PRINTABLE_CELLS else ('.' if cell else ' ') for cell in cells)
+        text.append(line.rstrip())
+    return text
+
+
 def parse_fields(lines: list[str]) -> Data:
     """Every key=value pair in a reply, as the firmware sent it.
 
@@ -221,16 +236,28 @@ def parse_osd(data: bytes, ready: dict[str, str]) -> Data:
         times stride, which leaves the colours unplaced.
     """
     rows, width, stride, colours = (_number(ready, key) for key in ('rows', 'width', 'stride', 'cells'))
-    count = min(rows, MAX_OSD_ROWS, (len(data) + stride - 1) // stride) if 0 < width <= stride else 0
-    text = []
-    for row in range(count):
-        cells = data[row * stride : row * stride + width]
-        line = ''.join(chr(cell) if cell in _PRINTABLE_CELLS else ('.' if cell else ' ') for cell in cells)
-        text.append(line.rstrip())
+    text = _osd_rows(data, rows, width, stride)
     cursor = -1
     if text and colours == rows * stride:
         cursor = data[colours : colours + len(text) * stride : stride].find(_CURSOR_COLOUR)
     return {'rows': text, 'cursor': None if cursor < 0 else cursor}
+
+
+def parse_osd2(data: bytes, ready: dict[str, str]) -> Data:
+    """Turn an osd2 download, the unit's second text plane, into its two values and text rows.
+
+    Args:
+        data: The downloaded cells and colours; only the cells are used.
+        ready: The ready line's fields: on, osk, rows, cols and stride.
+
+    Returns:
+        on and osk, as the unit wrote them, and rows, cut as `parse_osd` cuts them, with cols for the width. An
+        empty dict without an on and an osk, at least one row, and cols from 1 to stride.
+    """
+    on, osk = ready.get('on', ''), ready.get('osk', '')
+    rows, cols, stride = (_number(ready, key) for key in ('rows', 'cols', 'stride'))
+    usable = bool(on and osk and rows and 0 < cols <= stride)
+    return {'on': on, 'osk': osk, 'rows': _osd_rows(data, rows, cols, stride)} if usable else {}
 
 
 def parse_peek(lines: list[str]) -> Data:
@@ -584,6 +611,13 @@ COMMANDS = (
     Command('input', 'input', KIND_TEXT, 'The selected input.', parse_input),
     Command('output', 'output', KIND_TEXT, 'The selected output.', parse_fields),
     Command('osd', 'osd -a', KIND_ACKED, 'The on-screen menu, as text.', parse_osd),
+    Command(
+        'osd2',
+        'osd2 -a',
+        KIND_ACKED,
+        "The unit's second text plane, with its on and osk values (firmware 1.99.26).",
+        parse_osd2,
+    ),
     Command(
         'ls',
         'ls {}',

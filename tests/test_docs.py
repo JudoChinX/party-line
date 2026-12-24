@@ -62,7 +62,7 @@ def _block(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
 
 
 def _measured(rt4k: FakeRT4K, _patch: pytest.MonkeyPatch) -> None:
-    """A unit on the firmware `vmeas` was measured on; it answers as recorded there."""
+    """A unit on the firmware `vmeas` and `osd2` were measured on; it answers as recorded there."""
     rt4k.firmware = '1.99.26'
 
 
@@ -123,6 +123,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('struct', None): _plain,
     ('osd', None): _plain,
     ('osd --cursor', None): _menu_open,
+    ('osd2', None): _measured,
     ('ls /screenshots', None): _quiet_listing,
     ('stat /profile/DV1/MENU.rt4', None): _plain,
     ('get /profile/DV1/MENU.rt4', None): _file,
@@ -346,7 +347,7 @@ def test_a_section_is_found_whole(case: tuple[str, str, str]) -> None:
 
 def test_the_audits_words_are_the_words_the_package_can_send() -> None:
     """The first column of the table of what can be sent is `commands.wire_words()`, the session's own word included."""
-    listed = set(re.findall(r'^\| `([a-z]+)` \|', _section(_audit(), 'Everything it can send'), re.MULTILINE))
+    listed = set(re.findall(r'^\| `([a-z0-9]+)` \|', _section(_audit(), 'Everything it can send'), re.MULTILINE))
     own = {word for word in commands.SESSION_WORDS if any(text.startswith(word) for text in _session_strings())}
     assert own == commands.SESSION_WORDS
     assert listed == commands.wire_words() == {row.wire.split()[0] for row in commands.COMMANDS} | own

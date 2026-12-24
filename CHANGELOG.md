@@ -10,6 +10,10 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k osd2` reads the unit's second text plane as text, with the unit's `on` and `osk` values, on firmware 1.99.26
+  only. `on` was 0 in every state tried, and the plane held `Profile Loaded` and `MENU` with the menu closed and with it
+  open, so its rows do not show that anything is on the screen. It was measured with a separate probe and has not been
+  run on a unit through the package.
 - `rt4k set get --all` reads every named setting in one call, in the order of `set list`, and
   `settings.read_all()` does the same from Python. The result is that of `set get`, and a failure holds no settings. It
   takes at least 12.6 s, calculated and not timed on a unit, with the port held throughout, so the optional

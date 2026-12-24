@@ -13,7 +13,8 @@ recording: `ver`, `prof get`, `input`, `output`, `struct`, `ls`, `stat`, `get`, 
 unit gave on firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vmeas` with the replies recorded on
 1.99.26. `dv1` is answered with a `peek` of the fake's block, in which the example sets the word to 1. `mode` is
 answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open (and, in the
-tests, with the status overlay up). The `osd --cursor` example reads that recorded menu page too. The file in the `get`
+tests, with the status overlay up). `osd2` is answered with the second text plane recorded on 1.99.26. The
+`osd --cursor` example reads that recorded menu page too. The file in the `get`
 example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real one is 22,876
 bytes. The `vmeas` example is the recorded block of an input
 showing 1080p, and the `mode` example reads that block with the recorded menu page up. The values in the `set get`
@@ -55,7 +56,7 @@ in `Result.content`, and `data` holds only `size` and `sha256`).
 A `key=value` field copied from the unit's reply is a string, as the unit wrote it, so that nothing is lost to a
 guess. A number the package has worked out or checked (`count`, the `size` of `get`, `sget` and `vmeas`, `width`,
 `height`, the decoded `timing` of `vmeas`, the `number` and `slot` of `mode`, and the `cursor` of `osd`) is a JSON
-number, or `null` where the table below says so. `rows` of `osd` is a list of strings.
+number, or `null` where the table below says so. `rows` of `osd` and `osd2` is a list of strings.
 
 ## Schema version
 
@@ -77,9 +78,9 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
 | `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. |
-| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
+| `unsupported` | 2 | The firmware is older than 1.75.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
 Other statuses: 2 for arguments the parser rejects (usage on stderr, nothing sent); 130 after Ctrl-C; 1 when whatever
@@ -99,6 +100,7 @@ it.
 | `status` | `ver`, `profile`, `input` and `output`, each an object as above. `raw` holds the four replies in that order. |
 | `struct` | The fields (`size`, `poke_limit`, `pad0`, `ver`): text; and `known_layout`, a boolean: whether the firmware and this exact line are a layout the package has measured. |
 | `osd` | `rows`: a list of at most 256 strings, the menu's text, trailing spaces cut; a cell that cannot be shown is a dot, except NUL, which is a space. `cursor`: a number or `null`, the index in `rows`, from 0, of the row the menu's cursor is on: the first row whose first colour byte is exactly `0x40` (the `0x55` of the status lines holds that bit too and does not count). It is `null` when no row has that byte (as on the recorded toast and status overlay), when there are no rows, and when the colours cannot be placed: they start at the ready line's `cells`, which must equal `rows` × `stride`, and a colour past the end of the data is no colour. `null` is not an error. The cursor row's colour was read on firmware 1.75.0 and 1.99.26, with another serial client; it is not recorded for any other firmware, nor with a confirm dialog up (see [protocol.md](protocol.md#not-confirmed)). |
+| `osd2` | `on`, `osk`: text, as the unit's ready line wrote them. `rows`: a list of at most 256 strings, the text of the unit's second text plane, cut as `osd`'s rows are, with the ready line's `cols` for the width; there is no `cursor`. `raw` is the ready line. On firmware 1.99.26 `on` and `osk` were 0 in every state tried (menu closed, menu open, one page deeper, status overlay up), and the plane, read with the menu closed and with the main menu open, held the text ` Profile Loaded ` and ` MENU ` both times, which reads as the last pop-up's (inferred). So the rows do not show that anything is on the screen, and what `on` and `osk` mean is not known. A ready line that cannot be used is a `protocol` failure with no `data`. |
 | `ls` | `entries`: a list of objects of text fields (`t` is `F` or `D`, `sz`, `mt`, `nm`); `count`: a number; `truncated`: a boolean, true if the unit said it stopped at its limit of 512 entries (a reply recorded on firmware 1.75 to 1.86, not on 1.99.21 or 1.99.26). `raw` ends with the unit's `ls end` line. A folder of more than 1,023 entries is a `protocol` failure: the reply is capped at 1,024 lines, `ls end` included. |
 | `stat` | The fields (`t`, `sz`, `mt`, `at`, `nm`): text. A file that is not there is a `refused` result with `err` in `data`. |
 | `get` | `size`: a number of bytes; `sha256`: the hex digest of the bytes; `content_base64`: the bytes, in the JSON only and left out when `-o` saved them to a file (the plain text output writes the bytes raw, and never builds it). With `--rows` or `--step` the data is `path` and `size`. |
@@ -118,7 +120,8 @@ it.
 
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows (with
 `--cursor`, each row that has text follows two characters, `> ` for the cursor's row and two spaces for the others;
-blank rows stay blank, and with no cursor no row is marked; `--json` output is the same with or without it), `get`
+blank rows stay blank, and with no cursor no row is marked; `--json` output is the same with or without it), `osd2`
+prints `on=<on> osk=<osk>` and then its rows, `get`
 writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
 way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two rates
 to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
@@ -180,6 +183,13 @@ $ rt4k --json osd
 ```
 $ rt4k --json osd --cursor
 {"schema": 1, "command": "osd", "ok": true, "data": {"rows": ["", "", "", "", "", "", "", "", "RetroTINK-4K Pro Main Menu", "", " . Input Source:      HDMI", " . HDMI. Output:      4K60", "", " . Browse Starter Profiles", " . Manage Profiles", " . Save Current Profile", "", " . Scaling Controls", " . Aspect Ratio:      4:3", " . Scaling Mode:      Proportional", " . Vertical Pan:      N/A", "", " . Advanced Settings", "", " Press Enter to load, save, or", " organize profiles on the SD card.", " Save new or overwrite, reset to", " default, and assign profiles to", " quick-load slots.", "", "Profile: MENU", "v1.99.26, Mode: HDMI. 1080p"], "cursor": 14}, "raw": ["osd ready rows=32 stride=64 width=40 cells=2048 nonce=0x6942"], "error": null}
+```
+
+The `osd2` one is the plane recorded on 1.99.26. Its `on` is 0: the rows are not proof that a pop-up is showing.
+
+```
+$ rt4k --json osd2
+{"schema": 1, "command": "osd2", "ok": true, "data": {"on": "0", "osk": "0", "rows": [" Profile Loaded", " MENU", "", ""]}, "raw": ["osd2 ready on=0 osk=0 rows=4 cols=32 stride=64 cells=2048 nonce=0x7CD2"], "error": null}
 ```
 
 ```
@@ -366,7 +376,7 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 
 | Call | What it does |
 |---|---|
-| `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `ls`, `stat`, `get`, `sget`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
+| `api.run(name, value=None, wait_s=90.0, offset=0, length=None)` | One of the commands `ver`, `profile`, `input`, `output`, `osd`, `osd2`, `ls`, `stat`, `get`, `sget`, `struct`, `remote`, `load`, `wake`. `offset` and `length` apply to `get`. |
 | `api.status(wait_s=90.0)` | `ver`, `profile`, `input` and `output` in one conversation. |
 | `api.mode(wait_s=90.0)` | `mode`. |
 | `api.vmeas(source='0', wait_s=90.0)` | `vmeas`: `source` is `'0'`, `'1'`, `'2'` or `'3'`. |
