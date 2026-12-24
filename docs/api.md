@@ -15,12 +15,12 @@ gave on firmware 1.99.26 (see [protocol.md](protocol.md#seen-on-19926)), and `vm
 answered with the recorded `vmeas` block and the screen text recorded on 1.99.26 with a menu page open (and, in the
 tests, with the status overlay up). `osd2` is answered with the second text plane recorded on 1.99.26. The
 `osd --cursor` example reads that recorded menu page too. `counters` is answered with the unit's `status` reply recorded
-on 1.99.26. `stat` of a path that has no recording, the upload of `put`, and `mv`, `rm` and `mkdir`, are answered by the
-fake's own card, in the words the unit used on 1.99.26. The file in the examples of the card commands is invented. The
-file in the `get` example is invented; a real profile is 23,004 bytes. So is the block in the `sget` example: the real
-one is 22,876 bytes. The `vmeas` example is the recorded block of an input showing 1080p, and the `mode` example reads
-that block with the recorded menu page up. The values in the `set get` examples are those of the fake's block, which is
-all zeros; they are not a unit's.
+on 1.99.26. `stat` of a path that has no recording, the upload of `put`, and `mv`, `rm`, `mkdir` and `save`, are
+answered by the fake's own card, in the words the unit used on 1.99.26. The file in the examples of the card commands is
+invented. The file in the `get` example is invented; a real profile is 23,004 bytes. So is the block in the `sget`
+example: the real one is 22,876 bytes. The `vmeas` example is the recorded block of an input showing 1080p, and the
+`mode` example reads that block with the recorded menu page up. The values in the `set get` examples are those of the
+fake's block, which is all zeros; they are not a unit's.
 
 ## Contents
 
@@ -77,12 +77,12 @@ test fails if the table and the command line's own table (`cli.EXIT_CODES`) diff
 | Code | Exit | Meaning |
 |---|---|---|
 | `busy` | 2 | Another tool holds the port's lock. The command line waits 90 s for it; the watcher does not wait. Nothing was sent. |
-| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent (for a [card command](#commands-that-change-the-card), a path that may not be written or a line over 255 characters; for `put` also a `FILE` that is not a readable regular file of 64 MiB at most; for `mv` also a new path that is the old one or lies below it), with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
+| `invalid_argument` | 2 | An argument, range, name or value that is not safe or not allowed to send, such as a `vmeas` source that is not 0 to 3. It is found before the lock is taken or the port opened, so nothing was sent (for a [card command](#commands-that-change-the-card), a path that may not be written or a line over 255 characters; for `put` also a `FILE` that is not a readable regular file of 64 MiB at most; for `mv` also a new path that is the old one or lies below it; for `save` a `NAME` that does not end in `.rt4`, is not relative to `/profile`, starts with `-` or is over 191 characters), with two exceptions: `--rows` past a capture's height is found only once the picture's header has been read (for `shot`, after the capture was taken, and its path is in the message), and a setting past the layout's poke limit is found after `struct` (it cannot happen for a listed layout). Also an output file that could not be written, found before the port is opened. |
 | `io` | 2 | The operating system or the port failed: the port could not be opened, set to a speed, written, or read to the end, the unit was unplugged mid-command, the lock could not be created, or an output file could not be written. For a [card command](#commands-that-change-the-card), the copy of the file it would replace or remove, or its folder under `replaced/`, cannot be written; nothing was sent to change the card. If the port fails once the write has begun, `applied` is `null`. For the viewing copy of `shot --sdr`, the message says the picture is saved, and `data` is kept. |
 | `no_reply` | 1 | The unit said nothing: at any speed to the first `ver` (it is off, asleep or not connected), or to a command. After the write of a [card command](#commands-that-change-the-card) has begun, `applied` is `null`. |
 | `not_found` | 2 | No serial port of an FT232R (USB id `0403:6001`) is present. |
-| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `put`, `mv` and `rm`, a `stat` that gives no usable size for the file to be kept, or a size that does not agree with what the download said and gave; for `put`, an end of the upload that cannot be read, and for `mv`, `rm` and `mkdir`, an answer to the write that is neither its `ok` line nor a known refusal (`applied` is `null`); for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
-| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. For a [card command](#commands-that-change-the-card) also: a file at the target of `put` or `mv` without `--replace`, or a folder there; a folder for a new `put` that is not there; a name `mv` or `rm` needs that is not there; a name `mkdir` would make that is there; a file over 64 MiB that would have to be kept; a `stat` that says neither a file, a folder nor nothing; or a write the unit refuses; `data` then holds the command's own keys. An upload over a file that the unit ends with `put err: ...` leaves `applied` `null`, as the unit may delete the old file before a rename that fails (inferred, not measured); the message then names what settles it, as for `no_reply`, and the copy at `kept`. |
+| `protocol` | 1 | The unit's answer cannot be used: a reply that never ends or runs past 1,024 lines or 30 s, a line longer than 4,096 bytes, a transfer that failed in all 4 attempts at a window, a size or a capture name that is not what was asked for, a block whose length is not the size its ready line gave, a capture that lost rows or never ended; for `vmeas` and `mode`, a header that gives no size from 1 to 4,096 bytes or is for another source than the one asked, or a block reply that is not exactly the bytes asked for; for `mode`, also a screen whose ready line gives no usable layout of rows; for `counters`, a reply without all of `oerr`, `ring_drop`, `queue_drop` and `linedrop`, or with more than 64 keys (the message quotes what the unit sent); for `osd2`, a ready line without an `on`, an `osk`, at least one row and a `cols` from 1 to its `stride`; for `dv1`, a `peek` answer for another offset or length than the one asked for, or a stored value that is neither 0 nor 1; for `put`, `mv`, `rm` and `save`, a `stat` that gives no usable size for the file to be kept, or a size that does not agree with what the download said and gave; for `put`, an end of the upload that cannot be read, and for `mv`, `rm`, `mkdir` and `save`, an answer to the write that is neither its `ok` line nor a known refusal (`applied` is `null`); for `shot --sdr`, a saved picture that no viewing copy can be made from, because its data is damaged or is not the rows its header gives (the message says the picture is saved, and `data` is kept). |
+| `refused` | 1 | The unit refused the command (`Bad Command`), said the file or folder is not on its card, answered with something other than the reply the command expects, would send a file over 64 MiB or, for `sget`, a block over 262,144 bytes, or, for `shot`, is already capturing. What it said is in `raw`, and its `key=value` fields in `data`. For a [card command](#commands-that-change-the-card) also: a file at the target of `put`, `mv` or `save` without `--replace`, or a folder there; a folder for a new `put` that is not there; a name `mv` or `rm` needs that is not there; a name `mkdir` would make that is there; a file over 64 MiB that would have to be kept; a `stat` that says neither a file, a folder nor nothing; or a write the unit refuses; `data` then holds the command's own keys. An upload over a file that the unit ends with `put err: ...` leaves `applied` `null`, as the unit may delete the old file before a rename that fails (inferred, not measured); the message then names what settles it, as for `no_reply`, and the copy at `kept`. A `prof save fail` over a profile leaves `applied` `null` too: its folder is there, so the unit failed for a reason that was not measured (a full card, for one) and may have damaged the old file. |
 | `unsupported` | 2 | The firmware is older than 1.99.0 or not a version; or, for `shot`, older than 1.99.9; or, for `osd2`, `sget`, `vmeas`, `mode` and `dv1`, a firmware they were not measured on; or, for `set` and `dv1`, its settings layout is not one the package has measured. |
 | `verify_failed` | 1 | A write of `set` did not read back as written, or the unit acknowledged a poke with other bytes than were sent. |
 
@@ -91,15 +91,20 @@ reads the output has gone away. `rt4k watch` exits 0, also when interrupted.
 
 ## Commands that change the card
 
-`put`, `mv`, `rm` and `mkdir` take `--apply`. Without it they only read the card and make the checks that come before
-the first write: `ok` is true and `applied` false, or the failure is the real run's. A file that is replaced (`put` or
-`mv` with `--replace`) or removed (`rm`) is first copied to the MiSTer, and `data.kept` names the copy, also in a
-failure that came after it was made. A write is never sent twice.
+`put`, `mv`, `rm`, `mkdir` and `save` take `--apply`. Without it they only read the card and make the checks that come
+before the first write: `ok` is true and `applied` false, or the failure is the real run's. A file that is replaced
+(`put`, `mv` or `save` with `--replace`) or removed (`rm`) is first copied to the MiSTer, and `data.kept` names the
+copy, also in a failure that came after it was made. A write is never sent twice.
 
 `applied` is true once the unit said it did it, and false when nothing was sent to change the card or the unit said it
 did not do it. It is `null` when that is not known, and the error's message then says `whether it was done is not known`
 and names the command that settles it. A `put` over a file that the unit ends with `put err: ...` is one such case: the
-unit may delete the old file before a rename that fails (inferred, not measured).
+unit may delete the old file before a rename that fails (inferred, not measured). A `save` over a profile that the unit
+answers `prof save fail` is another: it failed for a reason that was not measured, and may have damaged the old file.
+
+The folder of a `save` is not asked for, so a dry run cannot tell that it is missing: the real run is then `refused`
+with `applied` false. If the folder is there and a new name still gets `prof save fail`, the cause was not measured, and
+`rt4k stat /profile/NAME` shows whether something was left.
 
 | Command | What settles it |
 |---|---|
@@ -108,14 +113,18 @@ unit may delete the old file before a rename that fails (inferred, not measured)
 | `mv`, nothing there before (`replaced` false) | `rt4k stat FROM`: the name is gone once it was moved |
 | `mv` over a file (`replaced` true) | `rt4k stat FROM`, and `rt4k stat TO`: the old file may be gone, and its copy is at `kept` |
 | `rm`, `mkdir` | `rt4k stat PATH` |
+| `save`, nothing there before (`replaced` false) | `rt4k stat PATH`, the `path` in `data` |
+| `save` over a profile (`replaced` true) | the `sha256` that `rt4k --json get PATH` gives, to compare with that of the copy at `kept`: while the two are the same, either the old profile is still there or the live settings were the same as it; if they differ, the file at that path was written, and may be cut short after an error (the `size` that `get` gives was 23,004 bytes for a whole profile on firmware 1.99.26, and the same `save --replace --apply` writes it once more). A saved profile is not the same bytes as the block `sget` gives, and the package does not compare them, so there is no other check |
 
-For `mv`, `rm` and `mkdir`, which are one line of text, the unit is believed only in its own words. `applied` is true
-only when the whole reply is `mv ok`, `rm ok` or `mkdir ok`, and false, with `refused`, only when it is one line of
-`Bad Command...` or `<word> err=<number> <NAME>`. The exception is `mv -f`, sent for a `mv` over a file: it may have
-deleted the target before the step that failed, so an `mv err=...` line after it is `refused` with `applied` `null`, and
-only `Bad Command...` gives false. Any other reply (damaged, cut, doubled, another command's line) is `protocol` and
-silence `no_reply`, both with `applied` `null`. They wait 5 s for the line. For `put`, see
-[protocol.md](protocol.md#uploads): what ends an upload is read as described there.
+For `mv`, `rm`, `mkdir` and `save`, which are one line of text, the unit is believed only in its own words. `applied` is
+true only when the whole reply is `mv ok`, `rm ok`, `mkdir ok` or `prof save ok`, and false, with `refused`, only when
+it is one line of `Bad Command...` or, for `mv`, `rm` and `mkdir`, `<word> err=<number> <NAME>`, and for `save`,
+`prof save fail`. The exceptions are the writes over a file: `mv -f`, sent for a `mv` over a file, may have deleted the
+target before the step that failed, and a `save` over a profile may have damaged it, so an `mv err=...` or
+`prof save fail` line after them is `refused` with `applied` `null`, and only `Bad Command...` gives false. Any other
+reply (damaged, cut, doubled, another command's line) is `protocol` and silence `no_reply`, both with `applied` `null`.
+They wait 5 s for the line. For `put`, see [protocol.md](protocol.md#uploads): what ends an upload is read as described
+there.
 
 ## What `data` holds, per command
 
@@ -145,6 +154,7 @@ it.
 | `mv` | `applied`, as above; `from` and `to`: the two paths as asked; `replaced`: a boolean, whether there is a file at `to` that the move replaces, or in a dry run would replace; `kept`: the path on the MiSTer of the copy of that file, or `null`. All five are always there once the unit was found, in a failure too. |
 | `rm` | `applied`, as above; `path`: as asked; `type`: `F` or `D` as `stat` says, or `null` when the command failed before it knew; `size`: a file's bytes, a number, or `null` for a folder or when the command failed before it knew; `kept`: the path on the MiSTer of the copy of the file, or `null` (a folder, or a dry run). A dry run of a folder cannot know whether it is empty: the unit refuses one that is not. All five are always there once the unit was found, in a failure too. |
 | `mkdir` | `applied`, as above; `path`: as asked. Both are always there once the unit was found, in a failure too. |
+| `save` | `applied`, as above; `path`: `/profile/NAME`; `replaced`: a boolean, whether there is a file at `path` that the save replaces, or in a dry run would replace; `kept`: the path on the MiSTer of the copy of the old profile, or `null`. All four are always there once the unit was found, in a failure too. `raw` is the unit's `prof save ok`, and empty in a dry run. |
 | `load` | `profile`: the path as asked, which the unit's reply does not repeat. |
 | `wake` | `woken`: a boolean, true when the unit said `Power On Requested`, which a sleeping unit does (seen on firmware 1.99.26). A unit that is already awake answers `Bad Command: pwr on` (seen on 1.99.26), which counts as success, with `woken` false. A sleeping unit answers `ver` at no speed, so `wake` is the one command that sends without having found the unit: after the probe gets no answer it sends `pwr on` once; a unit that then says nothing is `no_reply`. The unit loads its own start-up profile on waking. |
 | `set list` | `settings`: an object from each setting's name to `values` (a list of labels, or null for a number), `minimum`, `maximum`, `step` (numbers, or null), `unit`, `desc` (text) and `writable` (a boolean). No unit is needed. |
@@ -157,23 +167,25 @@ it.
 Without `--json` the command prints what the unit said, prefixes removed, a line each: `osd` prints its rows (with
 `--cursor`, each row that has text follows two characters, `> ` for the cursor's row and two spaces for the others;
 blank rows stay blank, and with no cursor no row is marked; `--json` output is the same with or without it), `osd2`
-prints `on=<on> osk=<osk>` and then its rows, `get`
-writes the file's bytes to stdout (or to the file `-o` names, printing nothing), `sget` the block's bytes, in the same
-way, `vmeas` its header line and, when it was decoded, the timing as `key=value` pairs on a second line (the two rates
-to three decimals, and `null` for a rate that is not known), `mode` the number with its name and trim slot
-(`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name) and, when the screen shows one,
-`shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or `Off`, and `shot` prints the
-capture's path, `-> file` if it was saved, `, SDR copy <file>` if `--sdr` made one and `(removed from the card)` if it
-was removed, and with `--sdr` `(not HDR, no SDR copy)` at the end for a capture that is not HDR. `put` prints `<PATH>
-written, <n> bytes` and, when an old file was kept, `the old file is kept in <path>` on a second line, or in a dry run
-`<PATH> would be written, <n> bytes` (with `, replacing the file there` when it would be) and `Nothing was changed. Add
---apply to do it.`. `mv`, `rm` and `mkdir` print `<FROM> moved to <TO>`, `<PATH> removed` or `<PATH> made`, and after
-it the same line for a kept copy; in a dry run `<FROM> would be moved to <TO>`, `<PATH> would be removed` or `<PATH>
-would be made`, then `Nothing was changed. Add --apply to do it.`; a dry `mv` over a file says `, replacing the file
-there` as `put` does. An error is one line on stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the
-unit said follow. Nothing is on stdout for an error. In text mode every character the unit sent below a space or from
-DEL to 0x9F (an escape, say) is printed as `?`, so a misbehaving unit cannot drive the terminal; `--json` escapes them
-as JSON does, and a downloaded file is written as it is.
+prints `on=<on> osk=<osk>` and then its rows, `get` writes the file's bytes to stdout (or to the file `-o` names,
+printing nothing), `sget` the block's bytes, in the same way, `vmeas` its header line and, when it was decoded, the
+timing as `key=value` pairs on a second line (the two rates to three decimals, and `null` for a rate that is not known),
+`mode` the number with its name and trim slot (`113 HDMI. 1080p (trim slot 3)`, or the number alone when it has no name)
+and, when the screen shows one, `shown: <text>` on a second line, nothing at all when it has neither, `dv1` `On` or
+`Off`, and `shot` prints the capture's path, `-> file` if it was saved, `, SDR copy <file>` if `--sdr` made one and
+`(removed from the card)` if it was removed, and with `--sdr` `(not HDR, no SDR copy)` at the end for a capture that is
+not HDR. `put` prints `<PATH> written, <n> bytes` and, when an old file was kept, `the old file is kept in <path>` on a
+second line, or in a dry run `<PATH> would be written, <n> bytes` (with `, replacing the file there` when it would be)
+and `Nothing was changed. Add --apply to do it.`. `mv`, `rm` and `mkdir` print `<FROM> moved to <TO>`, `<PATH> removed`
+or `<PATH> made`, and after it the same line for a kept copy; in a dry run `<FROM> would be moved to <TO>`,
+`<PATH> would be removed` or `<PATH> would be made`, then `Nothing was changed. Add --apply to do it.`; a dry `mv` over
+a file says `, replacing the file there` as `put` does. `save` prints `the live settings are saved as <PATH>` and the
+same line for a kept copy, or in a dry run `the live settings would be saved as <PATH>` (with
+`, replacing the file there` when it would be) and `Nothing was changed. Add --apply to do it.`. An error is one line on
+stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow. Nothing is on stdout for an
+error. In text mode every character the unit sent below a space or from DEL to 0x9F (an escape, say) is printed as `?`,
+so a misbehaving unit cannot drive the terminal; `--json` escapes them as JSON does, and a downloaded file is written as
+it is.
 
 `-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
 `invalid_argument` before the lock or the port is touched. With `shot --sdr` the same goes for the name of the viewing
@@ -356,8 +368,15 @@ $ rt4k --json mkdir /profile/DV1/mine --apply
 {"schema": 1, "command": "mkdir", "ok": true, "data": {"applied": true, "path": "/profile/DV1/mine"}, "raw": ["mkdir ok"], "error": null}
 ```
 
-`mv`, `rm` and `mkdir` have not been run on a unit through the package, nor has `put`: their replies are answered here
-by the fake in the words a separate probe recorded on 1.99.26.
+`save` over a profile that is there keeps the old one, then writes all the unit's live settings under that name:
+
+```
+$ rt4k --json save DV1/SNES.rt4 --replace --apply
+{"schema": 1, "command": "save", "ok": true, "data": {"applied": true, "path": "/profile/DV1/SNES.rt4", "replaced": true, "kept": "/media/fat/party-line/replaced/20261224T101500Z/profile/DV1/SNES.rt4"}, "raw": ["prof save ok"], "error": null}
+```
+
+`mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package, nor has `put`: their replies are
+answered here by the fake in the words a separate probe recorded on 1.99.26.
 
 `rt4k watch` has no result and so no JSON. `rt4k watch --once` loads the profile the map names for the running core
 and exits 0; both print nothing.
@@ -455,8 +474,8 @@ above were each measured on one unit, on firmware 1.99.26, and the rows are read
 
 The command line is a thin layer over these. The calls that talk to the unit (`api.run`, `api.status`, `api.mode`,
 `api.vmeas`, `settings.dv1`, `settings.read`, `settings.read_all`, `settings.write`, `shot.take`, `shot.get`,
-`writes.run_put`, `writes.run_mv`, `writes.run_rm`, `writes.run_mkdir`) each
-return a `Result`, take the port lock, find the unit, do their work and give both back, however it ends.
+`writes.run_put`, `writes.run_mv`, `writes.run_rm`, `writes.run_mkdir`, `writes.run_save`)
+each return a `Result`, take the port lock, find the unit, do their work and give both back, however it ends.
 `settings.listing()` does not touch the unit or take the lock, and `api.save` returns nothing.
 
 | Call | What it does |
@@ -478,6 +497,8 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 | `writes.run_rm(path, apply, wait_s=90.0)` | `rm`. |
 | `writes.run_mkdir(path, apply, wait_s=90.0)` | `mkdir`. |
 | `writes.mv(link, source, target, replace, apply)`, `writes.rm(link, path, apply)`, `writes.mkdir(link, path, apply)` | The same on an open session. |
+| `writes.run_save(name, replace, apply, wait_s=90.0)` | `save`: `name` is relative to `/profile`. |
+| `writes.save(link, name, replace, apply)` | The same on an open session. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.
@@ -485,9 +506,9 @@ return a `Result`, take the port lock, find the unit, do their work and give bot
 **The calls that talk to the unit never raise for anything the device or the user can send.** A bad argument, a unit
 that is silent, babbles, is unplugged, or sends damaged data comes back as a failed `Result`. Two things do raise: an
 unknown command name, or an internal one (`peek`, `poke`, `apply`, `snap-status`, `snap-take`, `rm`, `vmeas-info`,
-`vmeas-chunk`, `card-put`, `card-mv`, `card-mv-force`, `card-rm`, `card-mkdir`), given to `api.run` is a programmer's
-mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes through,
-after the port is closed, the lock released and, in a transfer, the unit told to stop.
+`vmeas-chunk`, `card-put`, `card-mv`, `card-mv-force`, `card-rm`, `card-mkdir`, `prof-save`), given to `api.run` is a
+programmer's mistake that argv and the unit cannot cause, and raises `KeyError`; and Ctrl-C (`KeyboardInterrupt`) passes
+through, after the port is closed, the lock released and, in a transfer, the unit told to stop.
 
 `Result.content` holds the bytes of a download; `Result.warning` the text the command line prints on stderr.
 

@@ -78,19 +78,31 @@ _write_texts = {
         'args': ['mv', '/s/a.bin', '/s/c.bin', '--replace'],
         'dry': '/s/a.bin would be moved to /s/c.bin, replacing the file there',
         'done': '/s/a.bin moved to /s/c.bin',
-        'keeps': 'c.bin',
+        'keeps': 's/c.bin',
     },
     'rm': {
         'args': ['rm', '/s/a.bin'],
         'dry': '/s/a.bin would be removed',
         'done': '/s/a.bin removed',
-        'keeps': 'a.bin',
+        'keeps': 's/a.bin',
     },
     'mkdir': {
         'args': ['mkdir', '/s/{braces}'],
         'dry': '/s/{braces} would be made',
         'done': '/s/{braces} made',
         'keeps': None,
+    },
+    'save': {
+        'args': ['save', 'new.rt4'],
+        'dry': 'the live settings would be saved as /profile/new.rt4',
+        'done': 'the live settings are saved as /profile/new.rt4',
+        'keeps': None,
+    },
+    'save_over_a_profile': {
+        'args': ['save', 'old.rt4', '--replace'],
+        'dry': 'the live settings would be saved as /profile/old.rt4, replacing the file there',
+        'done': 'the live settings are saved as /profile/old.rt4',
+        'keeps': 'profile/old.rt4',
     },
 }
 
@@ -100,17 +112,23 @@ def test_a_card_command_says_what_it_did_and_what_it_would_do(
     rt4k: FakeRT4K, capsys: pytest.CaptureFixture[str], tmp_path: Path, case: dict[str, Any]
 ) -> None:
     """A dry run says what would be done and that nothing was; with --apply it says what was and where the old is."""
-    rt4k.files.update({'/s/': b'', '/s/a.bin': b'new', '/s/c.bin': b'old'})
+    rt4k.files.update({
+        '/s/': b'',
+        '/s/a.bin': b'new',
+        '/s/c.bin': b'old',
+        '/profile/': b'',
+        '/profile/old.rt4': b'old',
+    })
     assert cli.main(case['args']) == 0
     assert capsys.readouterr().out.splitlines() == [case['dry'], 'Nothing was changed. Add --apply to do it.']
     assert cli.main([*case['args'], '--apply']) == 0
-    kept = [str(path) for path in (tmp_path / 'replaced').glob(f'*/s/{case["keeps"]}')]
+    kept = [str(path) for path in (tmp_path / 'replaced').glob(f'*/{case["keeps"]}')]
     said = [f'the old file is kept in {path}' for path in kept]
     assert capsys.readouterr().out.splitlines() == [case['done'], *said]
     assert len(kept) == (case['keeps'] is not None)
 
 
-@pytest.mark.parametrize('command', ['mv', 'rm', 'mkdir'])
+@pytest.mark.parametrize('command', ['mv', 'rm', 'mkdir', 'save'])
 def test_the_help_of_a_card_command_says_what_it_does_without_apply(
     capsys: pytest.CaptureFixture[str], command: str
 ) -> None:
@@ -121,3 +139,5 @@ def test_the_help_of_a_card_command_says_what_it_does_without_apply(
     if command == 'rm':
         assert 'a file is copied to the MiSTer first' in said
         assert 'refuses a folder that is not empty' in said
+    if command == 'save':
+        assert 'copied to the MiSTer first' in said

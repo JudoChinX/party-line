@@ -21,6 +21,7 @@ measured with a separate probe and has not been run through the package (see [No
 - [RTL1 frames](#rtl1-frames)
 - [Acknowledged transfers](#acknowledged-transfers)
 - [Ranged reads of a file](#ranged-reads-of-a-file)
+- [Saving a profile](#saving-a-profile)
 - [Uploads](#uploads)
 - [The settings block](#the-settings-block)
 - [Screenshots](#screenshots)
@@ -114,6 +115,7 @@ These are all the first words the package ever sends, 24 of them: `ver`, `prof`,
 | `mkdir <path>` | `mkdir ok`, or `mkdir err=<number> <NAME>` | measured on 1.99.26 with a separate probe; not run through the package |
 | `remote <key>` | `Serial Remote: <key>` | seen on 1.99.26 for `menu`, `down` and `pwr`; the other keys not run |
 | `prof load <path>` | `prof load ok` | seen on 1.99.26 |
+| `prof save <path>` | `prof save ok`, or `prof save fail` (see [Saving a profile](#saving-a-profile)) | measured on 1.99.26 with a separate probe; not run through the package |
 | `pwr on` | `Power On Requested` when the unit is asleep; `Bad Command: pwr on` when it is awake | seen on 1.99.26 (see [Waking](#waking-a-sleeping-unit)) |
 | `vmeas -s <source>` | one header line, `vmeas size=224 src=0 active addr=0xA000571C live=1 ver=109`; `src=1 hdmi`, `src=2 analog` and `src=3 sdp` for the other sources, the last two with `live=0` | recorded on 1.99.26, the four sources |
 | `vmeas -s <source> <offset> <length>` | rows `vmeas <5 hex digits> <hex bytes>`, 32 bytes each, in the form `peek` uses: seven rows for `0 224`, 224 bytes for every source. A request past the end of the block is refused whole, `vmeas: bad range`; `vmeas -s 4` and `vmeas -h` answer `vmeas: usage` | seen on 1.99.26; the `0 224` reply recorded for the four sources |
@@ -124,15 +126,16 @@ input mode in use: 113, 120, 121 and 124. `rt4k mode` reads the number there, so
 Paths are absolute on the unit's card for `ls`, `stat`, `get`, `put`, `mv`, `rm` and `mkdir`. All but `ls` take spaces
 inside a name, which the unit takes whole (measured on 1.99.26 for each word); the package refuses them in an `ls` path
 (its own rule). A path that is written has no `|`, backslash, empty name or space at either end of a name. `prof load`
-takes a path relative to `/profile`, ending in `.rt4`, and may contain spaces. The package refuses any path with a `..`
-segment, a character outside printable ASCII, or more than 200 characters, and any command line of more than 255
-characters, not counting its `\r`, which the unit drops without a word. A button is one of the names in
+takes a path relative to `/profile`, ending in `.rt4`, and may contain spaces; so does `prof save`, whose path also does
+not start with `-` and, with `/profile/` in front, follows the rule for a path that is written. The package refuses any
+path with a `..` segment, a character outside printable ASCII, or more than 200 characters, and any command line of more
+than 255 characters, not counting its `\r`, which the unit drops without a word. A button is one of the names in
 `commands.REMOTE_KEYS`. The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops
 `ls` at 512 entries and says so in an `ls truncated` line, which the package reports as `truncated`.
 
-The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir` and the `rm` of `rt4k rm`; 2 s for the
-capture of `snap` and the `rm` of `shot --rm`), then 0.18 s after each line for another, and ends a reply
-early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`, a missing file, though not
+The package waits 0.6 s for the first line of a reply (5 s for `mv`, `mkdir`, `prof save` and the `rm` of `rt4k rm`; 2 s
+for the capture of `snap` and the `rm` of `shot --rm`), then 0.18 s after each line for another, and ends a reply early
+at a line that settles it (`Bad Command`, an expected line such as `prof load ok`, `ls end`, a missing file, though not
 for `stat`, whose reply is read until the unit goes quiet so that it can be judged whole). It gives up on a reply after
 30 s or 1,024 lines, and on a line of more than 4,096 bytes. After each command it pauses 0.03 s.
 
@@ -311,6 +314,25 @@ What the unit answers, measured on firmware 1.99.26 on 2026-12-23 with a separat
   done only if it is `<word> ok`. After anything else, silence included, the package says that it is not known.
 - An error line after `mv -f` leaves it unknown too: the unit may delete the target before it renames (inferred; only
   `mv ok` was seen), so the package names a `stat` of both paths.
+
+## Saving a profile
+
+What the unit does with `prof save`, measured on firmware 1.99.26 on 2026-12-23 with a separate probe, not through the
+package:
+
+- `prof save <name>` answered `prof save ok` after 0.06 s: for a new name, for a name already there, and for a name
+  with a space inside it.
+- For a name ending in `.rt4`, a file of 23,004 bytes was then at `/profile/<name>`.
+- For a folder that is not there it answered `prof save fail` and made nothing. No other cause of that line was made.
+- The profile that `prof get` names afterwards is the one it named before.
+
+Not measured on 1.99.26: that the file holds the live settings (taken from the command's name; it was never read back or
+compared with the live block), that a file already there has its content replaced (inferred from the `ok`), and that no
+`.rt4` is added to a name without one (seen on older firmware only).
+
+`rt4k save` asks what is at `/profile/<name>` (`stat`) first, keeps a copy of a profile that is there, and waits 5 s for
+the line. A `prof save fail` over a profile is reported as not known to be undone, as its folder is there and the reason
+is not one that was measured.
 
 ## Uploads
 
@@ -580,6 +602,10 @@ The package sends the following, but it has not been run on hardware, or only on
   the package accepts was recorded.
 - `rt4k mv`, `rm` and `mkdir` through the package: they have run against the fake only. The replies they read were
   measured with a separate probe (see [Moving, removing and making folders](#moving-removing-and-making-folders)).
+- `rt4k save` through the package: it has run against the fake only. The reply it reads was measured with a separate
+  probe (see [Saving a profile](#saving-a-profile)), and `prof save fail` was seen only for a folder that is not there.
+- What `prof save` writes: no saved profile was read back or compared with the live block, so that it holds a `set`
+  change, or the whole block, and that it replaces the content of a file already there, are not confirmed.
 - `rt4k put` and `Session.upload()` through the package: they have run against the fake only. What they follow was
   measured with a separate probe (see [Uploads](#uploads)), and an upload of more than 600,000 bytes was not timed on
   1.99.26.

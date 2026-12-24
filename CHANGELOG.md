@@ -19,6 +19,11 @@ carried since 2026-09-28.
   removes, is copied under `/media/fat/party-line/replaced/` first. `writes.mv()`, `rm()`, `mkdir()` and `run_mv()`,
   `run_rm()`, `run_mkdir()` do the same from Python. What the unit answers was measured on firmware 1.99.26 with a
   separate probe, and none of the three has been run on a unit through the package.
+- `rt4k save NAME [--replace] [--apply]` saves all the unit's live settings as the profile `/profile/NAME`, meant for
+  keeping a change made with `set` (that a saved profile holds it has not been checked on a unit). It writes only with
+  `--apply`; a profile that is there needs `--replace`, and a copy of it is kept under `/media/fat/party-line/replaced/`
+  first. `writes.save()` and `writes.run_save()` do the same from Python. What the unit answers was measured on firmware
+  1.99.26 with a separate probe, and `save` has not been run on a unit through the package.
 - `stat` and `get` take a path with spaces inside its names, which firmware 1.99.26 takes whole. A command line over 255
   characters, which the unit would drop without a word, is `invalid_argument`.
 - `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded

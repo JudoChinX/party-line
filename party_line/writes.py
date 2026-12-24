@@ -21,8 +21,8 @@ from party_line import session
 from party_line import wording
 
 KEPT = '/media/fat/party-line/replaced'
-# How long `mv`, `rm` and `mkdir` wait for the unit's line. A delete of a large file was not timed, and silence leaves
-# it unknown whether the write was done; a reply ends the wait at once.
+# How long `mv`, `rm`, `mkdir` and `save` wait for the unit's line. A delete of a large file was not timed, and silence
+# leaves it unknown whether the write was done; a reply ends the wait at once.
 WRITE_FIRST_S = 5.0
 
 _FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSError)
@@ -212,13 +212,13 @@ def _settle(data: commands.Data, word: str, send: Callable[[], list[str]], force
     The session takes any line it did not expect for a refusal, so a damaged `ok` line would read as "not done" for
     a write that was. So `applied` is False only when the whole reply is one line the unit is known to refuse with,
     True only when it is the one `<word> ok`, and None for anything else, silence included. A forced write may
-    have deleted its target before the step that failed, so after one only `Bad Command...` makes it False.
+    have damaged or deleted its target before the step that failed, so after one only `Bad Command...` makes it False.
 
     Args:
         data: The result's data.
-        word: The command's first word.
+        word: The command's first word, or `prof save`.
         send: Sends the line through the gate and gives the reply.
-        forced: Whether the line is one that deletes what is in its way, as `mv -f` does.
+        forced: Whether the line is one that writes over a file, as `mv -f` does, and `prof save` onto a profile.
 
     Raises:
         session.RefusedError: For a known refusal, or an error line after a forced write.
@@ -237,7 +237,8 @@ def _settle(data: commands.Data, word: str, send: Callable[[], list[str]], force
             if forced and not lines[0].startswith(wording.BAD_COMMAND):
                 raise session.RefusedError(f'the unit answered {word} with an error: {lines[0]}', lines)
             data['applied'] = False
-            raise session.RefusedError(f'the unit refused {word}: {lines[0]}', lines)
+            note = wording.REFUSAL_NOTES.get(lines[0], '')
+            raise session.RefusedError(f'the unit refused {word}: {lines[0]}{note}', lines)
         raise session.SessionError(f"the unit's answer to {word} cannot be read: {lines!r}")
     data['applied'] = True
     return lines
@@ -537,3 +538,75 @@ def run_rm(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Resul
     except commands.ValidationError as error:
         return api.failure('rm', error)
     return api.with_session('rm', wait_s, lambda link: rm(link, path, apply))
+
+
+def run_save(name: str, replace: bool, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Save the live settings as a profile: take the lock, find the unit, and do as `save` does.
+
+    Args:
+        name: The profile's path, relative to /profile.
+        replace: Whether a profile that is there may be replaced.
+        apply: Whether to do it.
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `save`; a name that cannot be used is `invalid_argument` and nothing is sent.
+    """
+    try:
+        commands.validate_save_name(name)
+    except commands.ValidationError as error:
+        return api.failure('save', error)
+    return api.with_session('save', wait_s, lambda link: save(link, name, replace, apply))
+
+
+def save(link: session.Session, name: str, replace: bool, apply: bool) -> api.Result:
+    """Save the unit's live settings as a profile, on an open session.
+
+    The unit is taken to write all its live settings as they are when the line arrives; no saved file has been compared
+    with them. A folder that is not there is not asked for first: the unit refuses the line at once and makes nothing.
+
+    Args:
+        link: The open session.
+        name: The profile's path, relative to /profile.
+        replace: Whether a profile that is there may be replaced; its old content is kept under KEPT first.
+        apply: Whether to do it; without it the card is only read.
+
+    Returns:
+        A Result whose data has `applied` (None when it is not known), `path` (`/profile/<name>`), `replaced` (whether
+        there is a profile at the path that the save replaces or would) and `kept` (the copy of the old one, or None).
+    """
+    path = commands.PROFILE_DIR + name
+    data: commands.Data = {'applied': False, 'path': path, 'replaced': False, 'kept': None}
+
+    def work() -> list[str]:
+        commands.validate_save_name(name)
+        found = _stat(link, path)
+        if found is not None:
+            _may_replace(path, found, replace)
+        data['replaced'] = found is not None
+        lines: list[str] = []
+        if apply:
+            if found is not None:
+                data['kept'] = _keep(link, path, found['sz'])
+            lines = _settle(
+                data,
+                'prof save',
+                lambda: _send(link, apply, 'prof-save', name, first=WRITE_FIRST_S),
+                found is not None,
+            )
+        return lines
+
+    def settles() -> str:
+        # `stat` cannot tell a replaced profile from the old one, and a saved profile is not the bytes `sget` gives.
+        pasted = _pasteable(path)
+        told = f'rt4k stat {pasted} says'
+        if data['replaced']:
+            told = (
+                f'compare the sha256 that rt4k --json get {pasted} gives with that of the kept copy: if they are the '
+                'same, the old profile is still there, or the live settings were the same as it; if they differ, the '
+                'file was written, and may be cut short after an error (a whole profile was 23004 bytes on firmware '
+                '1.99.26)'
+            )
+        return told
+
+    return _carried('save', data, settles, work)

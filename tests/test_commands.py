@@ -62,6 +62,7 @@ _render_cases = {
     },
     'card_rm': {'name': 'card-rm', 'value': '/rt4kup.bin', 'expected': 'rm /rt4kup.bin'},
     'card_mkdir': {'name': 'card-mkdir', 'value': '/profile/My Profiles', 'expected': 'mkdir /profile/My Profiles'},
+    'prof_save': {'name': 'prof-save', 'value': 'DV1/My SNES.rt4', 'expected': 'prof save DV1/My SNES.rt4'},
     'vmeas_info': {'name': 'vmeas-info', 'value': '2', 'expected': 'vmeas -s 2'},
     'vmeas_chunk': {
         'name': 'vmeas-chunk',
@@ -225,6 +226,39 @@ def test_a_mv_line_of_255_characters_is_rendered_and_one_of_256_is_refused(case:
     assert len(row.render(source, target=target)) == 255
     with pytest.raises(commands.ValidationError, match='255'):
         row.render(source, target=target + 'b')
+
+
+_save_accept_cases = {
+    'a_profile': 'a.rt4',
+    'in_a_folder': 'DV1/a.rt4',
+    'of_191_characters': 'a' * 187 + '.rt4',
+}
+
+
+@pytest.mark.parametrize('name', list(_save_accept_cases.values()), ids=list(_save_accept_cases))
+def test_save_names_accepted(name: str) -> None:
+    """Test a profile may be saved under any name that can be loaded and whose path can be written."""
+    commands.validate_save_name(name)
+    assert commands.BY_NAME['prof-save'].render(name) == f'prof save {name}'
+
+
+_save_refuse_cases = {
+    'a_leading_dash': '-a.rt4',
+    'a_pipe': 'a|b.rt4',
+    'absolute': '/a.rt4',
+    'no_suffix': 'a',
+    'dotdot': 'a/../b.rt4',
+    'of_192_characters': 'a' * 188 + '.rt4',
+}
+
+
+@pytest.mark.parametrize('name', list(_save_refuse_cases.values()), ids=list(_save_refuse_cases))
+def test_save_names_refused(name: str) -> None:
+    """Test a name the unit could read as something else, or whose path could not be checked, is never sent."""
+    with pytest.raises(commands.ValidationError):
+        commands.validate_save_name(name)
+    with pytest.raises(commands.ValidationError):
+        commands.BY_NAME['prof-save'].render(name)
 
 
 _readable_spaced_cases = {
@@ -651,6 +685,7 @@ def test_internal_rows_are_the_settings_and_screenshot_helpers() -> None:
         'card-mv-force',
         'card-rm',
         'card-mkdir',
+        'prof-save',
     }
 
 
@@ -779,6 +814,7 @@ def test_only_these_rows_expect_a_fixed_line() -> None:
         ('card-mv-force', 'mv ok', None),
         ('card-rm', 'rm ok', None),
         ('card-mkdir', 'mkdir ok', None),
+        ('prof-save', 'prof save ok', None),
     ]
 
 

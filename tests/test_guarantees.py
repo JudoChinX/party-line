@@ -172,6 +172,7 @@ _driven = {
     'mv': ['/x.bin', '/y.bin', '--apply'],
     'rm': ['/y.bin', '--apply'],
     'mkdir': ['/d', '--apply'],
+    'save': ['saved.rt4', '--apply'],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }
@@ -392,7 +393,7 @@ def test_only_the_shot_module_sends_the_screenshot_delete() -> None:
     assert named == {'shot.py'}
 
 
-WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir'])
+WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir', 'prof-save'])
 GATE_MODULE = 'writes.py'
 ROW_MODULES = frozenset(['commands.py', GATE_MODULE])
 
@@ -528,16 +529,24 @@ _writes = {
         'flags': [],
         'refused': True,
     },
+    'save': {
+        'args': ['save', 'a.rt4'],
+        'target': '/profile/a.rt4',
+        'wire': 'prof save ',
+        'flags': ['--replace'],
+        'refused': None,
+    },
 }
 # The writes that need a flag to replace a file, and the writes that destroy one and so must keep it first.
-_replacing = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name')}
-_keeping = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name', 'rm_a_file')}
+_replacing = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name', 'save')}
+_keeping = {name: _writes[name] for name in ('put', 'mv_onto_an_existing_name', 'rm_a_file', 'save')}
 
 
 def _card_for(rt4k: FakeRT4K, tmp_path: Path, case: dict, there: bool) -> list[str]:
     """Set up the card for a write, with or without its target, and give the arguments that run it."""
     source = tmp_path / 'source'
     source.write_bytes(b'new')
+    rt4k.files['/profile/'] = b''
     rt4k.files['/scratch/'] = b''
     rt4k.files['/scratch/src.bin'] = b'new'
     if there:

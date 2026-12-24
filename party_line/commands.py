@@ -40,6 +40,7 @@ MAX_PEEK_ROWS = 64
 MAX_VMEAS_BYTES = 4096
 MAX_VMEAS_CHUNK = 256
 NUMBER_FIELDS = frozenset(['length', 'offset', 'size'])
+PROFILE_DIR = '/profile/'
 PROFILE_SUFFIX = '.rt4'
 REMOTE_KEYS = frozenset(
     ['adc', 'aud', 'back', 'buffer', 'col', 'diag', 'down', 'gain', 'genlock', 'input', 'left', 'menu', 'ok']
@@ -546,6 +547,22 @@ def validate_remote_key(key: str) -> None:
         raise ValidationError(f'unknown remote key: {key!r}')
 
 
+def validate_save_name(name: str) -> None:
+    """Accept a name the unit may save its live settings under: a profile path that can also be written.
+
+    Args:
+        name: The name as typed, relative to /profile, e.g. 'DV1/SNES.rt4'.
+
+    Raises:
+        ValidationError: If it is not a profile path, starts with "-", or /profile/<name> breaks the rule for a path
+            that is written, which `stat` and the kept copy need.
+    """
+    validate_profile_path(name)
+    if name.startswith('-'):
+        raise ValidationError(f'a name to save may not start with "-": {name!r}')
+    validate_write_path(PROFILE_DIR + name)
+
+
 def validate_screenshot_path(path: str) -> None:
     """Accept only '/screenshots/<name>.png', a flat visible name that may hold spaces.
 
@@ -909,6 +926,17 @@ COMMANDS = (
         'PATH',
         validate_write_path,
         expect='mkdir ok',
+        internal=True,
+    ),
+    Command(
+        'prof-save',
+        'prof save {}',
+        KIND_TEXT,
+        "Save the unit's live settings as a profile.",
+        parse_nothing,
+        'NAME',
+        validate_save_name,
+        expect='prof save ok',
         internal=True,
     ),
 )

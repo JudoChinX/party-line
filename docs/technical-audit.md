@@ -40,15 +40,15 @@ trust what comes back, and does not fight other tools for the port.
 - It does not flash firmware: no command sends `fwup`, `i2cr`, `i2crb`, `i2cw` or `fpga`, or any word not in the
   table below. (A `put` or a `mv` to `/rt4kup.bin` does put an updater on the card, which the unit installs when told to
   check the card or when it restarts with the reset button.)
-- File content, renames, deletes and folder creation are sent only by `put`, `mv`, `rm` and `mkdir`, only with
-  `--apply`. By themselves, only `snap` (the unit saves a capture), `shot --rm` (the capture the same run took, after it
-  was fetched and saved), `put`, `mv`, `rm` and `mkdir` are meant to change the unit's card. `remote` presses buttons as
-  the physical remote does, so a sequence of presses can do whatever the unit's menu can, including saving a profile.
-  `rm` of a path that holds a space was accepted by firmware 1.99.26 and the file was gone afterwards; `apply full`
-  answered `apply full ok` there.
-- It sends nothing meant to store settings. A `set` changes the unit's live settings block, which is expected to be
-  discarded by a profile load: observed on firmware 1.99.8, and on 1.99.26 loading the profile again put a changed Tube Shape back
-  to Flat.
+- File content, renames, deletes, folder creation and profile saves are sent only by `put`, `mv`, `rm`, `mkdir` and
+  `save`, only with `--apply`. By themselves, only `snap` (the unit saves a capture), `shot --rm` (the capture the same
+  run took, after it was fetched and saved), `put`, `mv`, `rm`, `mkdir` and `save` are meant to change the unit's card.
+  `remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the unit's menu can,
+  including saving a profile. `rm` of a path that holds a space was accepted by firmware 1.99.26 and the file was gone
+  afterwards; `apply full` answered `apply full ok` there.
+- It stores settings only on request: `save`, with `--apply`, writes all the live settings as a profile on the card. A
+  `set` by itself changes the unit's live settings block, which is expected to be discarded by a profile load: observed
+  on firmware 1.99.8, and on 1.99.26 loading the profile again put a changed Tube Shape back to Flat.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
 - It never opens the unit's menu and presses no key to read something. `mode` reads the mode number from the unit's
@@ -68,7 +68,7 @@ defend against a local attacker. What it does defend against is **mistakes and m
 | `argv` | A script, a launcher or a typo | Every argument is validated before the lock is taken or the port opened, with two exceptions: `--rows` past a capture's height is found after the picture's header is read (for `shot`, after the capture was taken), and a setting past the layout's poke limit, read or written, is found after `struct`. A name that is not on the list is refused by the parser. |
 | The watcher's map file (`dv1-map.ini`) | Edited by hand, on Windows | Read as plain text with no interpolation; a line or a profile path that is not safe is logged and skipped; the loop never exits because of it. |
 | The file `put` sends | A typo, a FIFO, a device, a file of any size | Only a regular file of 64 MiB at most is opened, read whole before the port is opened; the path on the card is validated, and a file there is replaced only with `--replace`, after its copy is on disk. |
-| The paths `mv`, `rm` and `mkdir` take | A typo, a second command in a path, a folder moved below itself | The path rule of `put` for each, the length of the line checked before the port is opened, a move onto or below itself refused, and nothing sent without `--apply`; a file that is moved over or removed is copied first. |
+| The paths `mv`, `rm` and `mkdir` take, and the name `save` takes | A typo, a second command in a path, a folder moved below itself, a name that starts with `-` | The path rule of `put` for each (for `save` on `/profile/<name>`, after the rule of `prof load`, and no leading `-`), the length of the line checked before the port is opened, a move onto or below itself refused, and nothing sent without `--apply`; a file that is moved over, saved over or removed is copied first. |
 | Every byte from the RT4K | A unit that is off, asleep, unplugged mid-transfer, power-cycled, on other firmware or damaged | Every reply has a deadline and a size cap, every count is bounded by the data it describes, and nothing it sends is used as a command, a path or a format, except the file name the unit reports for a capture, which is checked against a strict pattern before it is used as the path for `get` and `rm`. The line that closes a transfer is waited for before the next command is written, 1 s at most and at most 8 lines, and not at all once a window has ended without it; a leftover one is never taken for a reply. |
 
 Not defended: someone who can write to the card (they can change the package, `user-startup.sh` or the map); a
@@ -111,7 +111,7 @@ to talk.
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
-| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm` and `mkdir`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions on an open session and with a session of their own. |
+| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions on an open session and with a session of their own. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
 
@@ -123,7 +123,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | First word | What is sent | What it does to the unit |
 |---|---|---|
 | `ver` | `ver` | Reads the firmware version. Also the probe that finds the unit's speed. |
-| `prof` | `prof get`; `prof load <path>` | Reads the loaded profile; loads a profile from the card. |
+| `prof` | `prof get`; `prof load <path>`; `prof save <path>` | Reads the loaded profile; loads a profile from the card; saves the live settings as a profile on it. Only `writes.py` sends `prof save`, only with `--apply`, and only over a file that is there with `--replace`, after keeping a copy of it. |
 | `input` | `input` | Reads the selected input. |
 | `output` | `output` | Reads the selected output. |
 | `osd` | `osd -a` | Reads the on-screen menu, as an acknowledged transfer. `rt4k mode` also sends it, after its `vmeas` reads, only on firmware 1.99.26. |
@@ -154,7 +154,9 @@ Every argument is checked before it is formatted into a line: a card path is pri
 no `..` segment (`ls` takes no space in it); a path that is written also has no `|`, backslash, empty name, trailing `/`
 or space at either end of a name, and is not `/`, and `mv` does not move a name onto or below itself (compared without
 case, `.` segments or the dots that end a name); a line is 255 characters at most; a profile path (`prof load`) has the
-same characters, length and `..` rule, is relative to `/profile`, ends in `.rt4` and may hold spaces; a field is an
+same characters, length and `..` rule, is relative to `/profile`, ends in `.rt4` and may hold spaces (the name `save`
+takes is such a path that does not start with `-` and, as `/profile/<name>`, also passes the rule for a path that is
+written, so it is 191 characters at most); a field is an
 integer in `0..0x4000000`, 2 to 128 lower-case hex characters or a digest of exactly 64; a button is on the list. A
 string with a `\r` in it cannot get through any of them.
 
@@ -177,7 +179,7 @@ While running (`rt4k`, `python3 -m party_line`):
 |---|---|---|
 | `/tmp/rt4k-serial.lock/` (a folder holding `pid`) | The port lock. Made by renaming `/tmp/rt4k-serial.lock.<pid>.new` into place; a stale one is moved to `/tmp/rt4k-serial.lock.<pid>.<n>.stale` and deleted; dropped through `.<pid>.<n>.drop`. | Every command that opens the port. |
 | The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. With `--sdr`, `shot` also writes the viewing copy of an HDR capture, `<file>` with a final `.png` replaced by `-sdr.png` (or `-sdr.png` added), the same way; that name is checked before the port too. | `get -o`, `shot -o`, `sget -o`. |
-| `/media/fat/party-line/replaced/<time>/<card path>` | A copy of a file on the unit's card, made before `put` or `mv --replace` replaces it or `rm` removes it, written as a download to `-o` is (to a part file, flushed, renamed); the folders are made first, one for each run, and everything is synced to disk before the write is sent. Nothing removes them. | `put` or `mv` with `--replace --apply` over a file that is there, and `rm --apply` of a file. |
+| `/media/fat/party-line/replaced/<time>/<card path>` | A copy of a file on the unit's card, made before `put`, `mv --replace` or `save --replace` replaces it or `rm` removes it, written as a download to `-o` is (to a part file, flushed, renamed); the folders are made first, one for each run, and everything is synced to disk before the write is sent. Nothing removes them. | `put`, `mv` or `save` with `--replace --apply` over a file that is there, and `rm --apply` of a file. |
 | `/tmp/party-line/watch.log` | One line per event: a time stamp, then at most 512 characters, with the control characters below a space, and DEL, replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
@@ -234,14 +236,14 @@ syntax; an attribute looked up by name at run time (`getattr`), or `os` given an
 - `bandit -r party_line/ -lll` runs in CI as well.
 
 **2. Only audited words and frame types reach the unit, and a file is written only on request.** File content, renames,
-deletes and folder creation are sent only by `put`, `mv`, `rm` and `mkdir`, only with `--apply`, never over an existing
-file without `--replace`, and the old copy is kept first. The one other delete is `shot --rm`, of the capture it just
-took. The first word of every line a command sends is in the table above, and the only frames a command writes are data
-frames (from `put`), acknowledgements and aborts. `snap` is named in `commands.py` and `shot.py` and nowhere else, and
-the screenshot delete's row `rm` is taken from the table by `shot.py` alone; the rows `put`, `mv`, `rm` and `mkdir` send
-are named in `commands.py` and, as arguments of the gate `writes._send()`, in `writes.py`, and only `writes.py` calls
-`Session.upload()`. (`remote` presses buttons as the physical remote does, so a sequence of presses can do whatever the
-unit's menu can, including saving a profile.)
+deletes, folder creation and profile saves are sent only by `put`, `mv`, `rm`, `mkdir` and `save`, only with `--apply`,
+never over an existing file without `--replace`, and the old copy is kept first. The one other delete is `shot --rm`, of
+the capture it just took. The first word of every line a command sends is in the table above, and the only frames a
+command writes are data frames (from `put`), acknowledgements and aborts. `snap` is named in `commands.py` and `shot.py`
+and nowhere else, and the screenshot delete's row `rm` is taken from the table by `shot.py` alone; the rows `put`, `mv`,
+`rm`, `mkdir` and `save` send are named in `commands.py` and, as arguments of the gate `writes._send()`, in `writes.py`,
+and only `writes.py` calls `Session.upload()`. (`remote` presses buttons as the physical remote does, so a sequence of
+presses can do whatever the unit's menu can, including saving a profile.)
 - `test_wire_words_are_the_audited_set` pins the set of words.
 - `test_the_write_rows_go_through_the_gate` scans the modules for the write rows and for `.upload(`,
   `test_the_gate_scan_sees_each_way_around_it` shows that the scan finds each forbidden form, and
@@ -266,6 +268,10 @@ unit's menu can, including saving a profile.)
   unit's own words. `test_an_error_after_a_forced_mv_leaves_it_unknown` shows that an error line after `mv -f` is not
   taken to mean "not done", and `test_a_folder_line_without_a_size_of_zero_is_not_believed` that a `stat` line that
   names a folder without `sz=0` is refused and nothing is sent.
+- `test_a_save_answered_by_another_line_is_not_known`, `test_a_save_the_unit_does_not_answer_is_not_known` and
+  `test_only_the_units_known_lines_refuse_a_save` show the same for `save`, and
+  `test_a_failed_save_over_a_profile_is_not_called_undone` that `prof save fail` over a profile is not taken to mean
+  that the old one is whole.
 - `test_the_scan_sees_a_capture_word_however_it_is_quoted` shows that the scan finds a word however it is quoted.
 - `test_a_conversation_is_told_from_its_probe` shows that the traffic check does not mistake a bare connection for a
   command.
@@ -374,9 +380,11 @@ rows, a number 9 digits, 16,384 ranges. The reads added since add these:
   `test_a_unit_that_babbles_during_an_upload_is_cut_off`, `test_a_ready_line_without_a_nonce_sends_no_frame`,
   `test_a_damaged_ready_line_is_waited_out` and
   `test_a_refusal_behind_the_bytes_of_a_nak_ends_the_upload`.
-- **`mv`, `rm` and `mkdir`** wait 5 s for the unit's line and take only its exact `ok` or refusal; `rm` and
-  `mv --replace` remove or move over no file larger than 64 MiB. `test_a_write_of_one_line_waits_longer_for_its_first`,
-  `test_rm_of_a_file_over_the_limit_is_refused`, `test_rm_of_a_file_without_a_usable_size_sends_nothing` and
+- **`mv`, `rm`, `mkdir` and `save`** wait 5 s for the unit's line and take only its exact `ok` or refusal; `rm`,
+  `mv --replace` and `save --replace` remove or write over no file larger than 64 MiB.
+  `test_a_write_of_one_line_waits_longer_for_its_first`, `test_save_waits_as_long_as_the_unit_takes`,
+  `test_rm_of_a_file_over_the_limit_is_refused`, `test_save_onto_a_file_over_the_limit_is_refused`,
+  `test_rm_of_a_file_without_a_usable_size_sends_nothing` and
   `test_a_mv_line_over_255_characters_is_refused_before_the_port`.
 - **`put`** sends a file of at most 64 MiB, keeps no file larger than that, and trusts no size from `stat`: it must be a
   plain number, and agree with the size the download gave and the bytes that arrived. A command line is at most 255
@@ -433,14 +441,14 @@ Tests: `test_take_lock_puts_back_a_live_lock_it_moved_by_mistake`,
 ### Path and field validation
 
 Paths, buttons, slots, and the named fields of a line are validated in `commands.py` before a line is formatted; the
-rules are in [Everything it can send](#everything-it-can-send). `stat`, `get`, `put`, `mv`, `rm` and `mkdir` take spaces
-inside names, which the unit took whole on 1.99.26; `ls` still refuses one (the package's rule). A line over 255
-characters is refused for every row, as the unit drops it without a word (measured on 1.99.26 with `put` and `mv`). A
-refused argument never opens the port. Tests: `test_render_refuses`, `test_render_refuses_unsafe_fields`,
+rules are in [Everything it can send](#everything-it-can-send). `stat`, `get`, `put`, `mv`, `rm`, `mkdir` and `save`
+take spaces inside names, which the unit took whole on 1.99.26; `ls` still refuses one (the package's rule). A line over
+255 characters is refused for every row, as the unit drops it without a word (measured on 1.99.26 with `put` and `mv`).
+A refused argument never opens the port. Tests: `test_render_refuses`, `test_render_refuses_unsafe_fields`,
 `test_poke_refuses_data_that_carries_a_second_command`, `test_card_paths_still_refuse_spaces`,
 `test_screenshot_paths_refused`, `test_write_paths_refused`,
 `test_a_line_of_255_characters_is_rendered_and_one_of_256_is_refused`, `test_a_target_is_held_to_the_rows_path_rule`,
-`test_mv_onto_itself_is_an_invalid_argument`, `test_a_refused_argument_never_opens_the_port`.
+`test_mv_onto_itself_is_an_invalid_argument`, `test_save_names_refused`, `test_a_refused_argument_never_opens_the_port`.
 
 ### Writing settings
 
@@ -511,7 +519,7 @@ example with the device's serial number) before it is used.
 | 1.99.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads but `counters`, whose reply was recorded on 1.99.26 only, and the `snap` status line. |
-| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm` and `mkdir` were measured with a separate probe; `put`, `mv`, `rm` and `mkdir` have not been run on a unit through the package. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm`, `mkdir` and `prof save` were measured with a separate probe; `put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
@@ -531,10 +539,11 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 
 - **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`, except the speed change
   (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way for a
-  command to put a word on the wire (a program that imports the package can bring a row of its own). A command is a row, a fake reply, a line wherever the README lists the commands and an example in
-  [api.md](api.md); one that is made of several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `put`, `mv`,
-  `rm`, `mkdir`; `watch` loops over `load`) is a function of its own that sends them, and also adds its parser, its help
-  constant and its text output (see the [style guide](style-guide.md#adding-a-command)).
+  command to put a word on the wire (a program that imports the package can bring a row of its own). A command is a row,
+  a fake reply, a line wherever the README lists the commands and an example in [api.md](api.md); one that is made of
+  several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `put`, `mv`, `rm`, `mkdir`, `save`; `watch` loops over
+  `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output (see
+  the [style guide](style-guide.md#adding-a-command)).
 - **One result shape.** The command line and the Python API give the same `Result`; the command line is a printer
   over it.
 - **Windows, not whole files.** A file is read 262,144 bytes at a time, each window acknowledged, checked against the
@@ -568,7 +577,7 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is in the tree), and can be made to fail:
   silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. It takes an upload's frames, checks
   their order, size and digest, and can give up, refuse or fall silent part way; it keeps folders and answers `stat`,
-  `mv`, `rm` and `mkdir` from its card. The package runs against it through a
+  `mv`, `rm`, `mkdir` and `prof save` from its card. The package runs against it through a
   real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
   stalls are decided by what the unit does, never by how fast the machine is; no test sleeps to decide an outcome.
