@@ -27,6 +27,7 @@ KIND_TEXT = 'text'
 KIND_UPLOAD = 'upload'
 LISTING_ENTRY = 'ent '
 LISTING_TRUNCATED = 'ls truncated'
+MAX_COUNTERS = 64
 MAX_DATA_BYTES = 64
 MAX_FIELD_NUMBER = 0x4000000
 MAX_NUMBER_DIGITS = 9
@@ -62,6 +63,8 @@ _HEX_DATA = re.compile(r'(?:[0-9a-f]{2}){1,%d}' % MAX_DATA_BYTES)
 _HEX_DIGEST = re.compile(r'[0-9a-f]{64}')
 # What each field that is not a number must look like.
 _HEX_FIELDS = {DATA_FIELD: _HEX_DATA, DIGEST_FIELD: _HEX_DIGEST}
+# A reply to `status` without one of these lost bytes, or is not the unit's counters.
+_LOSS_COUNTERS = frozenset(['oerr', 'ring_drop', 'queue_drop', 'linedrop'])
 _OVERLAY_MODE = re.compile(r'Detected Mode: +(\S.*)')
 _PATH_FIELD = re.compile(r'\b(file|nm)=(.*\S)')
 _PEEK_ROW = re.compile(r'peek ([0-9a-fA-F]{5}) ((?:[0-9a-fA-F]{2})+)')
@@ -152,6 +155,27 @@ def _osd_rows(data: bytes, rows: int, width: int, stride: int) -> list[str]:
         line = ''.join(chr(cell) if cell in _PRINTABLE_CELLS else ('.' if cell else ' ') for cell in cells)
         text.append(line.rstrip())
     return text
+
+
+def parse_counters(lines: list[str]) -> Data:
+    """Every key=value pair of a `status` reply, with the loaded profile's name whole.
+
+    Args:
+        lines: Reply lines, prefixes stripped.
+
+    Returns:
+        Keys to string values, `profile` being the rest of its line, spaces and all. Only what follows `status ` on a
+        line is read, so a line without the word `status` gives nothing. An empty dict without all of oerr, ring_drop,
+        queue_drop and linedrop, or with more than MAX_COUNTERS keys.
+    """
+    data: Data = {}
+    for line in lines:
+        fields, found, profile = line.partition('status ')[2].partition('profile=')
+        data.update(_FIELD.findall(fields))
+        if found:
+            data['profile'] = profile
+    usable = _LOSS_COUNTERS <= data.keys() and len(data) <= MAX_COUNTERS
+    return data if usable else {}
 
 
 def parse_fields(lines: list[str]) -> Data:
@@ -655,6 +679,14 @@ COMMANDS = (
         'sget', 'sget -a', KIND_ACKED, "Copy the unit's live settings block to stdout (firmware 1.99.26).", parse_sget
     ),
     Command('struct', 'struct', KIND_TEXT, "The layout of the unit's settings block.", parse_fields),
+    Command(
+        'counters',
+        'status',
+        KIND_TEXT,
+        "The unit's own counters: lost bytes, uptime, loop times (reading restarts the loop_* figures). "
+        'The unit, the loaded profile, the input and the output are `status`.',
+        parse_counters,
+    ),
     Command(
         'remote',
         'remote {}',

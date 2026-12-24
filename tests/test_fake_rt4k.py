@@ -106,6 +106,7 @@ def test_every_captured_text_step_is_named_by_its_wire_line(rt4k: FakeRT4K) -> N
         'peek 0x0 32',
         'peek 0x40 8',
         'peek 0x100 64',
+        'status',
         'ls /',
         'ls /screenshots',
         'stat /screenshots/snap 0.png',

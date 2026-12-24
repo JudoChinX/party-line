@@ -121,6 +121,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('output', None): _plain,
     ('status', None): _plain,
     ('struct', None): _plain,
+    ('counters', None): _plain,
     ('osd', None): _plain,
     ('osd --cursor', None): _menu_open,
     ('osd2', None): _measured,
@@ -465,7 +466,7 @@ def test_the_readmes_commands_are_the_command_lines() -> None:
 
 
 def test_nothing_is_marked_experimental() -> None:
-    """Every command has been run on hardware, so no help text, document or table row says otherwise."""
+    """No help text, document or table row marks a command experimental."""
     helps = [command.help for command in commands.COMMANDS if not command.internal] + [
         cli.DV1_HELP,
         cli.MODE_HELP,

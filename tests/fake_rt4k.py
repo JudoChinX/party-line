@@ -46,6 +46,7 @@ _CAPTURES = {
     'text14-peek': ('peek 0x0 32', 0),
     'text15-peek': ('peek 0x40 8', 0),
     'text16-peek': ('peek 0x100 64', 0),
+    'text17-status': ('status', 0),
     'ls-root': ('ls /', 0),
     'ls-screenshots': ('ls /screenshots', 0),
     # This capture began with a `ver` reply, two lines, before the reply to `stat`.

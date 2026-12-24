@@ -55,6 +55,15 @@ _data_cases: dict[str, dict[str, Any]] = {
     'wake': {'args': ['wake'], 'types': {'woken': bool}},
     'osd': {'args': ['osd'], 'types': {'rows': list, 'cursor': type(None)}},
     'get': {'args': ['get', MENU], 'types': {'size': int, 'sha256': str}},
+    'counters': {
+        'args': ['counters'],
+        'types': dict.fromkeys(
+            ['fw', 'tag', 'model', 'ver_int', 'uptime_s', 'baud', 'input_source', 'input_ic', 'output_res', 'sd']
+            + ['xfer', 'loop_min_us', 'loop_avg_us', 'loop_max_us', 'loop_n', 'oerr', 'ring_drop', 'queue_drop']
+            + ['linedrop', 'u5oerr', 'profile'],
+            str,
+        ),
+    },
 }
 
 
@@ -937,6 +946,26 @@ _vmeas_header_cases = {
     'another_source': ['[COM] vmeas size=224 src=1 hdmi addr=0xA000571C live=1 ver=109'],
     'usage_alone': ['[COM] vmeas: usage'],
 }
+
+
+def test_counters_that_cannot_be_used_are_a_protocol_error(rt4k: FakeRT4K) -> None:
+    """A reply that lost its loss counters is `protocol`, and the message says what the unit sent."""
+    rt4k.replies['status'] = ['[COM] status oerr=0']
+    result = api.run('counters')
+    assert _code(result) == api.PROTOCOL
+    assert result.error is not None and 'status oerr=0' in result.error['message']
+    assert not result.data
+    _no_lock()
+
+
+def test_counters_are_read_at_the_transfer_speed(rt4k: FakeRT4K) -> None:
+    """The reply lost bytes at 2,000,000 baud, so `status` is sent at 1,000,000 and the speed put back."""
+    assert api.run('counters').ok
+    asked = rt4k.lines.index('status')
+    assert 'baud 1000000' in rt4k.lines[:asked]
+    assert 'baud 2000000' in rt4k.lines[asked:]
+    assert rt4k.rate == 2000000
+    _no_lock()
 
 
 @pytest.mark.parametrize('lines', _vmeas_header_cases.values(), ids=list(_vmeas_header_cases))

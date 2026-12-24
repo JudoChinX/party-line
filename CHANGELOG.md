@@ -10,6 +10,9 @@ carried since 2026-09-28.
 
 ### Added
 
+- `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded
+  profile, every value as text. Reading restarts the `loop_*` figures. It is not `rt4k status`. It was recorded on
+  firmware 1.99.26 with a separate probe and has not been run on a unit through the package.
 - For a program that imports the package: `Session.transfer()`, a `with` block at the transfer speed that may be
   nested, and `Session.upload()`, which sends a file to the card. No command uploads anything, and the
   upload has run against the fake unit only.

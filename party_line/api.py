@@ -52,6 +52,8 @@ _FAILURES = (commands.ValidationError, port.PortError, session.SessionError, OSE
 # The rows of the table that run only on the firmware they were measured on.
 _GATED = frozenset(['osd2', 'sget'])
 _STATUS = ('ver', 'profile', 'input', 'output')
+# The commands whose parser gives nothing for a reply it cannot use, and what such a reply did not give.
+_UNUSABLE = {'counters': 'loss counters', 'osd2': 'on, osk and rows'}
 
 
 @dataclass
@@ -116,11 +118,18 @@ def _answer(
         else:
             reply = link.fetch(command, str(value), offset, length)
         data = command.parse(reply.content, reply.ready)
-        if command.name == 'osd2' and not data:
-            raise session.SessionError(f'the unit gave no usable on, osk and rows for osd2: {reply.lines!r}')
+    elif command.name == 'counters':
+        # At 2,000,000 baud this reply was seen to lose bytes.
+        with link.transfer():
+            reply = link.send(command)
+        data = command.parse(reply.lines)
     else:
         reply = link.send(command, value)
         data = command.parse(reply.lines)
+    if command.name in _UNUSABLE and not data:
+        raise session.SessionError(
+            f'the unit gave no usable {_UNUSABLE[command.name]} for {command.name}: {reply.lines!r}'
+        )
     if command.echo is not None:
         data[command.echo] = value
     if command.name == 'struct':
