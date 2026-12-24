@@ -136,7 +136,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `get` | `get -a -o <offset> -l <length> -- <path>` | Reads a window of a file on the card. |
 | `sget` | `sget -a` | Reads the live settings block, whole, as an acknowledged transfer. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
 | `put` | `put <size> <sha256> <path>`, then data frames | Writes a file on the card. Only `writes.py` sends it, only with `--apply`, and over a file that is there only with `--replace`, after keeping a copy of it. |
-| `fwup` | `fwup check`; `fwup go <token>` | `check` says which firmware is staged on the card and gives a token; it changes nothing. `go` flashes it, after which the unit restarts. Only `writes.py` sends `fwup go`, only with `--apply`, and not for a staged version older than 1.99.0. |
+| `fwup` | `fwup check`; `fwup go <token>` | `check` says which firmware is staged on the card and gives a token; it changes nothing. `go` flashes it, after which the unit restarts. Only `writes.py` sends `fwup go`, only with `--apply`, only if the staged version is the one named with it, and not for one older than 1.99.0. |
 | `remote` | `remote <key>` | Presses one button of the remote. The keys are a fixed list. |
 | `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
 | `baud` | `baud <n>`; `baud ok` | Changes the line speed: `baud 1000000` and `baud 2000000` only. (500,000 is a speed the connect probe listens at, never one it asks for.) |
@@ -188,6 +188,7 @@ While running (`rt4k`, `python3 -m party_line`):
 | The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. With `--sdr`, `shot` also writes the viewing copy of an HDR capture, `<file>` with a final `.png` replaced by `-sdr.png` (or `-sdr.png` added), the same way; that name is checked before the port too. | `get -o`, `shot -o`, `sget -o`. |
 | `/media/fat/party-line/replaced/<time>/<card path>` | A copy of a file on the unit's card, made before `put`, `mv --replace` or `save --replace` replaces it or `rm` removes it, written as a download to `-o` is (to a part file, flushed, renamed); the folders are made first, one for each run, and everything is synced to disk before the write is sent. Nothing removes them. | `put`, `mv` or `save` with `--replace --apply` over a file that is there, and `rm --apply` of a file. |
 | `/tmp/party-line/watch.log` | One line per event: a time stamp, then at most 512 characters, with the control characters below a space, and DEL, replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
+| `/tmp/rt4k-serial.lock-holder` | When the process that holds the lock started. It is written over by the next claim, and never removed. | Every command that opens the port. |
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
 
@@ -222,10 +223,13 @@ block find the running watcher by it in `ps` output, which BusyBox truncates.
 Tests: `test_wrapper_and_launcher_are_the_documented_files`, `test_wrapper_ignores_the_working_directory`,
 `test_the_watcher_is_found_only_as_the_wrapper_starts_it` and `test_the_launcher_imports_only_sys_and_the_command_line`.
 
-`--uninstall` removes the blocks, the rule copy and `/media/fat/party-line/` (including the map, saying so), and stops
-the watcher. If `/media/fat/party-line/replaced/`, the folder for copies of files replaced or removed on the unit's
-card, holds anything, it is left as it is with the folder around it, the rest is removed, and the installer says so
-(`test_uninstall_keeps_the_old_copies`, `test_an_upgrade_leaves_the_old_copies`). It leaves the backup `user-startup.sh.party-line-bak`, if one was made, on the card, and the unit's tty
+`--uninstall` removes the blocks, the rule copy and the files the installer put in `/media/fat/party-line/` (including
+the map, saying so), and stops the watcher. The folder goes too if nothing else is in it. Whatever else is there stays and
+is named, such as `/media/fat/party-line/replaced/`, the folder for copies of files replaced or removed on the unit's card
+(`test_uninstall_keeps_what_it_did_not_install`, `test_uninstall_keeps_the_old_copies`,
+`test_an_upgrade_leaves_the_old_copies`). A `/media/fat/party-line/` that holds an `install.sh` is a copy of the
+repository: `--uninstall` leaves all of it, and an install is refused before anything is changed
+(`test_a_copy_of_the_repository_in_the_folder_is_never_touched`). It leaves the backup `user-startup.sh.party-line-bak`, if one was made, on the card, and the unit's tty
 keeps the name `/dev/rt4k-serial` until a reboot; everything else is as the user had it. Installing and then
 uninstalling gives back every byte of `user-startup.sh` if it existed before the install; if the installer created it,
 it is left with its shebang.
@@ -272,6 +276,8 @@ profile.)
   `test_no_write_goes_out_without_its_copy` and `test_the_old_file_is_kept_before_the_first_write` those that replace or
   remove one. `test_a_write_is_never_sent_twice` shows that a failed `put` is not tried again; the tests of silence and
   of noise named below show it for the others.
+- `test_a_staged_version_other_than_the_one_named_is_never_flashed` and `test_a_flash_without_a_version_sends_nothing`
+  show that only the version named with `--apply` is flashed.
 - `test_a_version_below_the_floor_is_never_flashed` shows that a staged version older than 1.99.0 draws no `fwup go`,
   `test_a_refused_fwup_go_is_refused_and_the_speed_comes_back` what is taken for a refusal, and
   `test_noise_from_a_restarting_unit_is_not_a_failure` and `test_ctrl_c_right_after_fwup_go_sends_nothing_more` that
@@ -325,7 +331,7 @@ its start-up profile, as it does when it is woken; which profile it is on after 
 
 **4. One process on the port.** Each command that talks to the unit takes `/tmp/rt4k-serial.lock` first and gives it
 back whatever happens (`set list` does not touch the unit; the watcher takes it for each load only). A
-holder whose process is gone from `/proc` is stale and is replaced. The command line waits up to 90 s for the lock;
+holder whose process is gone from `/proc`, or whose process id another process has since been given, is stale and is replaced. The command line waits up to 90 s for the lock;
 the watcher does not wait. There is no way to skip it from the command line or the `api` module. The lock has two known limits, in
 [the lock](#the-lock).
 - `test_take_lock_claims_the_port_and_drop_lock_frees_it`, `test_take_lock_leaves_a_live_holder_alone` and
@@ -455,8 +461,11 @@ Tests: `test_find_tty_prefers_the_renamed_node`, `test_find_tty_warns_when_only_
 ### The lock
 
 The lock is a folder that holds the owner's process id. It is built under a private name and renamed into place, so it
-never exists without its pid. A stale lock is renamed aside, checked to be the one that was judged stale (same device and inode, same pid, still
-dead, and for one with no pid, older than 5 s) and deleted; if it was not, it is put back, provided the lock path is still free (if it has been taken meanwhile, the copy
+never exists without its pid. A pid can be given to another process once its own has died, so when the process that took
+the lock started is noted beside it, in `/tmp/rt4k-serial.lock-holder`, with its pid and the lock's device and inode. A
+lock whose pid now belongs to a process that started at another time is stale. The note is not in the lock's folder,
+which a tool that shares the lock clears with a bare `rmdir`. A lock without a note of its own is judged by its pid alone. A stale lock is renamed aside, checked to be the one that was judged stale (same device and inode, same pid, still
+gone, and for one with no pid, older than 5 s) and deleted; if it was not, it is put back, provided the lock path is still free (if it has been taken meanwhile, the copy
 is left under its aside name).
 
 **Two known limits**, both stated in `port._claim` and `port._steal` (a code comment in the first, the docstring of the second).
@@ -470,7 +479,11 @@ claimant can take it in that time; the moved copy is then left under its aside n
 coexist. A crash in that span leaves a live lock stranded at its aside name. It takes a holder that died, a second
 stealer or claimant, and an interleaving within a few system calls. A directory lock shared with a bare-`mkdir` claimant
 has no atomic compare-and-swap, so the windows are narrowed, not closed.
-Tests: `test_take_lock_puts_back_a_live_lock_it_moved_by_mistake`,
+Tests: `test_a_lock_whose_pid_was_given_to_another_process_is_stale`,
+`test_a_holder_whose_start_cannot_be_read_is_left_alone`,
+`test_a_note_about_another_lock_says_nothing_about_this_one`,
+`test_the_lock_holds_only_its_pid`,
+`test_take_lock_puts_back_a_live_lock_it_moved_by_mistake`,
 `test_take_lock_does_not_rename_over_an_empty_directory_that_took_the_path`,
 `test_take_lock_keeps_a_live_lock_when_the_rename_back_fails`.
 
@@ -652,7 +665,7 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 ## File sizes
 
 Re-measured at the last commit that changed a module's size. `Lines` is `wc -l party_line/*.py`; `Statements` is the
-`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,859 in all on 3.9). Every statement is covered.
+`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,898 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
@@ -661,19 +674,19 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `answers.py` | 34 | 12 |
 | `api.py` | 531 | 234 |
 | `catalog.py` | 770 | 94 |
-| `cli.py` | 472 | 254 |
+| `cli.py` | 475 | 255 |
 | `commands.py` | 1,003 | 295 |
 | `errors.py` | 56 | 17 |
 | `firmware.py` | 175 | 54 |
-| `port.py` | 354 | 175 |
+| `port.py` | 406 | 202 |
 | `rtl1.py` | 151 | 62 |
 | `session.py` | 1,194 | 607 |
 | `settings.py` | 436 | 195 |
-| `shot.py` | 720 | 315 |
+| `shot.py` | 724 | 316 |
 | `watch.py` | 193 | 105 |
 | `wording.py` | 170 | 45 |
-| `writes.py` | 854 | 390 |
-| **Total** | **7,126** | **2,860** |
+| `writes.py` | 881 | 400 |
+| **Total** | **7,212** | **2,899** |
 
 ## Verification
 

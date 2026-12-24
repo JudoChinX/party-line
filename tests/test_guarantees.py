@@ -743,13 +743,13 @@ def test_all_python_in_the_repository_is_the_package_its_tests_or_the_launcher()
     assert [path.name for path in (root / 'mister').rglob('*.py')] == ['rt4k.py']
 
 
-@pytest.mark.parametrize('apply', [[], ['--apply']], ids=['dry', 'applied'])
+@pytest.mark.parametrize('apply', [[], ['1.98.0', '--apply']], ids=['dry', 'applied'])
 def test_a_version_below_the_floor_is_never_flashed(rt4k: FakeRT4K, apply: list[str]) -> None:
     """Guarantee 2: a unit flashed below the floor would be out of `rt4k`'s reach."""
     rt4k.faults.writes.staged = '1.98.0'
     assert cli.main(['fwup', 'go', *apply]) == cli.EXIT_CODES['refused']
     assert not [line for line in rt4k.lines if line.startswith('fwup go')]
-    result = writes.run_fwup_go(bool(apply))
+    result = writes.run_fwup_go(bool(apply), version='1.98.0')
     assert result.error == {
         'code': 'refused',
         'message': 'the staged firmware 1.98.0 is older than 1.99.0, which rt4k does not talk to, so it is not flashed',
@@ -762,6 +762,6 @@ def test_a_flash_is_waited_for_no_longer_than_its_limit(rt4k: FakeRT4K, clock: S
     """Guarantee 5: a unit that never comes back is given up on five minutes after `fwup go`."""
     rt4k.faults.writes.never_back = True
     started = clock.now[0]
-    assert cli.main(['fwup', 'go', '--apply']) == cli.EXIT_CODES['no_reply']
+    assert cli.main(['fwup', 'go', '1.99.27', '--apply']) == cli.EXIT_CODES['no_reply']
     assert writes.FLASH_WAIT_S == 300.0
     assert writes.FLASH_WAIT_S <= clock.now[0] - started < writes.FLASH_WAIT_S + 20

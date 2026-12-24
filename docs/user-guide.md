@@ -23,13 +23,14 @@ examples write `rt4k` for `sh /media/fat/party-line/rt4k`.
 sh /media/fat/Scripts/party-line.sh                  # install or update; a watcher stays as it was
 sh /media/fat/Scripts/party-line.sh --with-watcher   # also start the watcher at every boot
 sh /media/fat/Scripts/party-line.sh --no-watcher     # install or update, and take the watcher off
-sh /media/fat/Scripts/party-line.sh --uninstall      # remove it, keeping any replaced/ folder
+sh /media/fat/Scripts/party-line.sh --uninstall      # remove it, keeping any file it did not install
 ```
 
 To check the download first, compare what `sha256sum party-line.sh` prints (`Get-FileHash party-line.sh` in Windows
 PowerShell) with `party-line.sh.sha256` from the same release.
 
-From a clone, run `sh install.sh` on the MiSTer as root, with the same options.
+From a clone, run `sh install.sh` on the MiSTer as root, with the same options. Don't keep the clone at
+`/media/fat/party-line`: that is where the package goes, so the installer refuses to run over it.
 
 **What it changes.** The package goes in `/media/fat/party-line/`. Marked blocks go in
 `/media/fat/linux/user-startup.sh`: one that renames the RT4K's port before Zaparoo starts and, with the watcher, one
@@ -37,8 +38,8 @@ that starts it. That file is backed up once, to `user-startup.sh.party-line-bak`
 update.
 
 **What uninstalling leaves.** It takes the blocks out again and gives back every byte of your own `user-startup.sh`. It
-removes `/media/fat/party-line/`, your `dv1-map.ini` included, but keeps `replaced/` if it holds anything, as those may
-be the only copies of files that were on the RT4K's card. Reboot afterwards to give the port its old name back.
+removes what it installed in `/media/fat/party-line/`, your `dv1-map.ini` included, and keeps anything else that is there,
+such as `replaced/`, which may hold the only copies of files that were on the RT4K's card. Reboot afterwards to give the port its old name back.
 
 The first install and the uninstall have been tested against a copy of a card, not yet on a real MiSTer. The full list
 of what is written is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
@@ -73,7 +74,7 @@ of what is written is in [the audit](technical-audit.md#everything-it-writes-on-
 | `rm` | `rt4k rm PATH [--apply]` | Remove a file or an empty folder from the card. |
 | `mkdir` | `rt4k mkdir PATH [--apply]` | Make a folder on the card; its parent must be there. |
 | `save` | `rt4k save NAME [--replace] [--apply]` | Save all the live settings as the profile `/profile/NAME`; see [Settings](#settings). |
-| `fwup` | `rt4k fwup check`, `rt4k fwup go [--apply]` | `check` says which firmware is staged on the card. `go` flashes it; see [Flashing](#flashing). |
+| `fwup` | `rt4k fwup check`, `rt4k fwup go [VERSION] [--apply]` | `check` says which firmware is staged on the card. `go` flashes it; see [Flashing](#flashing). |
 | `load` | `rt4k load PROFILE` | Load a profile, relative to `/profile` (`DV1/MENU.rt4`). |
 | `remote` | `rt4k remote KEY` | Press one remote button (`pwr` = sleep). |
 | `wake` | `rt4k wake` | Wake the unit from sleep. It then loads its start-up profile, not the one it had before. |
@@ -161,9 +162,11 @@ or when it is plugged in with its blue reset button held. `rt4k rm /rt4kup.bin -
 **`rt4k fwup go --apply` has never been run on a unit.** Until it has, use the RT4K's own updater.
 
 ```sh
-rt4k fwup check            # which version is staged on the card, and which the RT4K runs
-rt4k fwup go --apply       # flash it; do not cut the RT4K's power
+rt4k fwup check                # which version is staged on the card, and which the RT4K runs
+rt4k fwup go 1.99.27 --apply   # flash that version; do not cut the RT4K's power
 ```
+
+Name the version that `fwup check` says is staged. If the card holds another one by then, nothing is flashed.
 
 It flashes `/rt4kup.bin` and waits up to five minutes for the RT4K to come back on that version. Ctrl-C or a closed
 session ends the waiting, not the flash, so **leave the power on**. If the RT4K doesn't answer, it may still be working. A

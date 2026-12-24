@@ -19,10 +19,22 @@ carried since 2026-09-28.
 
 ### Changed
 
+- `rt4k fwup go --apply` needs the version to flash, `rt4k fwup go 1.99.27 --apply`, and refuses if another one is staged
+  by then. `writes.run_fwup_go()` and `writes.fwup_go()` take it as `version`, and refuse to flash without it.
 - Running the installer again keeps the watcher if it was on. Before, a run without `--with-watcher` took it off; now
   `--no-watcher` does.
+- `--uninstall` removes only the files the installer put in `/media/fat/party-line/`. Before, it deleted the whole
+  folder but `replaced/`, so a copy of the repository kept there was lost.
+- The installer refuses to install when `/media/fat/party-line/` is itself a copy of the repository, and says how to
+  rename it. Before, it failed part way.
 - The README is a short introduction. It shows how to wire the USB-C power/data splitter between the supply, the RT4K and
   a SuperStation One or other MiSTer.
+
+### Fixed
+
+- A lock left by a killed `rt4k` no longer keeps the port `busy` when another process has since been given its process id.
+- `--rows` with a number of more than nine digits is `invalid_argument`. Before, one of thousands of digits ended in a
+  Python error.
 
 ## [0.6.0] - 2026-12-24
 

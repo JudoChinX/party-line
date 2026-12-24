@@ -143,6 +143,16 @@ def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: C
     return result
 
 
+def _check_named(apply: bool, version: Optional[str]) -> None:
+    """Refuse to flash without the version that is to be flashed.
+
+    Raises:
+        commands.ValidationError: If a flash is asked for and no version is named.
+    """
+    if apply and version is None:
+        raise commands.ValidationError('to flash, name the staged version, which rt4k fwup check says')
+
+
 def _content(source: str) -> bytes:
     """The bytes of the file to send, which must be a regular file of MAX_FILE bytes at most.
 
@@ -473,16 +483,20 @@ def fwup_check(link: session.Session) -> api.Result:
     return result
 
 
-def fwup_go(link: session.Session, apply: bool, told: Optional[Callable[[str], None]] = None) -> api.Result:
+def fwup_go(
+    link: session.Session, apply: bool, told: Optional[Callable[[str], None]] = None, version: Optional[str] = None
+) -> api.Result:
     """Flash the staged firmware, on an open session, and wait for the unit to come back.
 
-    A staged version older than `rt4k` talks to is refused, with or without `apply`. The session is closed once
+    A staged version older than `rt4k` talks to, or other than the one named, is refused, with or without `apply`. The
+    file on the card may have changed since the caller looked, so nothing is flashed unnamed. The session is closed once
     `fwup go` has gone, unless the unit refused it; the caller holds the port's lock until this returns.
 
     Args:
         link: The open session.
         apply: Whether to do it; without it the unit is only asked what is staged.
         told: Given one notice, that the unit is being flashed, before `fwup go` is sent.
+        version: The version that is to be flashed, exactly as `fwup_check` gives it; needed with `apply`.
 
     Returns:
         A Result whose data has `applied` (True when the unit answers on the staged version after `fwup go`, None when
@@ -493,12 +507,17 @@ def fwup_go(link: session.Session, apply: bool, told: Optional[Callable[[str], N
     said: list[str] = []
 
     def work() -> list[str]:
+        _check_named(apply, version)
         token = _staged(link, data, said)
         if not firmware.supports_reads(data['staged']):
             raise session.RefusedError(
                 f'the staged firmware {data["staged"]} is older than 1.99.0, which rt4k does not talk to, so it is '
                 'not flashed',
                 [],
+            )
+        if version not in (None, data['staged']):
+            raise session.RefusedError(
+                f'the staged firmware is {data["staged"]}, not {version}, so it is not flashed', []
             )
         if apply:
             if told is not None:
@@ -690,7 +709,10 @@ def run_fwup_check(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
 
 
 def run_fwup_go(
-    apply: bool, told: Optional[Callable[[str], None]] = None, wait_s: float = api.LOCK_WAIT_S
+    apply: bool,
+    told: Optional[Callable[[str], None]] = None,
+    wait_s: float = api.LOCK_WAIT_S,
+    version: Optional[str] = None,
 ) -> api.Result:
     """Flash the staged firmware: take the lock, find the unit, and do as `fwup_go` does, the lock held throughout.
 
@@ -698,11 +720,16 @@ def run_fwup_go(
         apply: Whether to do it.
         told: Given one notice before `fwup go` is sent.
         wait_s: How long to wait for another tool to finish with the port.
+        version: The version that is to be flashed; needed with `apply`.
 
     Returns:
-        The Result of `fwup_go`.
+        The Result of `fwup_go`; a flash without a version is `invalid_argument` and nothing is sent.
     """
-    return api.with_session('fwup go', wait_s, lambda link: fwup_go(link, apply, told))
+    try:
+        _check_named(apply, version)
+    except commands.ValidationError as error:
+        return api.failure('fwup go', error)
+    return api.with_session('fwup go', wait_s, lambda link: fwup_go(link, apply, told, version))
 
 
 def run_mkdir(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:

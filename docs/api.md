@@ -136,11 +136,13 @@ firmware 1.99.26. With nothing staged it is `refused`, with the unit's words (`f
 staged version older than 1.99.0 is reported like any other. The unit's line also carries a token, which `data` and the
 text output leave out; `raw` is the line as it came, so it is there.
 
-`fwup go` flashes it. Without `--apply` it asks the same and stops. With `--apply`, in one run that holds the port's
+`fwup go VERSION` flashes it. Without `--apply` it asks the same and stops, and `VERSION` may be left out. `--apply`
+needs it, exactly as `fwup check` gives it (`invalid_argument` without it, and nothing is sent), because the file on the
+card may have changed since you looked. With `--apply`, in one run that holds the port's
 lock throughout:
 
-1. It sends `fwup check`. A staged version older than 1.99.0 is `refused`, with or without `--apply`, and nothing more
-   is sent.
+1. It sends `fwup check`. A staged version older than 1.99.0, or other than the `VERSION` named, is `refused`, with or
+   without `--apply`, and nothing more is sent.
 2. The text form says on stderr `rt4k: flashing <running> to <staged>: do not cut the unit's power`.
 3. It sends `fwup go <token>` at 1,000,000 baud and waits up to 29 s for the first line. A reply of exactly one
    `Bad Command...` line is `refused` (the message leaves out the echoed line, which holds the token; it is in `raw`).
@@ -220,7 +222,7 @@ would be removed` or `<PATH> would be made`, then `Nothing was changed. Add --ap
 says `, replacing the file there` as `put` does. `save` prints `the live settings are saved as <PATH>` and the same line
 for a kept copy, or in a dry run `the live settings would be saved as <PATH>` (with `, replacing the file there` when it
 would be) and `Nothing was changed. Add --apply to do it.`. `fwup check` prints `running <version>, staged <version>`,
-with ` (the same version)` when the two are equal; a dry `fwup go` adds `Nothing was changed. Add --apply to do it.`,
+with ` (the same version)` when the two are equal; a dry `fwup go` adds `Nothing was changed. To flash it: rt4k fwup go <staged> --apply`,
 and an applied one prints `the unit came back on <version>` or, when the staged version was the one it ran, `the unit
 answers on <version>, which is the one it ran before, so this does not show that a flash took place`. An error is one
 line on stderr, `rt4k: <code>: <message>`, and for `verify_failed` the lines the unit said follow (not for `fwup go`,
@@ -424,10 +426,10 @@ $ rt4k --json fwup check
 {"schema": 1, "command": "fwup check", "ok": true, "data": {"running": "1.99.21", "staged": "1.99.27"}, "raw": ["fwup ok version=1.99.27 token=1a2b3c4d"], "error": null}
 ```
 
-`fwup go --apply`, after which the unit was found on the staged version:
+`fwup go VERSION --apply`, after which the unit was found on the staged version:
 
 ```
-$ rt4k --json fwup go --apply
+$ rt4k --json fwup go 1.99.27 --apply
 {"schema": 1, "command": "fwup go", "ok": true, "data": {"applied": true, "running": "1.99.21", "staged": "1.99.27", "firmware": "1.99.27"}, "raw": ["fwup ok version=1.99.27 token=1a2b3c4d"], "error": null}
 ```
 
@@ -557,8 +559,8 @@ each return a `Result`, take the port lock, find the unit, do their work and giv
 | `writes.save(link, name, replace, apply)` | The same on an open session. |
 | `writes.run_fwup_check(wait_s=90.0)` | `fwup check`. |
 | `writes.fwup_check(link)` | The same on an open session. |
-| `writes.run_fwup_go(apply, told=None, wait_s=90.0)` | `fwup go`: `told`, if given, is called with the one notice before `fwup go` is sent; the module prints nothing. |
-| `writes.fwup_go(link, apply, told=None)` | The same on an open session, which it closes once `fwup go` has gone, unless the unit refused it; the caller holds the lock until it returns. |
+| `writes.run_fwup_go(apply, told=None, wait_s=90.0, version=None)` | `fwup go`: `version` is the staged version to flash, needed with `apply`; `told`, if given, is called with the one notice before `fwup go` is sent; the module prints nothing. |
+| `writes.fwup_go(link, apply, told=None, version=None)` | The same on an open session, which it closes once `fwup go` has gone, unless the unit refused it; the caller holds the lock until it returns. |
 | `api.save(path, content)` | Write a file so that a failure leaves the old one as it was. Returns `None`, takes no lock, and raises `OSError` if the path cannot be written. |
 
 `wait_s` is how long to wait for another tool to leave the port. The watcher passes 0.

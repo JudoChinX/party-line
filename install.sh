@@ -6,7 +6,7 @@
 #   sh install.sh                  install or update; a watcher stays as it was
 #   sh install.sh --with-watcher   also start the watcher at every boot
 #   sh install.sh --no-watcher     install or update, and take the watcher off
-#   sh install.sh --uninstall      remove it, keeping the replaced/ folder
+#   sh install.sh --uninstall      remove it, keeping any file it did not install
 #
 # Everything lands in /media/fat/party-line/, except the backup of user-startup.sh and, live,
 # the udev rule in /run/udev/rules.d/. user-startup.sh in /media/fat/linux/ gets marked blocks: the
@@ -15,9 +15,10 @@
 # blocks rather than adding more, and blocks an earlier version wrote under the
 # project's old name are replaced too. user-startup.sh is backed up once, to
 # user-startup.sh.party-line-bak, and --uninstall does not restore it.
-# /media/fat/party-line/replaced/ is for copies of files replaced or removed on
-# the RT4K's card: if it holds anything, --uninstall leaves it and removes the
-# rest of the folder.
+# --uninstall removes from /media/fat/party-line/ only what the installer put
+# there. Anything else stays, such as replaced/, which holds copies of files
+# replaced or removed on the RT4K's card. That folder cannot be the copy of the
+# repository this is run from: such a copy is refused, and never deleted.
 #
 # PARTY_LINE_FAT=<dir> replaces /media/fat everywhere and skips the live steps
 # (reloading udev, starting and stopping the watcher), for trying it out.
@@ -202,22 +203,38 @@ replace_startup() {
     sync
 }
 
-# Remove the installed folder, all but replaced/ if that holds anything: it may
-# be the only copy of what was on the RT4K's card. A listing that fails counts
-# as holding something.
+# True if the folder installed to is itself a copy of the repository: nothing
+# this installer puts there is called install.sh.
+is_a_copy() {
+    [ -e "$DEST/install.sh" ]
+}
+
+# Remove the files this installer puts in the folder, and the folder if nothing
+# else is in it. Whatever else is there is not ours to delete: replaced/ may
+# hold the only copy of what was on the RT4K's card, and a copy of the
+# repository is left whole.
 remove_folder() {
-    if [ -d "$DEST/replaced" ] && [ -n "$(ls -A "$DEST/replaced" 2>&1)" ]; then
-        for entry in "$DEST"/* "$DEST"/.[!.]* "$DEST"/..?*; do
-            # The MiSTer's card does not tell case apart, so the folder may be spelled in any.
-            case "${entry##*/}" in
-            [Rr][Ee][Pp][Ll][Aa][Cc][Ee][Dd]) ;;
-            *) rm -rf "$entry" ;;
-            esac
-        done
-        echo "kept $DEST/replaced: it holds files that were replaced or removed on the RT4K's card"
-    else
-        rm -rf "$DEST"
+    if is_a_copy; then
+        echo "kept $DEST: it is a copy of the repository, not only what was installed"
+        return
     fi
+    if [ -f "$DEST/dv1-map.ini" ]; then
+        echo "removing $DEST/dv1-map.ini"
+    fi
+    rm -f "$DEST/rt4k" "$DEST/rt4k.py" "$DEST/rt4k-serial.rules" "$DEST/dv1-map.ini" "$DEST"/party_line/*.py
+    rm -rf "$DEST/party_line/__pycache__"
+    # rmdir removes only an empty folder.
+    for folder in "$DEST/party_line" "$DEST/replaced" "$DEST"; do
+        rmdir "$folder" 2>/dev/null || true
+    done
+    if [ -d "$DEST/replaced" ]; then
+        echo "kept $DEST/replaced: it holds files that were replaced or removed on the RT4K's card"
+    fi
+    for entry in "$DEST"/* "$DEST"/.[!.]* "$DEST"/..?*; do
+        if [ -e "$entry" ] && [ "$entry" != "$DEST/replaced" ]; then
+            echo "kept $entry: the installer did not put it there"
+        fi
+    done
 }
 
 uninstall() {
@@ -229,9 +246,6 @@ uninstall() {
         stop_watcher
         [ "$V1_WATCHER" -eq 0 ] || stop_v1_watcher
         rm -f /run/udev/rules.d/99-rt4k-serial.rules
-    fi
-    if [ -f "$DEST/dv1-map.ini" ]; then
-        echo "removing $DEST/dv1-map.ini"
     fi
     remove_folder
     echo "party-line removed from $FAT."
@@ -358,6 +372,8 @@ fi
 [ -d "$FAT" ] || fail "$FAT not found -- is this a MiSTer?"
 { [ -d "$HERE/party_line" ] && [ -f "$HERE/mister/rt4k" ] && [ -f "$HERE/mister/rt4k.py" ]; } || fail "run this from a copy of the party-line repository"
 [ "$LIVE" -eq 0 ] || command -v python3 >/dev/null 2>&1 || fail "python3 not found"
+
+! is_a_copy || fail "$DEST is a copy of the repository, and the package is installed to that folder. Rename the copy and run it from there: mv $DEST $DEST-src && sh $DEST-src/install.sh"
 
 mkdir -p "$FAT/linux"
 build_startup
