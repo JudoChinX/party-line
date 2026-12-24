@@ -19,6 +19,8 @@ carried since 2026-09-28.
 
 ### Changed
 
+- `sh install.sh --uninstall` keeps `/media/fat/party-line/replaced/`, the folder for copies of files replaced or
+  removed on the unit's card, when it holds anything, removes the rest and says so.
 - The oldest firmware the package talks to is now 1.99.0. Firmware 1.75.0 to 1.98.x, which 0.5.0 and earlier accepted,
   is no longer talked to: a unit that answers `ver` with it is `unsupported`, and nothing more is sent.
 
