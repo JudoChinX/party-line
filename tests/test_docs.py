@@ -160,7 +160,7 @@ SETUPS: dict[tuple[str, Optional[str]], Setup] = {
     ('mkdir /profile/DV1/mine --apply', None): _new_file,
     ('save DV1/SNES.rt4 --replace --apply', None): _old_file,
     ('fwup check', None): _plain,
-    ('fwup go --apply', None): _plain,
+    ('fwup go 1.99.27 --apply', None): _plain,
     ('output', 'busy'): _held,
     ('stat /a/../b', 'invalid_argument'): _plain,
     ('ver', 'io'): _fault('eio'),

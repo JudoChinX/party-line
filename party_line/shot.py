@@ -572,10 +572,14 @@ def parse_rows(text: str) -> tuple[int, int]:
         The two numbers.
 
     Raises:
-        commands.ValidationError: If it is not two plain decimal numbers around a colon.
+        commands.ValidationError: If it is not two plain decimal numbers, of at most MAX_NUMBER_DIGITS digits each,
+            around a colon.
     """
     first, colon, last = text.partition(':')
-    if not (colon and first.isascii() and first.isdecimal() and last.isascii() and last.isdecimal()):
+    plain = all(
+        part.isascii() and part.isdecimal() and len(part) <= commands.MAX_NUMBER_DIGITS for part in (first, last)
+    )
+    if not (colon and plain):
         raise commands.ValidationError(f'rows are FIRST:LAST, two numbers around a colon: {text!r}')
     return int(first), int(last)
 

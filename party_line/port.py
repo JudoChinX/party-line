@@ -49,11 +49,20 @@ def _aside(kind: str) -> str:
     return f'{LOCK}.{os.getpid()}.{time.monotonic_ns()}.{kind}'
 
 
+def _beside() -> str:
+    """The file beside the lock that says when its holder started.
+
+    It is not in the lock's directory: a tool that shares the lock clears a stale one with a bare rmdir, which a file it
+    does not know would block for good. It names the claim it is about, so one left behind says nothing about the next.
+    """
+    return f'{LOCK}-holder'
+
+
 def _claim(stage: str) -> bool:
     """One attempt to rename the staged lock into place, stealing a stale lock first."""
     observed = _read_pid(LOCK)
     identity = _identity(LOCK)
-    if os.path.lexists(LOCK) and _is_stale(observed):
+    if os.path.lexists(LOCK) and _is_stale(observed, identity):
         _steal(observed, identity)
     claimed = False
     # rename(2) replaces an empty target directory without complaint, so the target must be looked at first.
@@ -81,24 +90,44 @@ def _is_alive(pid: int) -> bool:
     return os.path.isdir(os.path.join(PROC, str(pid)))
 
 
+def _is_holding(pid: int, identity: Optional[tuple[int, int]]) -> bool:
+    """Whether the process that made the lock is still there: its pid exists and was not given to a later process.
+
+    The second is known only for a lock this package made, from the note `_note_start` left; any other lock, or a note
+    or start time that cannot be read, is judged by the pid alone.
+    """
+    try:
+        noted, _, made = _read(_beside()).partition(' ')
+    except (OSError, ValueError):
+        noted = made = ''
+    now = _started(pid)
+    reused = now is not None and identity is not None and made == _lock_name(pid, identity) and noted != now
+    return _is_alive(pid) and not reused
+
+
 def _is_judged(aside: str, moved: Optional[int], observed: Optional[int], identity: Optional[tuple[int, int]]) -> bool:
-    """Whether the moved-aside lock is the one that was judged stale: same directory, same pid, still dead.
+    """Whether the moved-aside lock is the one that was judged stale: same directory, same pid, still gone.
 
     A copy with no pid must also be older than LOCK_EMPTY_GRACE_S, as a lock judged stale for being empty was.
     """
     same = _identity(aside) == identity and moved == observed
-    dead = moved is None and _age(aside) > LOCK_EMPTY_GRACE_S or moved is not None and not _is_alive(moved)
+    dead = moved is None and _age(aside) > LOCK_EMPTY_GRACE_S or moved is not None and not _is_holding(moved, identity)
     return same and dead
 
 
-def _is_stale(pid: Optional[int]) -> bool:
+def _is_stale(pid: Optional[int], identity: Optional[tuple[int, int]]) -> bool:
     """Whether the lock's holder, whose pid was read from it, is gone.
 
-    That is: the pid is not in /proc, or there is no pid and the directory has had time to get one.
+    That is: the pid is not in /proc or is known to be another process's now, or there is no pid and the directory has had time to get one.
     """
     if pid is None:
         return _age(LOCK) > LOCK_EMPTY_GRACE_S
-    return not _is_alive(pid)
+    return not _is_holding(pid, identity)
+
+
+def _lock_name(pid: int, identity: tuple[int, int]) -> str:
+    """One claim of the lock, as the note beside it names it: the holder's pid and which directory the lock is."""
+    return f'{pid} {identity[0]} {identity[1]}'
 
 
 def _node_for(name: str, major: int, minor: int) -> tuple[Optional[str], Optional[str]]:
@@ -125,6 +154,18 @@ def _node_is(path: str, major: int, minor: int) -> bool:
     except OSError:
         return False
     return stat.S_ISCHR(info.st_mode) and os.major(info.st_rdev) == major and os.minor(info.st_rdev) == minor
+
+
+def _note_start() -> None:
+    """Note beside the lock this process just took when the process started; without it the pid alone is judged."""
+    started = _started(os.getpid())
+    identity = _identity(LOCK)
+    if started is not None and identity is not None:
+        try:
+            with open(_beside(), 'w', encoding='ascii') as handle:
+                handle.write(f'{started} {_lock_name(os.getpid(), identity)}')
+        except OSError:
+            pass
 
 
 def _read(path: str) -> str:
@@ -171,12 +212,21 @@ def _stage() -> str:
     return stage
 
 
+def _started(pid: int) -> Optional[str]:
+    """When a process started, in clock ticks since boot, or None if that cannot be read."""
+    try:
+        # The name, in parentheses, may hold spaces and parentheses; the start time is the 20th field after it.
+        return _read(os.path.join(PROC, str(pid), 'stat')).rpartition(')')[2].split()[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
 def _steal(observed: Optional[int], identity: Optional[tuple[int, int]]) -> None:
     """Move a stale lock aside and delete the copy, unless the copy is not the lock that was judged stale.
 
     Another tool may have stolen the same stale lock and claimed the port between the caller's check and
     this rename, in which case a live lock is what moved. The copy is the one judged stale only if it has
-    the same device and inode (a rename keeps them) and still holds the observed pid, which is not alive.
+    the same device and inode (a rename keeps them) and still holds the observed pid, whose process is gone.
     If it is not, it is renamed back, unless the lock path has been taken meanwhile, even by an empty
     directory that rename(2) would silently replace: then the copy is left under its aside name, never
     deleted. A lock already gone is the same result. A copy with no pid is also the one judged stale only
@@ -265,7 +315,7 @@ def lock_holder() -> Optional[int]:
         yet (held, owner unknown: take_lock still treats it as held for LOCK_EMPTY_GRACE_S).
     """
     pid = _read_pid(LOCK)
-    return pid if pid is not None and _is_alive(pid) else None
+    return pid if pid is not None and _is_holding(pid, _identity(LOCK)) else None
 
 
 def open_tty(path: str) -> int:
@@ -319,7 +369,7 @@ def take_lock(
 
     The lock is a directory holding the owner's pid. It is built under a private name and renamed into
     place, so a lock never exists without its pid. A holder whose pid is not in /proc is stale and is
-    replaced. A directory with no readable pid is another tool part-way through claiming it, and counts
+    replaced, and so is one of this package whose pid has since been given to another process. A directory with no readable pid is another tool part-way through claiming it, and counts
     as held for LOCK_EMPTY_GRACE_S. Anything at the lock path that cannot be examined (a dangling symlink,
     say) is never judged old, so it is held until someone removes it by hand.
 
@@ -349,6 +399,8 @@ def take_lock(
             claimed = _claim(stage)
             remaining = deadline - _now()
     finally:
-        if not claimed:
+        if claimed:
+            _note_start()
+        else:
             _remove(stage)
     return claimed

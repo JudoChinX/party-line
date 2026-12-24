@@ -34,7 +34,7 @@ EXIT_CODES = {
 }
 FWUP_HELP = (
     "The firmware staged on the unit's card. `fwup check` says which version it is and which the unit runs, and changes "
-    'nothing. `fwup go` flashes it; without --apply it only says what is staged.'
+    'nothing. `fwup go VERSION --apply` flashes it, if that is the staged version; without --apply it only says what is staged.'
 )
 MKDIR_HELP = "Make a folder on the unit's card. Without --apply it only says what would be done."
 MODE_HELP = (
@@ -91,7 +91,7 @@ def _fwup(args: argparse.Namespace) -> api.Result:
         result = writes.run_fwup_check(api.LOCK_WAIT_S)
     else:
         told = None if args.json else lambda notice: print(f'{PROG}: {notice}', file=sys.stderr)
-        result = writes.run_fwup_go(args.apply, told, api.LOCK_WAIT_S)
+        result = writes.run_fwup_go(args.apply, told, api.LOCK_WAIT_S, args.version)
     return result
 
 
@@ -159,6 +159,9 @@ def _add_writes(subparsers: Any) -> None:
     words = fwup.add_subparsers(dest='action', metavar='ACTION', required=True)
     words.add_parser('check', help='say which firmware is staged and which the unit runs')
     go = words.add_parser('go', help='flash the staged firmware and wait for the unit to come back')
+    go.add_argument(
+        'version', metavar='VERSION', nargs='?', help='the staged version, as fwup check gives it; needed with --apply'
+    )
     go.add_argument('--apply', action='store_true', help='do it; without this, only say what is staged')
 
 
@@ -215,7 +218,7 @@ def _fwup_lines(result: api.Result) -> list[str]:
     elif data.get('applied'):
         lines = [f'the unit came back on {data["firmware"]}']
     elif result.command == 'fwup go':
-        lines.append('Nothing was changed. Add --apply to do it.')
+        lines.append(f'Nothing was changed. To flash it: {PROG} fwup go {data["staged"]} --apply')
     return lines
 
 
