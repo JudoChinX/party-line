@@ -21,7 +21,6 @@ undocumented upstream (see [protocol.md](protocol.md)).
 - [Design decisions](#design-decisions)
 - [Testing strategy](#testing-strategy)
 - [Dependencies](#dependencies)
-- [File sizes](#file-sizes)
 - [Verification](#verification)
 
 ## Why it exists
@@ -671,32 +670,6 @@ __future__ argparse base64 binascii configparser dataclasses hashlib json os re 
 The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-cov) are pinned by hash in
 `requirements-dev.txt` and `requirements-test.txt`.
 
-## File sizes
-
-Re-measured at the last commit that changed a module's size. `Lines` is `wc -l party_line/*.py`; `Statements` is the
-`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,898 in all on 3.9). Every statement is covered.
-
-| Module | Lines | Statements |
-|---|---|---|
-| `__init__.py` | 3 | 1 |
-| `__main__.py` | 10 | 5 |
-| `answers.py` | 34 | 12 |
-| `api.py` | 531 | 234 |
-| `catalog.py` | 770 | 94 |
-| `cli.py` | 475 | 255 |
-| `commands.py` | 1,003 | 295 |
-| `errors.py` | 56 | 17 |
-| `firmware.py` | 175 | 54 |
-| `port.py` | 406 | 202 |
-| `rtl1.py` | 151 | 62 |
-| `session.py` | 1,194 | 607 |
-| `settings.py` | 436 | 195 |
-| `shot.py` | 724 | 316 |
-| `watch.py` | 193 | 105 |
-| `wording.py` | 170 | 45 |
-| `writes.py` | 881 | 400 |
-| **Total** | **7,212** | **2,899** |
-
 ## Verification
 
 From a clone, with the two virtual environments of [CONTRIBUTING.md](../CONTRIBUTING.md#set-up):
@@ -709,6 +682,4 @@ grep -nE "socket|subprocess|urllib|http|eval|exec" party_line/*.py   # prints no
 grep -n "os\.write" party_line/*.py                     # the one place bytes go to the tty: session.py
 grep -hE "^(import|from) " party_line/*.py | sort -u    # the imports, to compare with the list above
 python3 -c "from party_line import commands; print(sorted(commands.wire_words()))"
-wc -l party_line/*.py                                    # the file sizes
-.venv/bin/pytest --cov-report=term                      # the statements
 ```
