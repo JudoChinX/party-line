@@ -37,8 +37,8 @@ trust what comes back, and does not fight other tools for the port.
 - It opens no network connection and starts no process. There is no `socket`, `subprocess`, `urllib` or `http` in
   the package, and no `eval`, `exec`, `compile` or `__import__` (guarantee 1).
 - It reads no environment variable. Paths and clocks that tests change are module constants.
-- It does not flash firmware: no command sends `fwup`, `i2cr`, `i2crb`, `i2cw` or `fpga`, or any word not in the
-  table below. (A `put` or a `mv` to `/rt4kup.bin` does put an updater on the card, which the unit installs when told to
+- It does not flash firmware: the one `fwup` line it sends is `fwup check`, which changes nothing, and no command sends
+  `i2cr`, `i2crb`, `i2cw` or `fpga`, or any word not in the table below. (A `put` or a `mv` to `/rt4kup.bin` does put an updater on the card, which the unit installs when told to
   check the card or when it restarts with the reset button.)
 - File content, renames, deletes, folder creation and profile saves are sent only by `put`, `mv`, `rm`, `mkdir` and
   `save`, only with `--apply`. By themselves, only `snap` (the unit saves a capture), `shot --rm` (the capture the same
@@ -89,7 +89,7 @@ api      <- commands, firmware, port, session
 settings <- api, catalog, commands, firmware, port, session
 shot     <- api, commands, firmware, port, session
 watch    <- api, commands
-writes   <- api, commands, port, session
+writes   <- api, commands, port, session, wording
 cli      <- api, commands, settings, shot, watch, writes
 __main__ <- cli
 ```
@@ -100,7 +100,7 @@ to talk.
 | Module | What it is |
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
-| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set` and `watch`, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
+| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `watch`, `fwup` and the card commands, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
 | `firmware` | Version parsing, the minimum versions (reads 1.99.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `wording` | What a line from the unit says: its prefix and trailing spaces taken off, whether it ends a reply, answers a transfer command, confirms a speed or echoes a late abort, gives the unit's word on an upload, or refuses a `put` line or a write of one line. Pure. |
@@ -111,13 +111,13 @@ to talk.
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
-| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions on an open session and with a session of their own. |
+| `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions on an open session and with a session of their own; also `fwup check`, which only reads. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
 
 ## Everything it can send
 
-The first word of every line a command sends is one of these 24, which is `commands.wire_words()`: the first
+The first word of every line a command sends is one of these 25, which is `commands.wire_words()`: the first
 word of each row of the table in `commands.py`, plus the word the session sends for itself (`baud`).
 
 | First word | What is sent | What it does to the unit |
@@ -133,6 +133,7 @@ word of each row of the table in `commands.py`, plus the word the session sends 
 | `get` | `get -a -o <offset> -l <length> -- <path>` | Reads a window of a file on the card. |
 | `sget` | `sget -a` | Reads the live settings block, whole, as an acknowledged transfer. Offered only on firmware 1.99.26; any other firmware is `unsupported` and nothing is sent after the probe. |
 | `put` | `put <size> <sha256> <path>`, then data frames | Writes a file on the card. Only `writes.py` sends it, only with `--apply`, and only over a file that is there with `--replace`, after keeping a copy of it. |
+| `fwup` | `fwup check` | Says which firmware is staged on the card and gives a token. It changes nothing. |
 | `remote` | `remote <key>` | Presses one button of the remote. The keys are a fixed list. |
 | `pwr` | `pwr on` | Wakes the unit. `rt4k wake` alone sends it to a unit that has answered nothing to `ver`, once, at 2,000,000 baud, after a bare line ending. |
 | `baud` | `baud <n>`; `baud ok` | Changes the line speed: `baud 1000000` and `baud 2000000` only. (500,000 is a speed the connect probe listens at, never one it asks for.) |
@@ -242,7 +243,8 @@ the capture it just took. The first word of every line a command sends is in the
 command writes are data frames (from `put`), acknowledgements and aborts. `snap` is named in `commands.py` and `shot.py`
 and nowhere else, and the screenshot delete's row `rm` is taken from the table by `shot.py` alone; the rows `put`, `mv`,
 `rm`, `mkdir` and `save` send are named in `commands.py` and, as arguments of the gate `writes._send()`, in `writes.py`,
-and only `writes.py` calls `Session.upload()`. (`remote` presses buttons as the physical remote does, so a sequence of
+and only `writes.py` calls `Session.upload()`. The row of `fwup check` goes through the same gate, which lets it pass
+without `apply` as it only reads (`commands.UNGATED`). (`remote` presses buttons as the physical remote does, so a sequence of
 presses can do whatever the unit's menu can, including saving a profile.)
 - `test_wire_words_are_the_audited_set` pins the set of words.
 - `test_the_write_rows_go_through_the_gate` scans the modules for the write rows and for `.upload(`,
@@ -386,6 +388,9 @@ rows, a number 9 digits, 16,384 ranges. The reads added since add these:
   `test_rm_of_a_file_over_the_limit_is_refused`, `test_save_onto_a_file_over_the_limit_is_refused`,
   `test_rm_of_a_file_without_a_usable_size_sends_nothing` and
   `test_a_mv_line_over_255_characters_is_refused_before_the_port`.
+- **`fwup check`** waits 29 s for the unit's first line, under the 30 s a reply may take, and takes a version and a
+  token of 1 to 16 hex digits from it or is a `protocol` failure. `test_a_silent_fwup_check_is_no_reply` and
+  `test_a_fwup_line_that_cannot_be_used_is_a_protocol_error`.
 - **`put`** sends a file of at most 64 MiB, keeps no file larger than that, and trusts no size from `stat`: it must be a
   plain number, and agree with the size the download gave and the bytes that arrived. A command line is at most 255
   characters. `test_a_size_that_does_not_agree_writes_nothing`, `test_a_file_on_the_card_over_the_limit_is_not_fetched`
@@ -519,7 +524,7 @@ example with the device's serial number) before it is used.
 | 1.99.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads but `counters`, whose reply was recorded on 1.99.26 only, and the `snap` status line. |
-| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm`, `mkdir` and `prof save` were measured with a separate probe; `put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe, and so was the reply to `status`; `counters` has not been run on a unit through the package. The upload of `put` and the replies to `mv`, `rm`, `mkdir` and `prof save` were measured with a separate probe; `put`, `mv`, `rm`, `mkdir` and `save` have not been run on a unit through the package. The replies to `fwup check` were measured with a separate probe too; it has not been run through the package. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and

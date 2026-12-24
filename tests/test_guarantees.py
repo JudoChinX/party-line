@@ -44,6 +44,7 @@ WIRE_WORDS = {
     'put',
     'mv',
     'mkdir',
+    'fwup',
 }
 
 
@@ -173,6 +174,7 @@ _driven = {
     'rm': ['/y.bin', '--apply'],
     'mkdir': ['/d', '--apply'],
     'save': ['saved.rt4', '--apply'],
+    'fwup': ['check'],
     'set': ['get', 'bezel.style'],
     'watch': ['--once'],
 }
@@ -393,7 +395,7 @@ def test_only_the_shot_module_sends_the_screenshot_delete() -> None:
     assert named == {'shot.py'}
 
 
-WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir', 'prof-save'])
+WRITE_ROWS = frozenset(['card-put', 'card-mv', 'card-mv-force', 'card-rm', 'card-mkdir', 'prof-save', 'fwup-check'])
 GATE_MODULE = 'writes.py'
 ROW_MODULES = frozenset(['commands.py', GATE_MODULE])
 

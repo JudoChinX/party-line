@@ -161,6 +161,7 @@ class Writes:
             not as it would be: a line that arrives damaged, or an ending a test wants to see.
         unplug: When true the unit is unplugged at the first data frame. `Faults.eio` would do it at the reply to
             `baud`, before there is an upload.
+        staged: The version `fwup check` says is staged.
     """
 
     silent_after_ready: bool = False
@@ -169,6 +170,7 @@ class Writes:
     no_done: bool = False
     done_says: Optional[str] = None
     unplug: bool = False
+    staged: str = '1.99.27'
 
 
 @dataclass
@@ -240,6 +242,7 @@ class _Link:
     polls: int = 0
     snaps: int = 0
     put: Optional[_Put] = None
+    token: str = ''
 
 
 @dataclass
@@ -507,6 +510,14 @@ class FakeRT4K:
                     self._answer(line)
         return progress
 
+    def _fwup(self, line: str) -> list[str]:
+        """What the unit says to `fwup check`, in its words on 1.99.26; nothing for any other line."""
+        lines: list[str] = []
+        if line == 'fwup check':
+            self._link.token = os.urandom(4).hex()
+            lines = [f'{PREFIX}fwup ok version={self.faults.writes.staged} token={self._link.token}']
+        return lines
+
     def _has_parent(self, path: str) -> bool:
         """Whether the folder a name would be in is there; the root always is."""
         folder = path.rsplit('/', 1)[0]
@@ -623,7 +634,11 @@ class FakeRT4K:
             lines = (
                 self.replies[line]
                 if line in self.replies
-                else self._stat(line) or self._change(line) or self._block(line) or [f'{PREFIX}Bad Command: {line}']
+                else self._stat(line)
+                or self._change(line)
+                or self._block(line)
+                or self._fwup(line)
+                or [f'{PREFIX}Bad Command: {line}']
             )
         return ('\n'.join(lines) + '\n').encode('latin-1')
 

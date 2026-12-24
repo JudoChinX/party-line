@@ -31,6 +31,10 @@ EXIT_CODES = {
     api.UNSUPPORTED: 2,
     api.VERIFY: 1,
 }
+FWUP_HELP = (
+    "The firmware staged on the unit's card. `fwup check` says which version it is and which the unit runs; it changes "
+    'nothing.'
+)
 MKDIR_HELP = "Make a folder on the unit's card. Without --apply it only says what would be done."
 MODE_HELP = (
     'The input mode the unit measures, and the mode text it shows on screen when a menu page or the first page of the '
@@ -78,8 +82,9 @@ _SAID = {
     'save': ('the live settings are saved as {path}', 'the live settings would be saved as {path}'),
 }
 _UNSAFE = {code: '?' for code in (*range(0x20), *range(0x7F, 0xA0))}
-# The commands that change the card: each is `writes.run_<name>`, with the arguments `_add_writes` gives it.
+# The commands of `writes`, those that change the card and `fwup`, with the arguments `_add_writes` gives each.
 _WRITES: dict[str, Callable[[argparse.Namespace], api.Result]] = {
+    'fwup': lambda args: writes.run_fwup_check(api.LOCK_WAIT_S),
     'mkdir': lambda args: writes.run_mkdir(args.path, args.apply, api.LOCK_WAIT_S),
     'mv': lambda args: writes.run_mv(args.source, args.target, args.replace, args.apply, api.LOCK_WAIT_S),
     'put': lambda args: writes.run_put(args.file, args.path, args.replace, args.apply, api.LOCK_WAIT_S),
@@ -137,6 +142,9 @@ def _add_writes(subparsers: Any) -> None:
     save.add_argument('--replace', action='store_true', help='save over a profile that is there, keeping a copy of it')
     for parser in (put, mv, rm, mkdir, save):
         parser.add_argument('--apply', action='store_true', help='do it; without this, only say what would be done')
+    fwup = subparsers.add_parser('fwup', help=FWUP_HELP, description=FWUP_HELP)
+    words = fwup.add_subparsers(dest='action', metavar='ACTION', required=True)
+    words.add_parser('check', help='say which firmware is staged and which the unit runs')
 
 
 def _cursor_lines(data: dict[str, Any]) -> list[str]:
@@ -179,10 +187,18 @@ def _finish(args: argparse.Namespace) -> int:
     return 0 if result.error is None else EXIT_CODES[result.error['code']]
 
 
+def _fwup_lines(result: api.Result) -> list[str]:
+    """What `fwup check` prints: the version the unit runs and the one staged."""
+    data = result.data
+    same = ' (the same version)' if data['running'] == data['staged'] else ''
+    return [f'running {data["running"]}, staged {data["staged"]}{same}']
+
+
 def _lines(result: api.Result, extra: bool) -> list[str]:
     """What a plain command prints: `dv1`'s state, the rows of the screen for `osd` (for `osd2`, under its `on` and `osk`), what `mode` found, else the reply."""
     own = {
         'dv1': lambda: [result.data['state']],
+        'fwup check': lambda: _fwup_lines(result),
         'mode': lambda: _mode_lines(result.data),
         'osd': lambda: _cursor_lines(result.data) if extra else result.data['rows'],
         'osd2': lambda: [f'on={result.data["on"]} osk={result.data["osk"]}', *result.data['rows']],

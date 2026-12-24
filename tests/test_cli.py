@@ -52,6 +52,7 @@ SUBCOMMANDS = {
     'rm',
     'mkdir',
     'save',
+    'fwup',
     'watch',
 }
 

@@ -1,6 +1,6 @@
-"""The commands that change the unit's card.
+"""The commands that change the unit's card, and those about the firmware staged on it.
 
-Each reads first, keeps a copy of the file it would replace or remove, and sends nothing that changes the card
+Each write reads first, keeps a copy of the file it would replace or remove, and sends nothing that changes the card
 without `apply`.
 """
 
@@ -20,6 +20,9 @@ from party_line import port
 from party_line import session
 from party_line import wording
 
+# How long `fwup` lines wait for the unit's first line: `fwup check` took 3.2 s. It is under `session.MAX_REPLY_S`, so
+# that silence is `no_reply` and not a reply that never ended.
+FWUP_FIRST_S = 29.0
 KEPT = '/media/fat/party-line/replaced'
 # How long `mv`, `rm`, `mkdir` and `save` wait for the unit's line. A delete of a large file was not timed, and silence
 # leaves it unknown whether the write was done; a reply ends the wait at once.
@@ -54,7 +57,7 @@ def _carried(name: str, data: commands.Data, settles: Callable[[], str], work: C
     except _FAILURES as error:
         result = api.failure(name, error)
         message = str(error)
-        if data['applied'] is None:
+        if data.get('applied', False) is None:
             message += f'; whether it was done is not known: {settles()}'
         if data.get('kept'):
             message += f'; the old file is kept in {data["kept"]}'
@@ -260,6 +263,35 @@ def _size(path: str, size: str) -> int:
     return int(size)
 
 
+def _staged(link: session.Session, data: commands.Data, said: list[str]) -> str:
+    """Ask which firmware is staged: put its version in the data and the unit's lines in `said`, and give the token.
+
+    Raises:
+        session.NoReplyError: If the unit says nothing.
+        session.RefusedError: If it does not answer `fwup ok`.
+        session.SessionError: If that line gives no version and token that can be used.
+    """
+    try:
+        said.extend(_send(link, False, 'fwup-check', first=FWUP_FIRST_S))
+    except session.NoReplyError:
+        raise session.NoReplyError('no reply to fwup check') from None
+    except session.RefusedError as error:
+        # Only a refusal the unit is known to print is quoted. Any other line may be a damaged `fwup ok`, holding
+        # the token where no pattern finds it, so it is left to `raw`.
+        line = error.lines[-1]
+        if line.startswith(('fwup fail', wording.BAD_COMMAND)):
+            message = f'the unit refused fwup check: {line}'
+        else:
+            message = "the unit's answer to fwup check is not one rt4k knows"
+        raise session.RefusedError(message, error.lines) from None
+    found = commands.parse_fwup(said)
+    if not found:
+        # The lines are not quoted: one may hold a token. They are in the Result's raw.
+        raise session.SessionError("the unit's fwup line gives no version and token that can be used")
+    data['staged'] = found['version']
+    return found['token']
+
+
 def _stat(link: session.Session, path: str) -> Optional[dict[str, str]]:
     """What is at a path of the card: None for nothing, else the fields of the unit's line, `t` being F or D.
 
@@ -298,6 +330,28 @@ def _there(link: session.Session, path: str) -> dict[str, str]:
     if found is None:
         raise session.RefusedError(f'{path} is not there on the card', [])
     return found
+
+
+def fwup_check(link: session.Session) -> api.Result:
+    """Say which firmware is staged on the card and which the unit runs, on an open session. Nothing is changed.
+
+    Args:
+        link: The open session.
+
+    Returns:
+        A Result whose data has `running` and `staged` (None when the unit did not give it). A staged version older
+        than `rt4k` talks to is reported like any other.
+    """
+    data: commands.Data = {'running': link.firmware, 'staged': None}
+    said: list[str] = []
+
+    def work() -> list[str]:
+        _staged(link, data, said)
+        return said
+
+    result = _carried('fwup check', data, lambda: '', work)
+    result.raw = result.raw or said
+    return result
 
 
 def mkdir(link: session.Session, path: str, apply: bool) -> api.Result:
@@ -461,6 +515,18 @@ def rm(link: session.Session, path: str, apply: bool) -> api.Result:
         return lines
 
     return _carried('rm', data, lambda: f'rt4k stat {_pasteable(path)} says', work)
+
+
+def run_fwup_check(wait_s: float = api.LOCK_WAIT_S) -> api.Result:
+    """Say which firmware is staged: take the lock, find the unit, and do as `fwup_check` does.
+
+    Args:
+        wait_s: How long to wait for another tool to finish with the port.
+
+    Returns:
+        The Result of `fwup_check`.
+    """
+    return api.with_session('fwup check', wait_s, fwup_check)
 
 
 def run_mkdir(path: str, apply: bool, wait_s: float = api.LOCK_WAIT_S) -> api.Result:
