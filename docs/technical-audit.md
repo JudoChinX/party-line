@@ -195,7 +195,9 @@ While running (`rt4k`, `python3 -m party_line`):
 The installer (`sh install.sh`, run by the user on the MiSTer). A release packs it and what it installs into one file,
 `party-line.sh`, built by `utils/build-installer.sh`. That file downloads nothing: it unpacks itself into a new folder
 under `/tmp`, runs `install.sh` with the options it was given, and removes the folder. A file that is cut short is
-refused before anything is unpacked (`test_a_cut_short_installer_is_refused`).
+refused before anything is unpacked (`test_a_cut_short_installer_is_refused`). On a console of the MiSTer's own screen
+(`/dev/tty<n>`) it then waits 15 seconds, as the menu closes the console when the script ends
+(`test_the_menus_console_is_held`, `test_nothing_waits_over_ssh`).
 
 | Where | What |
 |---|---|
@@ -213,7 +215,11 @@ plugged in.
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
 starts the watcher (`rt4k watch`) in the background if none is running. The installer does not wait for a boot: it runs
 the same udev steps at once, then stops a watcher that is running, an earlier version's included, and, if the
-watcher is on, starts the new one once the old one is gone. The wrapper sets
+watcher is on, starts the new one once the old one is gone. The new one gets a session of its own (`setsid`), as
+whatever a script leaves running in its own session is killed when the Scripts menu's console closes
+(`test_the_watcher_starts_in_a_session_of_its_own`).
+
+The wrapper sets
 `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is written to the card, and it runs
 `python3 /media/fat/party-line/rt4k.py`, the launcher: `import sys`, `from party_line.cli import main`,
 `sys.exit(main())`. A script puts its own folder first on `sys.path`, never the current directory, so as root it
@@ -586,8 +592,8 @@ The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two 
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed, among other things (the longer list
 is in [protocol.md](protocol.md#not-confirmed)): `fwup go --apply` on a unit, what the unit prints for `fwup go`, a
 `set` change saved with `save` and loaded again, a card with no space left, reads on any firmware but 1.99.21 and
-1.99.26, the remote keys other than `menu`, `down` and `pwr`, and the installer's udev reload and trigger, first install
-and `--uninstall` on a real MiSTer, which are tested only against a fake card and through stubs. Which settings'
+1.99.26, the remote keys other than `menu`, `down` and `pwr`, the installer's rename of a port that is still
+`/dev/ttyUSB<n>`, and the installer on a MiSTer with the stock menu. Which settings'
 offsets were checked against the unit's menu, and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions

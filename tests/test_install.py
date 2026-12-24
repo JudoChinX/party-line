@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess  # nosec B404
@@ -813,6 +814,24 @@ def test_going_live_waits_before_starting_the_new_watcher(
     assert (tmp_path / 'started').exists()
 
 
+def test_the_watcher_starts_in_a_session_of_its_own(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
+) -> None:
+    """The Scripts menu's console takes the session of the script with it, so the watcher must not be in that one."""
+    (tmp_path / 'dest').mkdir()
+    (tmp_path / 'dest' / 'rt4k').write_text(
+        f'read -r _ _ _ _ _ sid _ </proc/$$/stat\necho "$sid" >{tmp_path}/sid.new\nmv {tmp_path}/sid.new {tmp_path}/sid\n'
+    )
+    stub('udevadm', 'exit 0\n')
+    stub('ps', 'exit 0\n')
+    done = live('go_live\n')
+    assert done.returncode == 0, done.stderr
+    deadline = time.monotonic() + 10
+    while not (tmp_path / 'sid').exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert int((tmp_path / 'sid').read_text()) != os.getsid(0)
+
+
 def test_going_live_will_not_start_a_second_watcher(
     live: Live, tmp_path: Path, stub: Callable[[str, str], None]
 ) -> None:
@@ -967,3 +986,52 @@ def test_a_cut_short_installer_is_refused(menu: Install, packed: bytes, card: Pa
     assert 'download it again' in done.stderr
     assert startup_bytes(card) == STOCK.encode()
     assert not (card / 'party-line').exists()
+
+
+@pytest.fixture(name='on_terminal')
+def _on_terminal(
+    shell: list[str], packed: bytes, card: Path, tmp_path: Path, stub: Callable[[str, str], None]
+) -> Install:
+    """Run the one-file installer where `tty` says `name`; its waits only leave a line on stdout."""
+    if shell[0] == 'busybox':
+        pytest.skip('busybox sh runs its own tty and sleep, so stubs cannot stand in for them')
+
+    def run(*args: str, name: str, cut: int = 0) -> subprocess.CompletedProcess[str]:
+        script = tmp_path / 'party-line.sh'
+        script.write_bytes(packed[: len(packed) - cut])
+        stub('tty', f'echo {name}\n')
+        stub('sleep', 'echo "waited $1 s"\n')
+        env = {'PARTY_LINE_FAT': str(card), 'PATH': f'{tmp_path / "stubs"}:/usr/bin:/bin'}
+        return subprocess.run(  # nosec B603
+            [*shell, str(script), *args], env=env, capture_output=True, text=True, check=False, timeout=60
+        )
+
+    return run
+
+
+HELD = '\nThis closes in 15 seconds.\nwaited 15 s\n'
+
+
+def test_the_menus_console_is_held(on_terminal: Install) -> None:
+    """On a console the messages stay up for a while after the last one."""
+    done = on_terminal(name='/dev/tty2')
+    assert done.returncode == 0, done.stderr
+    assert 'installed Party Line' in done.stdout
+    assert done.stdout.endswith(HELD)
+
+
+def test_a_failure_is_held_on_the_console_too(on_terminal: Install) -> None:
+    """A refused option and a damaged file are shown as long, and keep their exit status."""
+    refused = on_terminal('--nope', name='/dev/tty2')
+    assert (refused.returncode, refused.stdout.endswith(HELD)) == (2, True)
+    damaged = on_terminal(name='/dev/tty2', cut=1000)
+    assert (damaged.returncode, damaged.stdout.endswith(HELD)) == (1, True)
+    assert 'download it again' in damaged.stderr
+
+
+@pytest.mark.parametrize('name', ['/dev/pts/0', '/dev/ttyS0', 'not a tty'])
+def test_nothing_waits_over_ssh(on_terminal: Install, name: str) -> None:
+    """Only a console of the MiSTer's own screen closes with the script."""
+    done = on_terminal(name=name)
+    assert done.returncode == 0, done.stderr
+    assert 'waited' not in done.stdout

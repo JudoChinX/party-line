@@ -324,7 +324,8 @@ go_live() {
     if [ "$WITH_WATCHER" -eq 1 ]; then
         # The old watcher may still be exiting; never run two.
         if wait_gone "$WATCH_RUNNING"; then
-            (sh "$DEST/rt4k" watch >/dev/null 2>&1 &)
+            # In a session of its own: everything else a script leaves running is killed with the Scripts menu's console.
+            (setsid sh "$DEST/rt4k" watch >/dev/null 2>&1 &)
         else
             echo "the old watcher is still running; not starting another. Reboot, or run this again."
         fi

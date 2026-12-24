@@ -17,7 +17,8 @@ examples write `rt4k` for `sh /media/fat/party-line/rt4k`.
 ## Install
 
 `party-line.sh`, from the [latest release](https://github.com/JudoChinX/party-line/releases/latest), goes in the
-`Scripts` folder of the MiSTer's SD card and is run from the MiSTer's **Scripts** menu. Over SSH it takes options:
+`Scripts` folder of the MiSTer's SD card and is run from the MiSTer's **Scripts** menu. Its
+messages stay on the screen for 15 seconds. Over SSH it takes options:
 
 ```sh
 sh /media/fat/Scripts/party-line.sh                  # install or update; a watcher stays as it was
@@ -41,8 +42,8 @@ update.
 removes what it installed in `/media/fat/party-line/`, your `dv1-map.ini` included, and keeps anything else that is there,
 such as `replaced/`, which may hold the only copies of files that were on the RT4K's card. Reboot afterwards to give the port its old name back.
 
-The first install and the uninstall have been tested against a copy of a card, not yet on a real MiSTer. The full list
-of what is written is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
+Installing, updating and uninstalling have been run on one MiSTer, with Zaparoo's menu. The full list of what is written
+is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
 
 ## Commands
 

@@ -12,7 +12,7 @@ carried since 2026-09-28.
 
 - `party-line.sh`, one file that installs or updates Party Line from the MiSTer's Scripts menu. It holds the whole package
   and downloads nothing. Each version tag now makes a GitHub Release with this file and its
-  SHA-256.
+  SHA-256. On the MiSTer's screen it leaves its messages up for 15 seconds.
 - `rt4k --version` says which Party Line is installed.
 - The installer warns when a second USB serial device uses the RT4K's chip, as the two cannot be told apart.
 - A [user guide](docs/user-guide.md), with a troubleshooting table.
@@ -33,6 +33,8 @@ carried since 2026-09-28.
 ### Fixed
 
 - A lock left by a killed `rt4k` no longer keeps the port `busy` when another process has since been given its process id.
+- The installer starts the watcher in a session of its own. Before, one started from the Scripts menu was killed when the
+  menu's console closed, and none ran until the next boot.
 - `--rows` with a number of more than nine digits is `invalid_argument`. Before, one of thousands of digits ended in a
   Python error.
 
