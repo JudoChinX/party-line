@@ -81,7 +81,7 @@ prints the result as one line of JSON ([docs/api.md](docs/api.md)).
 | `output` | `rt4k output` | The selected output. |
 | `status` | `rt4k status` | The unit, the loaded profile, the input and the output, in one call. |
 | `struct` | `rt4k struct` | The layout of the unit's settings block, and whether the package knows it. |
-| `osd` | `rt4k osd [--cursor]` | The on-screen menu, as text; `--cursor` marks the row the menu's cursor is on with `> `. The JSON always has `cursor`, that row's number or `null`. |
+| `osd` | `rt4k osd [--cursor]` | The on-screen menu, as text; `--cursor` marks the row the menu's cursor is on with `> `. The JSON always has `cursor`, that row's number counted from 0, or `null`. |
 | `osd2` | `rt4k osd2` | The unit's second text plane, as text, under its `on` and `osk` values (firmware 1.99.26 only; `unsupported` on any other). `on` was 0 in every state tried, and the plane held `Profile Loaded` and `MENU` with the menu closed and with it open, so its rows do not show that anything is on the screen. |
 | `ls` | `rt4k ls DIR` | List a folder on the card (earlier firmware stopped at 512 entries; a folder of more than 1,023 entries is a `protocol` failure, the reply-line cap). |
 | `stat` | `rt4k stat PATH` | Size and time of a file on the card. |

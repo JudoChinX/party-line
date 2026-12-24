@@ -49,8 +49,9 @@ trust what comes back, and does not fight other tools for the port.
   to Flat.
 - Nothing of the package runs at boot unless the user installs the watcher with `--with-watcher`; without it, the
   startup block only copies the udev rule, reloads udev and re-triggers the device.
-- It never opens the unit's menu and presses no key to read something. `mode` reads the screen as it is, and shows
-  nothing when no menu page or status overlay is up; `dv1` reads one word of the settings block and cannot change it.
+- It never opens the unit's menu and presses no key to read something. `mode` reads the mode number from the unit's
+  measurement and the screen as it is, and gives no screen text (`shown` is `null`) when no menu page or status overlay
+  is up; `dv1` reads one word of the settings block and cannot change it.
 - It collects nothing and sends nothing anywhere.
 - It does not hold the serial port between commands. Each command takes the port, does its work and gives it back.
 
@@ -99,7 +100,7 @@ to talk.
 | `session` | The conversation: finds the unit's speed, sends one allowlisted line at a time, reads replies under deadlines, runs acknowledged transfers and ranged reads, and runs a run of text requests at the transfer speed (any text row whose wire text takes an offset and a length; it reads the wire's fields with `string.Formatter().parse`, the parser `str.format` itself uses, so that the check cannot disagree with how the wire is rendered, which is why `string` is among the imports). |
 | `api` | `Result`, the failure codes, `run`, `status`, `save`, `check_measured` (the check that a gated command runs on the firmware it was measured on, before anything is sent past the probe), `mode`, `vmeas`, and `with_session`, which takes the lock, connects and cleans up. |
 | `catalog` | The 59 named settings: where each is in the settings block and how it is stored. Pure. |
-| `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all with the layout gate. |
+| `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
 | `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
 | `cli` | The `rt4k` command. |
@@ -136,8 +137,10 @@ Besides these, the session writes the two bytes `\r\n` once for each speed it tr
 half-received line (and once more, at 2,000,000 baud, before the `pwr on` that `wake` sends to a unit that answered nothing), and the terminator `\r` after each line.
 
 Every argument is checked before it is formatted into a line: a card path is printable ASCII, up to 200 characters,
-with no `..` segment and, except under `/screenshots/`, no space; a field is an integer in `0..0x4000000` or 2 to 128
-lower-case hex characters; a button is on the list. A string with a `\r` in it cannot get through any of them.
+with no `..` segment and, except for `/screenshots/<name>.png`, no space; a profile path (`prof load`) has the same
+characters, length and `..` rule, is relative to `/profile`, ends in `.rt4` and may hold spaces; a field is an integer
+in `0..0x4000000` or 2 to 128 lower-case hex characters; a button is on the list. A string with a `\r` in it cannot get
+through any of them.
 
 **The only binary frames it writes** are two types of RTL1 frame:
 
@@ -157,7 +160,7 @@ While running (`rt4k`, `python3 -m party_line`):
 |---|---|---|
 | `/tmp/rt4k-serial.lock/` (a folder holding `pid`) | The port lock. Made by renaming `/tmp/rt4k-serial.lock.<pid>.new` into place; a stale one is moved to `/tmp/rt4k-serial.lock.<pid>.<n>.stale` and deleted; dropped through `.<pid>.<n>.drop`. | Every command that opens the port. |
 | The file named by `-o` | The downloaded bytes, written to `<file>.<pid>.part` first and renamed over `<file>` once they are whole and flushed; the folder is synced after. A leftover `<file>.<pid>.part` is refused, and so is an existing `<file>` that is not a regular file (a device, FIFO or symlink), before the port is opened. With `--sdr`, `shot` also writes the viewing copy of an HDR capture, `<file>` with a final `.png` replaced by `-sdr.png` (or `-sdr.png` added), the same way; that name is checked before the port too. | `get -o`, `shot -o`, `sget -o`. |
-| `/tmp/party-line/watch.log` | One line per event, each at most 512 characters, with control characters replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
+| `/tmp/party-line/watch.log` | One line per event: a time stamp, then at most 512 characters, with the control characters below a space, and DEL, replaced; emptied when it passes 256 KiB. | `rt4k watch`. |
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
 
@@ -187,9 +190,11 @@ block find the running watcher by it in `ps` output, which BusyBox truncates.
 Tests: `test_wrapper_and_launcher_are_the_documented_files`, `test_wrapper_ignores_the_working_directory`,
 `test_the_watcher_is_found_only_as_the_wrapper_starts_it` and `test_the_launcher_imports_only_sys_and_the_command_line`.
 
-`--uninstall` removes the blocks, the rule copy and `/media/fat/party-line/` (including the map, saying so), stops the
-watcher, and leaves everything else as the user had it. Installing and then uninstalling gives back every byte of
-`user-startup.sh` if it existed before the install; if the installer created it, it is left with its shebang.
+`--uninstall` removes the blocks, the rule copy and `/media/fat/party-line/` (including the map, saying so), and stops
+the watcher. It leaves the backup `user-startup.sh.party-line-bak`, if one was made, on the card, and the unit's tty
+keeps the name `/dev/rt4k-serial` until a reboot; everything else is as the user had it. Installing and then
+uninstalling gives back every byte of `user-startup.sh` if it existed before the install; if the installer created it,
+it is left with its shebang.
 
 ## The five guarantees
 
@@ -199,8 +204,9 @@ checked to exist by `tests/test_docs.py`.
 **1. No network, no subprocesses, no dynamic code.** The package's imports are exactly the list in
 [Dependencies](#dependencies), and no module calls `eval`, `exec`, `compile` or `__import__`, or any `os` function
 that starts a process or reads the environment (`system`, `popen`, `exec*`, `spawn*`, `fork*`, `environ`, `getenv`,
-`putenv`, `unsetenv`), however `os` is imported or aliased. The scan reads names and attribute syntax; an attribute looked up by name at run
-time (`getattr`) would not be caught.
+`putenv`, `unsetenv`), however `os` is imported, under its own name or another. The scan reads names and attribute
+syntax; an attribute looked up by name at run time (`getattr`), or `os` given another name by an assignment
+(`o = os`), would not be caught.
 - `test_no_module_imports_or_calls_what_the_audit_forbids` walks every module's syntax tree, and that of the
   short launcher `mister/rt4k.py`, which imports only `sys` and `party_line.cli`.
 - `test_the_checker_finds_what_it_forbids` and `test_the_checker_passes_what_is_allowed` show that the walk fails on
@@ -213,8 +219,10 @@ acknowledgements and aborts. By themselves, only `snap` and `rm` are meant to ch
 `shot.py` and nowhere else. (`remote` presses buttons as the physical remote does, so a sequence of presses can do
 whatever the unit's menu can, including saving a profile.)
 - `test_wire_words_are_the_audited_set` pins the set of words.
-- `test_only_audited_words_and_frames_reach_the_unit` runs every subcommand and its variants, with a stall on, against
-  the fake unit, and checks what it received: words, frame types, that the port was released.
+- `test_only_audited_words_and_frames_reach_the_unit` runs every subcommand and its variants (but for `watch` without
+  `--once`, which repeats the same load, and `shot --rows` and `--step`, which read the picture as `get --rows` and
+  `--step` do, and those are run), with a stall on, against the fake unit, and checks what it received: words, frame
+  types, that the port was released.
 - `test_only_the_commands_table_and_the_shot_module_name_the_capture_commands` pins where `snap` and `rm` are named.
 - `test_the_scan_sees_a_capture_word_however_it_is_quoted` shows that the scan finds a word however it is quoted.
 - `test_a_conversation_is_told_from_its_probe` shows that the traffic check does not mistake a bare connection for a
@@ -225,9 +233,9 @@ whatever the unit's menu can, including saving a profile.)
   `test_vmeas_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`,
   `test_mode_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver` and
   `test_dv1_on_unmeasured_firmware_is_unsupported_and_sends_nothing_past_ver`, with
-  `test_check_measured_lets_only_the_measured_firmware_through` and
-  `test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on`, which pin the gate itself: the exact
-  string `1.99.26`, so a later patch release, a fourth part or a garbled version is not let through.
+  `test_check_measured_lets_only_the_measured_firmware_through`,
+  `test_the_measured_reads_gate_names_only_the_firmware_it_was_measured_on` and `test_gates`, which pin the gate itself:
+  the exact string `1.99.26`, so a later patch release, a fourth part or a garbled version is not let through.
 - `test_a_sleeping_unit_is_sent_only_audited_words_and_one_pwr_on`, `test_wake_reaches_a_sleeping_unit_that_answers_nothing_to_ver`
   and `test_only_wake_sends_to_a_unit_that_did_not_answer_ver` show that `wake` alone sends past a silent probe, with one `pwr on`.
 
@@ -236,8 +244,8 @@ and `pwr on` for `wake`), and the catalogued settings (`poke`, then `apply full`
 only by `commands.py` and `settings.py`.
 - `test_only_the_commands_table_and_the_settings_module_name_the_memory_commands`.
 - `test_the_scan_sees_a_memory_word_however_it_is_quoted`.
-- `test_internal_rows_are_the_settings_and_screenshot_helpers` shows the helper rows, which now include the two rows
-  `vmeas` is made of, have no subcommand.
+- `test_internal_rows_are_the_settings_and_screenshot_helpers` pins which rows are helpers, now including the two rows
+  `vmeas` is made of, and `test_every_subcommand_is_driven_below` shows that none of them is a subcommand.
 - `test_dv1_on_an_unknown_layout_sends_no_peek` and `test_dv1_offset_is_below_every_layouts_poke_limit` show that
   `dv1`, which reads, goes through the same layout gate as a write and reads only below the poke limit.
 - `test_a_write_on_an_unknown_layout_pokes_nothing`, `test_a_write_past_the_layouts_poke_limit_pokes_nothing` and
@@ -263,8 +271,11 @@ finds the unit wherever it is.
 
 **5. Device bytes are untrusted.** Every reply and every transfer has a deadline and a size cap; every count is
 bounded by the data it describes; parsers are linear in their input; and `api.run` never raises for anything the
-device or the user can send. The limits are: a reply 30 s and 1,024 lines, a line 4,096 bytes, a window 262,144 bytes,
-30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048 bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256 rows, a number 9 digits, 16,384 ranges. The reads added since add these:
+device or the user can send. The limits are: a reply 30 s and 1,024 lines, a line 4,096 bytes, a capture 900 s from its
+start until the unit says it is done (`test_a_capture_that_never_ends_is_given_up_on_at_the_real_deadline`), a window
+262,144 bytes, 30 s and a stop after 2 s without a byte, 4 attempts per window, no window short of one frame (2,048
+bytes) unless it is the last of its range, at most ceil(length / 2,048) + 1 windows per range, a file 64 MiB, a menu 256
+rows, a number 9 digits, 16,384 ranges. The reads added since add these:
 - **`sget`** takes a block no larger than the window (262,144 bytes) and of exactly the size its ready line gives, read
   before any data is taken: a size that is missing, not a plain number of at most 9 digits or over the window is aborted
   before a byte is accepted. `test_a_sized_download_over_a_window_is_aborted_before_any_data`,
@@ -431,12 +442,14 @@ example with the device's serial number) before it is used.
 | 1.75.0 up to 1.99.8 | Reads work, expected. `shot`, `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.9 up to 1.99.20 | Reads and `shot` pass the version gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported`. | **Not run** on this firmware. |
 | 1.99.21 | Everything but `osd2`, `sget`, `vmeas`, `mode` and `dv1`, which are `unsupported`. `set` only if `struct` says `size=22876 poke_limit=22504 pad0=9696 ver=109`. | One RT4K Pro, recorded on 2026-12-04, before the unit was updated; the reads and the `snap` status line. |
-| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
+| 1.99.26 | Everything, `osd2`, `sget`, `vmeas`, `mode` and `dv1` included. `set` and `dv1` only if `struct` says the same line. | One RT4K Pro, build `b1203d`, the same `struct` line as 1.99.21: everything now tested, `wake`, `set NAME VALUE` (poke, `apply full ok`, read-back and the unit's menu), `shot --rm`, `remote menu`, `down` and `pwr` ([protocol.md](protocol.md#seen-on-19926)). Fourteen rows of the Advanced CRT Effects page were checked against the unit's own menu, which corrected Bezel Brightness's scale, and later the menu was stepped to both ends of seventeen numbers, which gave their ranges and corrected Refl. Inset's base (no trim, of the four edges in the four input modes read, has a range found). Those ranges and the base were measured on 1.99.26 only; 1.99.21 gets them because its layout line is the same, an inference. All 45 rows the catalog then held decode identically from the live block and from a loaded profile. `sget -a` and `vmeas` were seen with another serial client, and so was the text a menu page and the status overlay show; the word `rt4k dv1` reads was seen to read On, Off, still Off after a profile was loaded, and On again, the first, second and fourth as the unit's menu changed; `rt4k sget`, `rt4k vmeas`, `rt4k mode`, `rt4k dv1` and the trim rows were then run on the unit through the installed package, with the menu core and with the SNES core loaded, and agreed with that client and with the unit's menu ([protocol.md](protocol.md#seen-on-19926)). `osd2 -a` was seen with a separate probe. Then, through the installed package, `set get --all`, `osd --cursor`, `osd2` and `shot --sdr` were run on the unit ([protocol.md](protocol.md#seen-on-19926)). |
 | Later than 1.99.26 | Reads and `shot` pass the gate. `osd2`, `sget`, `vmeas`, `mode`, `dv1` and `set` are `unsupported` until the firmware is measured and a layout is added. | **Not run**. |
 
 `osd2`, `sget`, `vmeas`, `mode` and `dv1` are offered only on a firmware named in `firmware.MEASURED_READS`, which holds `1.99.26` and
 is matched exactly. 1.99.21, which reports the same settings layout line, gets `unsupported` for all five, because what each
-reads was measured on 1.99.26 and a layout line does not say the rest is the same.
+reads was measured on 1.99.26 and a layout line does not say the rest is the same. The `cursor` of `osd` is not held
+back in this way: it is given on every firmware the package accepts, by a colour byte that was read only on 1.75.0 and
+1.99.26, so on any other, 1.99.21 included, it may be `null` or wrong.
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The two listed layouts are the rows of
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed (see
@@ -447,11 +460,12 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions
 
-- **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`; there is no other way to put a
-  word on the wire. A command is a row, a fake reply, a line wherever the README lists the commands and an example in
-  [api.md](api.md); one that is made of several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`; `watch` loops over
-  `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output (see the
-  [style guide](style-guide.md#adding-a-command)).
+- **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`, except the speed change
+  (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way to
+  put a word on the wire. A command is a row, a fake reply, a line wherever the README lists the commands and an example in
+  [api.md](api.md); one that is made of several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`; `watch` loops
+  over `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text output
+  (see the [style guide](style-guide.md#adding-a-command)).
 - **One result shape.** The command line and the Python API give the same `Result`; the command line is a printer
   over it.
 - **Windows, not whole files.** A file is read 262,144 bytes at a time, each window acknowledged, checked against the
@@ -478,9 +492,10 @@ and which only against a loaded profile, is in the header of `catalog.py`.
   the menu planes of `osd` with a menu page open and with the status overlay up (`osd-menu-open*.raw`,
   `osd-status.raw`), the second text plane (`osd2.raw`), and a sleeping unit's `Power On Requested`, `poke ok 1 @ 9652`, `apply full ok`, `peek 025B4 01`.
   What `sget` returns and the word `dv1` reads come from the fake's own settings block, and its `sget` ready line has the
-  form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card,
-  and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes. The
-  package runs against it through a real tty, termios and `select`.
+  form seen on 1.99.26; it serves frames for acknowledged transfers, keeps a settings block and a card, on which the
+  pictures a capture makes, HDR ones included, are drawn by `tests/pngs.py` in the unit's layout (no recorded capture is
+  in the tree), and can be made to fail: silent, babbling, stalling, corrupting, unplugged, sending bad nonces or sizes.
+  The package runs against it through a real tty, termios and `select`.
 - **A virtual clock** (`tests/conftest.py`). Time passes only when the fake has nothing more to say, so deadlines and
   stalls are decided by what the unit does, never by how fast the machine is; no test sleeps to decide an outcome.
 - **One case-dict and `parametrize`** for tests with many inputs.
@@ -489,7 +504,8 @@ and which only against a loaded profile, is in the header of `catalog.py`.
 - **Documents are tested**: `tests/test_docs.py` replays every example in `docs/api.md`, and checks that this
   page's list of words and of imports, and every test it names, are the real ones.
 - **Gates**: ruff, pylint, mypy, bandit, yamllint, shellcheck and pytest with coverage (the gate is 95 %; the suite
-  is at 100 %), on Python 3.13 and, for the tests, 3.9, in CI and in `utils/pre-push.sh`.
+  is at 100 %), on Python 3.13, in CI and in `utils/pre-push.sh`. CI runs the tests on 3.9 as well;
+  `utils/pre-push.sh` does not, so run `.venv39/bin/pytest` for that.
 - Not covered by any test: the real unit. The tests show the package does what it says against recorded replies and
   injected faults; they cannot show that the firmware does.
 

@@ -108,12 +108,12 @@ replies, with their prefixes stripped:
 On the four input modes read on 1.99.26, the byte at `0x18` of the `vmeas` block for source 0 held the number of the
 input mode in use: 113, 120, 121 and 124. `rt4k mode` reads the number there, so it works with the menu closed.
 
-Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except under
-`/screenshots/`, where the unit's own names (`snap 0.png`) do. `prof load` takes a path relative to `/profile`,
-ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a character outside
-printable ASCII, or more than 200 characters. A button is one of the names in `commands.REMOTE_KEYS`. The earlier
-notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops `ls` at 512 entries and says so in an
-`ls truncated` line, which the package reports as `truncated`.
+Paths are absolute on the unit's card for `ls`, `stat` and `get` and may not contain spaces, except a screenshot's path
+(`/screenshots/<name>.png`) for `stat` and `get`, as the unit's own names do (`snap 0.png`). `prof load` takes a path
+relative to `/profile`, ending in `.rt4`, and may contain spaces. The package refuses any path with a `..` segment, a
+character outside printable ASCII, or more than 200 characters. A button is one of the names in `commands.REMOTE_KEYS`.
+The earlier notes (firmware 1.75.0 to 1.86.0; not recorded on 1.99.21) say the firmware stops `ls` at 512 entries and
+says so in an `ls truncated` line, which the package reports as `truncated`.
 
 The package waits 0.6 s for the first line of a reply, then 0.18 s after each line for another, and ends a reply
 early at a line that settles it (`Bad Command`, the expected `prof load ok`, `ls end`). It gives up on a reply after

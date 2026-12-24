@@ -135,7 +135,9 @@ so a misbehaving unit cannot drive the terminal; `--json` escapes them as JSON d
 as it is.
 
 `-o` replaces only a regular file or a name that is not yet there; an existing device, FIFO or symlink is
-`invalid_argument` before the lock or the port is touched.
+`invalid_argument` before the lock or the port is touched. With `shot --sdr` the same goes for the name of the viewing
+copy (`FILE` with a final `.png` replaced by `-sdr.png`, or `-sdr.png` added), whether or not the capture turns out to
+be HDR.
 
 ## Examples
 
