@@ -9,6 +9,7 @@ from typing import Any
 from typing import Callable
 from typing import Optional
 
+from party_line import __version__
 from party_line import api
 from party_line import commands
 from party_line import settings
@@ -401,6 +402,7 @@ def build_parser() -> argparse.ArgumentParser:
     """
     parser = argparse.ArgumentParser(prog=PROG, description='Control a RetroTINK 4K over its USB serial port.')
     parser.add_argument('--json', action='store_true', help='print the result as one line of JSON')
+    parser.add_argument('--version', action='version', version=f'{PROG} {__version__}')
     subparsers = parser.add_subparsers(dest='command', metavar='COMMAND', required=True)
     for command in commands.COMMANDS:
         if not command.internal:

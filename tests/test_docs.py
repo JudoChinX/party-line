@@ -478,9 +478,9 @@ def test_the_table_reader_takes_only_the_first_column_names(case: tuple[str, lis
     assert names_in_a_table(text) == names
 
 
-def test_the_readmes_commands_are_the_command_lines() -> None:
-    """Each row of the README's table of commands is a subcommand the parser takes, and each subcommand has a row."""
-    text = (ROOT / 'README.md').read_text(encoding='utf-8')
+def test_the_user_guides_commands_are_the_command_lines() -> None:
+    """Each row of the user guide's table of commands is a subcommand the parser takes, and each subcommand has a row."""
+    text = (ROOT / 'docs' / 'user-guide.md').read_text(encoding='utf-8')
     names = names_in_a_table(_section(text, 'Commands'))
     assert len(names) == len(set(names))
     assert set(names) == subcommands()

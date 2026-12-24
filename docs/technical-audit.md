@@ -191,12 +191,15 @@ While running (`rt4k`, `python3 -m party_line`):
 | `/tmp/rt4k-serial.lock.<pid>.new` | The staging folder of a claim; one is left behind if the process is killed between making it and renaming it. | Every command that opens the port. |
 | stdout, stderr | The result. | Always. |
 
-The installer (`sh install.sh`, run by the user on the MiSTer):
+The installer (`sh install.sh`, run by the user on the MiSTer). A release packs it and what it installs into one file,
+`party-line.sh`, built by `utils/build-installer.sh`. That file downloads nothing: it unpacks itself into a new folder
+under `/tmp`, runs `install.sh` with the options it was given, and removes the folder. A file that is cut short is
+refused before anything is unpacked (`test_a_cut_short_installer_is_refused`).
 
 | Where | What |
 |---|---|
-| `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, its launcher `rt4k.py`, `rt4k-serial.rules`, and with `--with-watcher` `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
-| `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. Replaced as a whole on every run, and so are the blocks an earlier version of the installer wrote. The file is built beside the original and moved into place, the card synced before and after. |
+| `/media/fat/party-line/` | `party_line/*.py`, the wrapper `rt4k`, its launcher `rt4k.py`, `rt4k-serial.rules`, and with the watcher `dv1-map.ini` (kept if it exists). A module left from an older install that the package no longer has is removed. |
+| `/media/fat/linux/user-startup.sh` | Marked blocks: the udev rename right after the shebang and, with `--with-watcher`, the watcher at the end. A later run keeps the watcher unless it is given `--no-watcher`. Replaced as a whole on every run, and so are the blocks an earlier version of the installer wrote. The file is built beside the original and moved into place, the card synced before and after. |
 | `/media/fat/linux/user-startup.sh.party-line-bak` | A copy of whatever `user-startup.sh` was there, made once, on the first install. Not made by `--uninstall`, not restored by it. |
 | `/media/fat/linux/user-startup.sh.party-line-tmp1.<pid>` to `tmp4` | Scratch files, removed on exit and cleared on the next run. |
 | `/media/fat/linux/` | Created if it does not exist. |
@@ -208,8 +211,8 @@ plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
 starts the watcher (`rt4k watch`) in the background if none is running. The installer does not wait for a boot: it runs
-the same udev steps at once, then stops a watcher that is running, an earlier version's included, and with
-`--with-watcher` starts the new one once the old one is gone. The wrapper sets
+the same udev steps at once, then stops a watcher that is running, an earlier version's included, and, if the
+watcher is on, starts the new one once the old one is gone. The wrapper sets
 `PYTHONDONTWRITEBYTECODE=1`, so no `__pycache__` is written to the card, and it runs
 `python3 /media/fat/party-line/rt4k.py`, the launcher: `import sys`, `from party_line.cli import main`,
 `sys.exit(main())`. A script puts its own folder first on `sys.path`, never the current directory, so as root it
@@ -539,7 +542,8 @@ ACTION=="add", SUBSYSTEM=="tty", SUBSYSTEMS=="usb", ATTRS{idVendor}=="0403", ATT
 It renames the unit's tty so that Zaparoo's reader scan (which re-programs every `/dev/ttyUSB*` once a second) leaves it
 alone; see [zaparoo.md](zaparoo.md). **Its limit:** it matches FTDI's generic FT232R id, not anything specific to the
 RT4K. A second FT232R on the MiSTer (another serial adapter) would match too, and the two would fight over the name
-`/dev/rt4k-serial`; the one that appears later replaces the other's node. The package then finds the unit by the id and the node's device
+`/dev/rt4k-serial`; the one that appears later replaces the other's node. The installer warns if it sees two
+(`test_a_second_adapter_with_the_same_chip_is_warned_about`). The package then finds the unit by the id and the node's device
 numbers, so it may open the wrong FT232R; it sends that device `\r\n` and `ver`, and sends nothing more unless the
 device answers `ver` as an RT4K does (`rt4k wake` alone sends a device that does not answer `ver` as an RT4K does one `pwr on`). If a second FT232R is needed, the rule has to be narrowed by hand (for
 example with the device's serial number) before it is used.
@@ -578,7 +582,7 @@ offsets were checked against the unit's menu, and which only against a loaded pr
 - **A table, not a shell.** Everything that can be sent is a row of `commands.COMMANDS`, except the speed change
   (`baud <n>` and `baud ok`), which `session` sends itself and `commands.SESSION_WORDS` names; there is no other way for a
   command to put a word on the wire (a program that imports the package can bring a row of its own). A command is a row,
-  a fake reply, a line wherever the README lists the commands and an example in [api.md](api.md); one that is made of
+  a fake reply, a line wherever the [user guide](user-guide.md) lists the commands and an example in [api.md](api.md); one that is made of
   several rows (`status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `put`, `mv`, `rm`, `mkdir`, `save`, `fwup`; `watch`
   loops over `load`) is a function of its own that sends them, and also adds its parser, its help constant and its text
   output (see the [style guide](style-guide.md#adding-a-command)).
@@ -648,16 +652,16 @@ The tools for development (ruff, pylint, mypy, bandit, yamllint, pytest, pytest-
 ## File sizes
 
 Re-measured at the last commit that changed a module's size. `Lines` is `wc -l party_line/*.py`; `Statements` is the
-`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,856 in all on 3.9). Every statement is covered.
+`Stmts` column of `pytest --cov-report=term` on Python 3.13 (2,859 in all on 3.9). Every statement is covered.
 
 | Module | Lines | Statements |
 |---|---|---|
-| `__init__.py` | 1 | 0 |
+| `__init__.py` | 3 | 1 |
 | `__main__.py` | 10 | 5 |
 | `answers.py` | 34 | 12 |
 | `api.py` | 531 | 234 |
 | `catalog.py` | 770 | 94 |
-| `cli.py` | 470 | 252 |
+| `cli.py` | 472 | 254 |
 | `commands.py` | 1,003 | 295 |
 | `errors.py` | 56 | 17 |
 | `firmware.py` | 175 | 54 |
@@ -669,7 +673,7 @@ Re-measured at the last commit that changed a module's size. `Lines` is `wc -l p
 | `watch.py` | 193 | 105 |
 | `wording.py` | 170 | 45 |
 | `writes.py` | 854 | 390 |
-| **Total** | **7,122** | **2,857** |
+| **Total** | **7,126** | **2,860** |
 
 ## Verification
 

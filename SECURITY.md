@@ -54,7 +54,7 @@ Use GitHub's private vulnerability reporting for this repository: the **Security
 vulnerability**. If that is not offered, open an issue that says only that you have a security report and asks for a
 private way to send it, with no details.
 
-Say which version (the package's, from `pyproject.toml` or the commit; and `rt4k ver` for the unit's firmware), what
+Say which version (the package's, from `rt4k --version`; and `rt4k ver` for the unit's firmware), what
 you did, and what happened. A failing test is the best report. This is a project with one maintainer: there is no service level, but a report is read, answered,
 and, if it holds, fixed in the next release, and credited if you want to be.
 

@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+    tags:
+      - "v*"
   pull_request:
 
 permissions: {}
@@ -45,7 +47,7 @@ jobs:
 
       # The runner's own shellcheck, preinstalled on ubuntu-latest, not a pip package.
       - name: shellcheck
-        run: shellcheck -s sh install.sh mister/rt4k mister/*.sh utils/pre-push.sh
+        run: shellcheck -s sh install.sh mister/rt4k mister/*.sh utils/*.sh
 
   tests:
     # Pinned: setup-python has no Python 3.9 build for Ubuntu 26.04, and 3.9 is what stock MiSTer Linux ships.
@@ -69,3 +71,34 @@ jobs:
 
       - name: pytest
         run: pytest
+
+  release:
+    needs: [quality, tests]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag is the package's version
+        run: grep -qx "__version__ = '${GITHUB_REF_NAME#v}'" party_line/__init__.py
+
+      - name: Build the installer
+        run: |
+          sh utils/build-installer.sh
+          cd dist && sha256sum party-line.sh > party-line.sh.sha256
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          awk -v version="${GITHUB_REF_NAME#v}" '
+            index($0, "## [" version "]") == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md
+          gh release create "$GITHUB_REF_NAME" dist/party-line.sh dist/party-line.sh.sha256 --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file notes.md

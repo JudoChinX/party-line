@@ -14,6 +14,7 @@ from typing import Callable
 
 import pytest
 
+from party_line import __version__
 from party_line import api
 from party_line import catalog
 from party_line import cli
@@ -192,6 +193,14 @@ def test_help_is_exit_0(capsys: pytest.CaptureFixture[str]) -> None:
     """--help lists the subcommands."""
     assert cli.main(['--help']) == 0
     assert 'status' in capsys.readouterr().out
+
+
+def test_the_version_is_the_projects(capsys: pytest.CaptureFixture[str]) -> None:
+    """--version prints the installed version, which a release also checks, and it is the one in pyproject.toml."""
+    assert cli.main(['--version']) == 0
+    assert capsys.readouterr().out == f'rt4k {__version__}\n'
+    project = (Path(__file__).resolve().parent.parent / 'pyproject.toml').read_text(encoding='utf-8')
+    assert f'\nversion = "{__version__}"\n' in project
 
 
 def test_control_characters_from_the_unit_never_reach_the_terminal(

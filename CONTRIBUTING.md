@@ -8,7 +8,7 @@
 from 1.99.0 on (an older one is refused as `unsupported`), on an RT4K CE, or on a MiSTer with the stock menu is not
 known. If you try it, tell us what happened, working or not, in an issue. Please include:
 
-- `rt4k --json ver` and `rt4k --json struct` (the unit and its settings layout);
+- `rt4k --version`, `rt4k --json ver` and `rt4k --json struct` (the unit and its settings layout);
 - the MiSTer's Python version (`python3 -V`) and whether Zaparoo runs;
 - for a failure, the whole JSON result or the line on stderr, and what you ran.
 
@@ -60,10 +60,10 @@ The conventions are in [docs/style-guide.md](docs/style-guide.md); how the packa
 ## Commits and pull requests
 
 - Subject: `new:`, `chg:` or `fix:`, a sentence in sentence case, a full stop, under 72 characters. The body says why.
-- One logical change with its test in each commit; every commit passes the checks on its own.
+- One logical change with its test in each pull request, which passes the checks.
 - No `Co-Authored-By` and no "Generated with" line.
-- Open a pull request from a branch. It will be **rebase-merged, not squashed**, so each commit should stand alone.
-  Describe the change in the pull request in your own words and list the commits.
+- Open a pull request from a branch. Each one lands on `main` as **one commit**, so squash the branch before it is
+  merged. Describe the change in the pull request in your own words.
 
 ## Bugs
 
