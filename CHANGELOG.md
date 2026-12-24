@@ -13,33 +13,31 @@ carried since 2026-09-28.
 - `rt4k put FILE PATH [--replace] [--apply]` puts a file of at most 64 MiB on the unit's card. Without `--apply` it only
   says what would be done; a file that is there needs `--replace`, and a copy of it is kept under
   `/media/fat/party-line/replaced/` first. `writes.put()` and `writes.run_put()` do the same from Python. The upload was
-  measured on firmware 1.99.26 with a separate probe, and `put` has not been run on a unit through the package.
+  measured on firmware 1.99.26 with a separate probe.
 - `rt4k mv FROM TO [--replace]`, `rt4k rm PATH` and `rt4k mkdir PATH` move or rename, remove and make names on the
   unit's card, each only with `--apply`. A file that `mv` would move over needs `--replace`; it, and a file that `rm`
   removes, is copied under `/media/fat/party-line/replaced/` first. `writes.mv()`, `rm()`, `mkdir()` and `run_mv()`,
   `run_rm()`, `run_mkdir()` do the same from Python. What the unit answers was measured on firmware 1.99.26 with a
-  separate probe, and none of the three has been run on a unit through the package.
+  separate probe.
 - `rt4k save NAME [--replace] [--apply]` saves all the unit's live settings as the profile `/profile/NAME`, meant for
-  keeping a change made with `set` (that a saved profile holds it has not been checked on a unit). It writes only with
-  `--apply`; a profile that is there needs `--replace`, and a copy of it is kept under `/media/fat/party-line/replaced/`
-  first. `writes.save()` and `writes.run_save()` do the same from Python. What the unit answers was measured on firmware
-  1.99.26 with a separate probe, and `save` has not been run on a unit through the package.
+  keeping a change made with `set`. It writes only with `--apply`; a profile that is there needs `--replace`, and a copy
+  of it is kept under `/media/fat/party-line/replaced/` first. `writes.save()` and `writes.run_save()` do the same from
+  Python. What the unit answers was measured on firmware 1.99.26 with a separate probe.
 - `rt4k fwup check` says which firmware is staged on the unit's card and which the unit runs. It changes nothing.
   `writes.fwup_check()` and `writes.run_fwup_check()` do the same from Python. What the unit answers was measured on
-  firmware 1.99.26 with a separate probe, and it has not been run on a unit through the package.
+  firmware 1.99.26 with a separate probe.
 - `rt4k fwup go` flashes the firmware staged on the unit's card, only with `--apply`, and waits up to five minutes for
   the unit to come back on it. A staged version older than 1.99.0 is not flashed. `writes.fwup_go()` and
   `writes.run_fwup_go()` do the same from Python, and `session.UnreadableVersionError` tells a firmware version that
-  cannot be read from one that is too old. It has not been run on a unit, and what the unit prints for it is not
+  cannot be read from one that is too old. `--apply` has not been run on a unit, and what the unit prints for it is not
   recorded.
 - `stat` and `get` take a path with spaces inside its names, which firmware 1.99.26 takes whole. A command line over 255
   characters, which the unit would drop without a word, is `invalid_argument`.
 - `rt4k counters` reads the unit's own counters from its `status` line: lost bytes, uptime, loop times and the loaded
   profile, every value as text. Reading restarts the `loop_*` figures. It is not `rt4k status`. It was recorded on
-  firmware 1.99.26 with a separate probe and has not been run on a unit through the package.
-- For a program that imports the package: `Session.transfer()`, a `with` block at the transfer speed that may be
-  nested, and `Session.upload()`, which sends a file to the card and keeps no copy of what it
-  replaces. It has run against the fake unit only.
+  firmware 1.99.26 with a separate probe.
+- For a program that imports the package: `Session.transfer()`, a `with` block at the transfer speed that may be nested,
+  and `Session.upload()`, which sends a file to the card and keeps no copy of what it replaces.
 
 ### Changed
 
