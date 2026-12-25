@@ -1,27 +1,66 @@
 # Party Line
 
 [![CI](https://github.com/JudoChinX/party-line/actions/workflows/ci.yml/badge.svg)](https://github.com/JudoChinX/party-line/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/JudoChinX/party-line)](https://github.com/JudoChinX/party-line/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Control a **RetroTINK 4K** from the **MiSTer** it is scaling, over the RT4K's USB serial port. The MiSTer is the host, so
-you don't need a microcontroller, a Raspberry Pi or any other computer.
+**Control your RetroTINK 4K from the MiSTer that is already plugged into it.**
+
+The RT4K takes commands over its USB port, and the MiSTer is a small Linux computer that can send them. With Party Line
+you can load profiles, change settings, take screenshots and manage the RT4K's SD card from an SSH session or a script,
+with no Raspberry Pi, microcontroller or PC in between.
 
 > Not affiliated with RetroTINK LLC. The RT4K's serial interface is undocumented upstream, and Party Line has been run on
 > one RT4K Pro. See [Tested on](#tested-on) before you rely on it.
 
-## What it does
+## Why use it?
 
-- **Loads the right profile.** An optional watcher loads an RT4K profile when a MiSTer core starts, for the cores that
-  the RT4K's own DV1 switching misses, such as the menu.
-- **Controls the unit**: load a profile, press a remote button, wake it, read and change named settings.
-- **Shows you what it is doing**: firmware, profile, input, output and the on-screen menu, as text or as JSON.
-- **Takes screenshots** of its input or output, and fetches them.
-- **Manages its SD card**: copy, move, remove, save the live settings as a profile. Nothing on the card changes without
-  `--apply`, and a file is copied to the MiSTer before it is replaced or removed.
-- **Fixes the "flaky serial" trap** caused by Zaparoo's reader scan ([why](docs/zaparoo.md)).
+- **Leave the SD card where it is.** Copy a profile to the MiSTer over your network, then put it on the RT4K's card with
+  one command. You can list, fetch, move and remove files the same way.
+- **Tune the picture by name.** `rt4k set bezel.style pvm` replaces a walk through the menus. More than 40 settings can
+  be changed, most of them CRT effects, and `rt4k save` stores the live settings as a profile.
+- **Get the right profile in the menu too.** The RT4K's own DV1 switching picks a profile from the core name in the
+  MiSTer's video. Where that name is missing, as it can be in the MiSTer's menu, the last game's profile stays on. An
+  optional watcher loads the one you choose.
+- **See what the RT4K sees.** Capture its input or its output as a PNG, to compare two profiles or to show someone a
+  problem.
+- **Script it.** Every command but the watcher can answer in JSON, and there is a [Python API](docs/api.md).
+- **Stop Zaparoo from garbling the link.** Zaparoo's search for tag readers resets the RT4K's serial port once a second,
+  which looks just like a bad cable. The installer moves the port out of its way ([how](docs/zaparoo.md)).
 
-It uses only the Python that is already on the MiSTer, opens no network connection and sends a short, fixed list of
-commands. The [technical audit](docs/technical-audit.md) lists every one of them.
+This is `rt4k osd --cursor`, the RT4K's own menu read back as text (shortened):
+
+```
+  RetroTINK-4K Pro Main Menu
+
+   . Input Source:      HDMI
+   . HDMI. Output:      4K60
+
+   . Browse Starter Profiles
+>  . Manage Profiles
+   . Save Current Profile
+```
+
+## Why trust it?
+
+It runs as root next to a scaler you care about, so it is built to be checked:
+
+- **It shows you first.** Putting, moving or removing files on the RT4K's card, saving a profile and flashing firmware
+  only say what they would do until you add `--apply`. A file you replace or remove is copied to the MiSTer first.
+- **It sends a short, fixed list of commands.** The [technical audit](docs/technical-audit.md) lists every one, and
+  tests fail if the list and the code differ.
+- **It doesn't guess.** Settings can be changed only on RT4K firmware where they have been measured, and each change is
+  read back.
+- **It keeps to itself.** It opens no network connection, collects nothing and uses only the Python already on the
+  MiSTer. Nothing keeps running unless you turn the watcher on.
+- **It comes off cleanly.** Uninstalling gives you back your own startup file, byte for byte.
+
+## Is it for you?
+
+It is if you have an RT4K and a MiSTer, and you are comfortable typing a command over SSH. There is no app or web page.
+You also need a USB-C power/data splitter, described next.
+
+Fetching a screenshot is slow: about ten minutes for a whole 4K picture, and a few minutes for a scaled-down one.
 
 ## Hardware
 
@@ -63,7 +102,7 @@ RT4K's. With two plugged in it can pick the wrong one, and a tag reader that use
 
 That one file holds the whole package and downloads nothing. To update, replace it with a newer one and run it again.
 
-Party Line's commands are run over SSH or from the MiSTer's console. Check the link:
+Then check the link, over SSH or from the MiSTer's console:
 
 ```sh
 sh /media/fat/party-line/rt4k status
@@ -86,12 +125,16 @@ clone.
 The examples write `rt4k` for `sh /media/fat/party-line/rt4k`.
 
 ```sh
-rt4k load DV1/SNES.rt4                     # load a profile
-rt4k osd                                   # the on-screen menu, as text
-rt4k set bezel.style pvm                   # change a setting until the next profile load
-rt4k shot output -o picture.png --step 4   # a scaled-down screenshot
-rt4k --json status                         # one line of JSON, for scripts
+rt4k status                                         # firmware, profile, input and output
+rt4k load DV1/SNES.rt4                              # load a profile
+rt4k set bezel.style pvm                            # change a setting until the next profile load
+rt4k save SNES-pvm.rt4 --apply                      # keep the live settings as a new profile
+rt4k put SNES.rt4 /profile/DV1/SNES.rt4 --replace   # say what this would do; add --apply to do it
+rt4k shot output -o picture.png --step 4            # a scaled-down screenshot
+rt4k --json status                                  # one line of JSON, for scripts
 ```
+
+The [user guide](docs/user-guide.md) has every command.
 
 ## Tested on
 
@@ -101,7 +144,7 @@ rt4k --json status                         # one line of JSON, for scripts
 | Other firmware | 1.99.0 is the oldest it talks to. Reads should work on others but have not been run. |
 | Settings | `set` works on 1.99.21, 1.99.26 and 1.99.34 only. New firmware turns it off until someone has measured it. |
 | Flashing | `rt4k fwup go --apply` has flashed one unit **once**, from 1.99.26 to 1.99.34. A failed flash was never seen. |
-| MiSTer | Python 3.9.6. |
+| MiSTer | One SuperStation One with Zaparoo, on Python 3.9.6. Installing on a MiSTer **without Zaparoo** is untested. |
 
 Reports from other setups are the most useful contribution right now: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
