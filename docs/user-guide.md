@@ -34,7 +34,7 @@ From a clone, run `sh install.sh` on the MiSTer as root, with the same options. 
 `/media/fat/party-line`: that is where the package goes, so the installer refuses to run over it.
 
 **What it changes.** The package goes in `/media/fat/party-line/`. Marked blocks go in
-`/media/fat/linux/user-startup.sh`: one that renames the RT4K's port before Zaparoo starts and, with the watcher, one
+`/media/fat/linux/user-startup.sh`: one that renames the RT4K's port so that Zaparoo leaves it alone and, with the watcher, one
 that starts it. That file is backed up once, to `user-startup.sh.party-line-bak`. Your `dv1-map.ini` is kept when you
 update.
 
@@ -42,7 +42,7 @@ update.
 removes what it installed in `/media/fat/party-line/`, your `dv1-map.ini` included, and keeps anything else that is there,
 such as `replaced/`, which may hold the only copies of files that were on the RT4K's card. Reboot afterwards to give the port its old name back.
 
-Installing, updating and uninstalling have been run on one MiSTer, with Zaparoo's menu. The full list of what is written
+Installing, updating and uninstalling have been run on one MiSTer, with Zaparoo and with it turned off. The full list of what is written
 is in [the audit](technical-audit.md#everything-it-writes-on-the-mister).
 
 ## Commands
@@ -108,8 +108,7 @@ rt4k save DV1/SNES.rt4 --replace --apply      # save the live settings as that p
 ```
 
 `save` stores **all** the live settings as they are at that moment, including anything changed from the RT4K's own menu.
-If a core switch has loaded another profile meanwhile, it is that profile's settings that are saved. Saving a `set`
-change and loading it again is expected to work but has not been tried.
+If a core switch has loaded another profile meanwhile, it is that profile's settings that are saved.
 
 ## Screenshots
 

@@ -591,10 +591,10 @@ prints for `fwup go` on 1.99.26 only.
 
 The unit that was used is one RT4K Pro; the RT4K CE has not been tried. The three listed layouts are the rows of
 `firmware.LAYOUTS`; a new firmware needs a measured row, not a guess. Not confirmed, among other things (the longer list
-is in [protocol.md](protocol.md#not-confirmed)): a flash that fails, a
-`set` change saved with `save` and loaded again, a card with no space left, reads on any firmware but 1.99.21,
-1.99.26 and 1.99.34, the remote keys other than `menu`, `down` and `pwr`, the installer's rename of a port that is still
-`/dev/ttyUSB<n>`, and the installer on a MiSTer with the stock menu. Which settings'
+is in [protocol.md](protocol.md#not-confirmed)): a flash that fails,
+a card with no space left, reads on any firmware but 1.99.21,
+1.99.26 and 1.99.34, the remote keys other than `menu`, `down` and `pwr`, and the installer run from the
+Scripts menu of a MiSTer without Zaparoo. Which settings'
 offsets were checked against the unit's menu, and which only against a loaded profile, is in the header of `catalog.py`.
 
 ## Design decisions
