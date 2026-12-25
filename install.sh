@@ -43,6 +43,7 @@ TMP2="$STARTUP.party-line-tmp2.$$"
 TMP3="$STARTUP.party-line-tmp3.$$"
 TMP4="$STARTUP.party-line-tmp4.$$"
 SYS_TTY=/sys/class/tty
+NODE=/dev/rt4k-serial
 WATCHER=keep
 WITH_WATCHER=0
 UNINSTALL=0
@@ -302,6 +303,8 @@ warn_second_adapter() {
 
 go_live() {
     sh "$HERE/mister/user-startup.udev.sh" || true
+    # The rename is udev's work and ends after the block does; without the wait the RT4K is not found.
+    udevadm settle --timeout=5 || true
     stop_watcher
     if [ "$WITH_WATCHER" -eq 1 ]; then
         # The old watcher may still be exiting; never run two.
@@ -313,8 +316,8 @@ go_live() {
         fi
     fi
     warn_second_adapter
-    if [ -e /dev/rt4k-serial ]; then
-        echo "RT4K found at /dev/rt4k-serial. Try: sh $DEST/rt4k ver"
+    if [ -e "$NODE" ]; then
+        echo "RT4K found at $NODE. Try: sh $DEST/rt4k ver"
     else
         echo "RT4K not detected yet -- check it is powered and its USB data leg is in the MiSTer."
     fi

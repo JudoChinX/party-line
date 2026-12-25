@@ -8,6 +8,11 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Fixed
+
+- The installer no longer says that the RT4K is not detected when its port has just been renamed. udev renames it a moment
+  after the installer asks, and the installer now waits for that.
+
 ## [0.8.0] - 2026-12-25
 
 ### Removed
