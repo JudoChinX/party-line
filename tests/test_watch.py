@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from typing import Any
 from typing import Callable
 from typing import Optional
 
@@ -234,7 +235,7 @@ def test_a_name_with_spaces_and_colons_is_matched(rt4k: FakeRT4K) -> None:
 
 
 def test_a_busy_port_is_logged_and_not_retried(rt4k: FakeRT4K) -> None:
-    """With another tool on the port the load is `busy`, once; it is tried again only when the core changes."""
+    """With another tool on the port the load is `busy`, once; the next polls do not try it again."""
     write_map(b'[cores]\nSNES = DV1/SNES.rt4\nNES = DV1/NES.rt4\n')
     hold_lock()
     set_core('SNES')
@@ -267,6 +268,64 @@ def test_a_load_that_raises_is_logged_and_the_loop_goes_on(monkeypatch: pytest.M
     with pytest.raises(Stop):
         watch.run(sleep=scripted('NES'))
     assert logged() == ['SNES -> DV1/SNES.rt4: exception RuntimeError', 'NES -> DV1/NES.rt4: exception RuntimeError']
+
+
+def polling(rt4k: FakeRT4K, loaded: dict[int, str], polls: int) -> Callable[[float], None]:
+    """A sleep that costs no time: at the polls named, the unit has that profile; it stops after so many polls."""
+    count = [0]
+
+    def sleep(_seconds: float) -> None:
+        count[0] += 1
+        if count[0] in loaded:
+            rt4k.replies['prof get'] = [f'[COM] prof loaded=1 dir=/profile file={loaded[count[0]]}']
+        if count[0] == polls:
+            raise Stop
+
+    return sleep
+
+
+_check_cases = {
+    'it_stayed': {'loaded': {1: 'DV1/MENU.rt4'}, 'again': 0},
+    'it_stayed_under_a_name_in_another_case': {'loaded': {1: 'dv1/menu.RT4'}, 'again': 0},
+    'the_last_game_came_back': {'loaded': {1: 'DV1/SNES.rt4', 9: 'DV1/MENU.rt4'}, 'again': 1},
+    'it_came_back_after_the_first_check': {'loaded': {1: 'DV1/MENU.rt4', 9: 'DV1/SNES.rt4'}, 'again': 1},
+    'it_never_stays': {'loaded': {1: 'DV1/SNES.rt4'}, 'again': 2},
+}
+
+
+@pytest.mark.parametrize('case', _check_cases.values(), ids=_check_cases.keys())
+def test_a_profile_the_unit_took_back_is_loaded_again(rt4k: FakeRT4K, case: dict[str, Any]) -> None:
+    """Each core change is checked len(CHECK_POLLS) times, however long the core runs, and loaded again if need be."""
+    accepts(rt4k, 'DV1/MENU.rt4')
+    write_map(b'[cores]\nMENU = DV1/MENU.rt4\n')
+    set_core('MENU')
+    with pytest.raises(Stop):
+        watch.run(sleep=polling(rt4k, case['loaded'], 200))
+    assert rt4k.lines.count('prof get') == len(watch.CHECK_POLLS)
+    assert loads(rt4k) == ['prof load DV1/MENU.rt4'] * (1 + case['again'])
+    again = ['MENU: the unit has /profile/DV1/SNES.rt4', 'MENU -> DV1/MENU.rt4: ok'] * case['again']
+    assert logged() == ['MENU -> DV1/MENU.rt4: ok', *again]
+
+
+def test_a_core_the_map_does_not_name_is_not_checked(rt4k: FakeRT4K) -> None:
+    """DV1's own choice is never looked at, nor is the last mapped core's once another core runs."""
+    accepts(rt4k, 'DV1/MENU.rt4')
+    write_map(b'[cores]\nMENU = DV1/MENU.rt4\n')
+    set_core('MENU')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted('SNES', *['SNES'] * 40))
+    assert rt4k.lines.count('prof get') == 0
+    assert loads(rt4k) == ['prof load DV1/MENU.rt4']
+
+
+def test_a_check_that_fails_is_logged_and_the_loop_goes_on() -> None:
+    """With the port held throughout, the load and each check say so, and nothing else is tried."""
+    write_map(b'[cores]\nMENU = DV1/MENU.rt4\n')
+    hold_lock()
+    set_core('MENU')
+    with pytest.raises(Stop):
+        watch.run(sleep=scripted(*['MENU'] * 40))
+    assert logged() == ['MENU -> DV1/MENU.rt4: busy', *['MENU: not checked: busy'] * len(watch.CHECK_POLLS)]
 
 
 def test_an_interrupt_is_not_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:

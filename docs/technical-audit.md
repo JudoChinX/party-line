@@ -102,7 +102,7 @@ to talk.
 | Module | What it is |
 |---|---|
 | `rtl1` | The RTL1 frame format: encode, decode a byte stream, the CRC. Pure; no I/O. |
-| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `watch`, `fwup` and the card commands, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
+| `commands` | The allowlist. `COMMANDS` is the table of everything that can be sent; the wire text and the tests are derived from it, and so are the command line's subcommands, except `status`, `vmeas`, `mode`, `dv1`, `shot`, `set`, `watch`, `fwup` and the card commands, which the command line builds by hand. Of these, `status`, `vmeas`, `mode`, `dv1`, `shot` and `set` are functions of their own that send several rows of the table (`vmeas` its two internal rows, `dv1` the `struct` and `peek` rows), and `watch` loops over `load` and `profile`. Validators and the parsers of replies, among them the decoder of the input timing and the reader of the mode text on screen. Pure. |
 | `firmware` | Version parsing, the minimum versions (reads 1.99.0, screenshots 1.99.9), the table of measured settings layouts, the exact firmware that `osd2`, `sget`, `vmeas`, `mode` and `dv1` were measured on (`MEASURED_READS`), the layout of the input measurement (`vmeas`) measured on 1.99.26, and the names of the four input modes measured there with their numbers. Pure. |
 | `port` | Finds the unit's tty through sysfs by USB id, opens it, sets the speed, and takes and drops the lock. |
 | `wording` | What a line from the unit says: its prefix and trailing spaces taken off, whether it ends a reply, answers a transfer command, confirms a speed or echoes a late abort, gives the unit's word on an upload, or refuses a `put` line or a write of one line. Pure. |
@@ -114,7 +114,7 @@ to talk.
 | `settings` | `set list`, `set get` (of the names given or, with `--all`, of every setting) and `set`, and `dv1`, which reads one word of the block with `peek` and never writes it; all but `set list`, which does not touch the unit, with the layout gate. |
 | `shot` | Screenshots: take, wait, read the PNG by rows, remove, and make the viewing copy of an HDR capture. |
 | `writes` | The commands that change the unit's card, today `put`, `mv`, `rm`, `mkdir` and `save`: the one gate that sends their rows, the `stat` guards, the kept copy under `replaced/`, and the functions, each on an open session; also `fwup check`, which only reads, and `fwup go`, which flashes the staged firmware and waits for the unit. |
-| `watch` | The optional watcher: a loop that loads the profile a map names for the running core. |
+| `watch` | The optional watcher: a loop that loads the profile a map names for the running core, and loads it again if the unit does not keep it. |
 | `cli` | The `rt4k` command. |
 
 ## Everything it can send
@@ -291,7 +291,7 @@ profile.)
   the fake unit, and checks what it received: words, frame types, that the port was released. Left out are the card
   writes without `--apply` (run by `test_a_dry_run_changes_nothing`) and with `--replace` (run by
   `test_the_old_file_is_kept_before_the_first_write`), `fwup go --apply` (run by
-  `test_a_flash_is_waited_for_no_longer_than_its_limit`), `watch` without `--once`, which repeats the same load, and
+  `test_a_flash_is_waited_for_no_longer_than_its_limit`), `watch` without `--once`, which repeats the same load and sends `profile`, and
   `shot --rows` and `--step`, which read the picture as `get --rows` and `--step` do, and those are run.
 - `test_only_the_commands_table_and_the_shot_module_name_the_capture_commands` pins where `snap` is named, and
   `test_only_the_shot_module_sends_the_screenshot_delete` which module takes the row `rm`;
@@ -335,7 +335,7 @@ its start-up profile, as it does when it is woken; which profile it is on after 
   `test_a_pair_that_does_not_fit_sends_nothing_at_all` show what the settings gate refuses.
 
 **4. One process on the port.** Each command that talks to the unit takes `/tmp/rt4k-serial.lock` first and gives it
-back whatever happens (`set list` does not touch the unit; the watcher takes it for each load only). A
+back whatever happens (`set list` does not touch the unit; the watcher takes it for each load and each check only). A
 holder whose process is gone from `/proc`, or whose process id another process has since been given, is stale and is replaced. The command line waits up to 90 s for the lock;
 the watcher does not wait. There is no way to skip it from the command line or the `api` module. The lock has two known limits, in
 [the lock](#the-lock).
@@ -620,7 +620,7 @@ offsets were checked against the unit's menu, and which only against a loaded pr
 - **Settings are pinned to a measured layout.** `set` writes the unit's memory only where the layout has been measured
   exactly; on any other firmware or layout it neither reads nor writes a setting, by refusal, not by guess.
 - **No standing process.** There is no daemon. The watcher is optional, polls a file twice a second, and takes the port
-  per load with no wait.
+  per load, and for two checks after it, with no wait.
 - **Python 3.9 and the standard library.** 3.9 is what the MiSTer's Linux ships and what CI tests alongside 3.13.
 - **Failures are results.** A caller never has to catch an exception to learn what the unit did.
 - **Flashing is the unit's own.** It is the one operation that can leave the unit needing recovery by hand, so the
