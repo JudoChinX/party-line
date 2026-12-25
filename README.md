@@ -178,6 +178,12 @@ This client was written against the protocol those projects speak. The timing co
 `REPLY_IDLE_S` in `party_line/session.py` come from PIPe's client. The file-layer commands were found by probing, and
 everything was re-measured on hardware.
 
+## Development Transparency
+
+AI tooling (large language models) was used to help write this project's code, tests and documentation. Tests run on
+every change, and the package has been run on a real RT4K and MiSTer: [Tested on](#tested-on) says which, and the
+[serial protocol](docs/protocol.md#not-confirmed) lists what has not been confirmed on hardware.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
