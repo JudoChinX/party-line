@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
 ### Removed
 
 - The installer no longer cleans up after the version of this project that was called retrothink, which no release
