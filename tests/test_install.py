@@ -709,7 +709,7 @@ def _live(shell: list[str], bin_dir: Optional[str], repo: Path, tmp_path: Path) 
         script.write_text(
             'set -eu\n'
             + '\n'.join(constants)
-            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nSYS_TTY={tmp_path}/tty\n'
+            + f'\nHERE={repo}\nDEST={tmp_path}/dest\nWITH_WATCHER=1\nSYS_TTY={tmp_path}/tty\nNODE={tmp_path}/node\n'
             + ''.join(match.group(0) for match in functions if match)
             + body
         )
@@ -821,6 +821,26 @@ def test_the_watcher_starts_in_a_session_of_its_own(
     while not (tmp_path / 'sid').exists() and time.monotonic() < deadline:
         time.sleep(0.05)
     assert int((tmp_path / 'sid').read_text()) != os.getsid(0)
+
+
+def test_going_live_waits_for_the_port_to_be_renamed(
+    live: Live, tmp_path: Path, stub: Callable[[str, str], None]
+) -> None:
+    """The startup block ends before udev has renamed the port, so the installer looks for it once udev is done."""
+    stub('udevadm', f'[ "$1" != settle ] || touch {tmp_path}/node\n')
+    stub('ps', 'exit 0\n')
+    done = live('WITH_WATCHER=0\ngo_live\n')
+    assert done.returncode == 0, done.stderr
+    assert f'RT4K found at {tmp_path}/node' in done.stdout
+
+
+def test_going_live_says_when_there_is_no_port(live: Live, stub: Callable[[str, str], None]) -> None:
+    """With no RT4K there, or a udev that will not settle, the installer says so and does not fail."""
+    stub('udevadm', 'exit 1\n')
+    stub('ps', 'exit 0\n')
+    done = live('WITH_WATCHER=0\ngo_live\n')
+    assert done.returncode == 0, done.stderr
+    assert 'RT4K not detected yet' in done.stdout
 
 
 def test_going_live_will_not_start_a_second_watcher(

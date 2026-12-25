@@ -213,7 +213,7 @@ plugged in.
 
 At boot, the startup block copies the rule, reloads udev and re-triggers a matching device; with the watcher it also
 starts the watcher (`rt4k watch`) in the background if none is running. The installer does not wait for a boot: it runs
-the same udev steps at once, then stops a watcher that is running and, if the
+the same udev steps at once, waits up to 5 s for udev to finish the rename, then stops a watcher that is running and, if the
 watcher is on, starts the new one once the old one is gone. The new one gets a session of its own (`setsid`), as
 whatever a script leaves running in its own session is killed when the Scripts menu's console closes
 (`test_the_watcher_starts_in_a_session_of_its_own`).
