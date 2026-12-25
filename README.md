@@ -3,6 +3,15 @@
 [![CI](https://github.com/JudoChinX/party-line/actions/workflows/ci.yml/badge.svg)](https://github.com/JudoChinX/party-line/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/JudoChinX/party-line)](https://github.com/JudoChinX/party-line/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/pylint-dev/pylint)
+[![mypy](https://img.shields.io/badge/type%20checked-mypy-blue)](https://mypy-lang.org)
+[![yamllint](https://img.shields.io/badge/yamllint-enabled-blue)](https://github.com/adrienverge/yamllint)
+[![ShellCheck](https://img.shields.io/badge/shellcheck-enabled-blue)](https://www.shellcheck.net)
+[![security: bandit](https://img.shields.io/badge/security-bandit-yellow.svg)](https://github.com/PyCQA/bandit)
+[![pytest](https://img.shields.io/badge/tested%20with-pytest-0a9edc)](https://pytest.org)
+[![Sponsor](https://img.shields.io/badge/Sponsor-JudoChinX-ea4aaa?logo=github-sponsors)](https://github.com/sponsors/JudoChinX)
 
 **Control your RetroTINK 4K from the MiSTer that is already plugged into it.**
 
