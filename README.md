@@ -153,7 +153,7 @@ The [user guide](docs/user-guide.md) has every command.
 | Other firmware | 1.99.0 is the oldest it talks to. Reads should work on others but have not been run. |
 | Settings | `set` works on 1.99.21, 1.99.26 and 1.99.34 only. New firmware turns it off until someone has measured it. |
 | Flashing | `rt4k fwup go --apply` has flashed one unit **once**, from 1.99.26 to 1.99.34. A failed flash was never seen. |
-| MiSTer | One SuperStation One with Zaparoo, on Python 3.9.6. Installing on a MiSTer **without Zaparoo** is untested. |
+| MiSTer | One SuperStation One, on Python 3.9.6, with Zaparoo and, for one install, with Zaparoo turned off. No other MiSTer has been tried. |
 
 Reports from other setups are the most useful contribution right now: see [CONTRIBUTING.md](CONTRIBUTING.md).
 

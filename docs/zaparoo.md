@@ -35,8 +35,10 @@ went from 0 of 40 good exchanges to 30 of 30.
   `RUN+="/bin/mv /dev/%k /dev/rt4k-serial"`. It matches `0403:6001` only.
 - The MiSTer's `/` is read-only. The rule therefore lives on the SD card, and
   `user-startup.sh` copies it into `/run/udev/rules.d/` (tmpfs), reloads udev
-  and re-triggers the FT232R at every boot. This happens **before** Zaparoo
-  starts. `install.sh` sets that up.
+  and re-triggers the FT232R at every boot. `install.sh` sets that up.
+  Zaparoo Core 2.25.0 also starts itself earlier in the boot, and was seen to
+  probe the port twice before the rename. It did not probe it again after, and
+  the RT4K then answered every time.
 - `rt4k` finds the RT4K by vid:pid through sysfs. If it finds the kernel name
   instead of `/dev/rt4k-serial`, it prints `rt4k: warning: ...` on stderr to say
   the rule is not active. That warning is the first thing to check if the link

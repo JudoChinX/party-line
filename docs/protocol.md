@@ -662,10 +662,14 @@ The unit was flashed from 1.99.26 to 1.99.34 (build `b1222b`, the same `struct` 
 - `mode`, `vmeas`, `osd2`, `sget`, `dv1`, `set get --all` and `set` ran through the package. `dv1` followed the menu from
   On to Off and back. Seven settings were written and read back, and the menu page showed the five of them it holds. The
   `vmeas` block of the 1080p input gave the same timing and mode number as before; the address in its header moved.
-- **A `prof load` just after a core change can be undone.** On 2026-12-25, going from a game to the menu, 3 of 12 loads
+- **A `prof load` just after a core change can be undone.** On 2026-12-25, going from a game to the menu, 4 of 13 loads
   answered within about 1 s of the change were followed by the game's profile again, although each was answered
   `prof load ok`. None of 21 loads answered 1.2 s or more after it was. That DV1 acts on the last of the game's video is
   the likely reason; it was not measured.
+- On 2026-12-25 six settings were changed with `set` and saved with `save`. After another profile was loaded they were back
+  to that one's values, and after the saved one was loaded every setting `set get --all` reads was as it had been saved.
+- The same day the installer was run on a card from which every rename had been removed, with Zaparoo off and on. The port
+  went from `/dev/ttyUSB0` to `/dev/rt4k-serial` at once and at the next boot, and `ver` then answered 20 of 20 times.
 
 ## Not confirmed
 
@@ -679,8 +683,6 @@ The package sends the following, but it has not been run on hardware, or only on
   [Firmware on the card](#firmware-on-the-card)).
 - `rt4k fwup go --apply` when the unit refuses it or the install fails: both have run against the fake only, whose replies
   are invented.
-- A `set` change saved with `rt4k save` and loaded again: not tried. The live block is stored whole, so it is expected
-  to be there.
 - A `prof save fail` over a profile that is there: the line was seen only for a folder that is not there.
 - An `mv` over a file that the unit refuses, and a card with no space left.
 - What happens when `put done` is lost: the package's abort frame then goes out after the unit's own timer has run, so
@@ -701,8 +703,7 @@ The package sends the following, but it has not been run on hardware, or only on
   pictures the tests make only.
 - That a poke is kept until `apply full`: not measured.
 - That a core switch that loads a profile discards a `set` change: only an explicit `load` was seen to.
-- The installer's rename of a port that is still `/dev/ttyUSB<n>`: on the one MiSTer it was run on, an earlier rule had
-  renamed the port already. Nor has it been run from the Scripts menu of a MiSTer without Zaparoo.
+- The installer run from the Scripts menu of a MiSTer without Zaparoo: with Zaparoo turned off it was run over SSH.
 - The ranges of the Input Crop trims: 2,500 presses to the right of Left Trim and Right Trim reached +2500 with no
   stop, and 2,500 presses to the left came back to +0 with no stop; the negative side was not reached, and Top and
   Bottom Trim were not walked. So there is no range to take and the sixteen trim rows are read-only.

@@ -5,7 +5,7 @@
 
 **Reports from other setups.** The package has been run on one RT4K Pro, tested on firmware 1.99.26 and 1.99.34
 (1.99.21 was recorded before the unit was updated), with one DE10-Nano MiSTer. Whether it works on another firmware
-from 1.99.0 on (an older one is refused as `unsupported`), on an RT4K CE, or on a MiSTer with the stock menu is not
+from 1.99.0 on (an older one is refused as `unsupported`), on an RT4K CE, or on another MiSTer is not
 known. If you try it, tell us what happened, working or not, in an issue. Please include:
 
 - `rt4k --version`, `rt4k --json ver` and `rt4k --json struct` (the unit and its settings layout);
