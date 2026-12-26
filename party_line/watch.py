@@ -1,7 +1,8 @@
 """The optional watcher: load an RT4K profile when the MiSTer's running core changes.
 
 The watcher reads the core's name from a file, and when it changes and the map names a profile for it, loads that
-profile through the API. It never holds the serial port: each load is one call that does not wait for another tool.
+profile through the API. A moment later it checks twice that the unit still has that profile, and loads it again if
+not. It never holds the serial port: each load and check is one call that does not wait for another tool.
 The map is read once, when the watcher starts; a change to it needs the watcher restarted.
 """
 
@@ -18,6 +19,9 @@ from party_line import commands
 
 CORENAME = '/tmp/CORENAME'
 CORENAME_MAX = 256
+# The unit can go back to the last core's profile when a load comes within about a second of a core change. These are the
+# polls after a change at which the profile is checked, at about 4 s and 12 s.
+CHECK_POLLS = (8, 24)
 LOG = '/tmp/party-line/watch.log'
 LOG_LINE_MAX = 512
 LOG_MAX = 256 * 1024
@@ -28,17 +32,32 @@ _SECTION = 'cores'
 _SECTIONS_NAMED = 8
 
 
-def _act(core: str, mapped: dict[str, str]) -> None:
-    """Load the profile the map names for the core, if it names one, and log what came of it."""
-    path = mapped.get(core)
-    if path is None:
-        return
-    try:
-        result = api.run('load', path, wait_s=0)
-        outcome = 'ok' if result.error is None else result.error['code']
-    except Exception as error:  # pylint: disable=broad-exception-caught
-        outcome = f'exception {type(error).__name__}'
+def _act(core: str, path: str) -> None:
+    """Load the profile the map names for the core, and log what came of it."""
+    outcome, _ = _call('load', path)
     _log(f'{core} -> {path}: {outcome}')
+
+
+def _call(name: str, value: Optional[str] = None) -> tuple[str, commands.Data]:
+    """Run one command that does not wait for the port: `ok` or what went wrong, and the data."""
+    try:
+        result = api.run(name, value, wait_s=0)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return f'exception {type(error).__name__}', {}
+    return ('ok' if result.error is None else result.error['code']), result.data or {}
+
+
+def _check(core: str, path: str) -> None:
+    """Load the core's profile again if the unit now has another one."""
+    outcome, data = _call('profile')
+    if outcome != 'ok':
+        _log(f'{core}: not checked: {outcome}')
+        return
+    loaded = f'{data.get("dir")}/{data.get("file")}'
+    # The card's file names do not tell upper case from lower.
+    if loaded.lower() != f'/profile/{path}'.lower():
+        _log(f'{core}: the unit has {loaded}')
+        _act(core, path)
 
 
 def _core() -> tuple[Optional[str], str]:
@@ -166,12 +185,13 @@ def run(once: bool = False, sleep: Callable[[float], None] = time.sleep) -> int:
     The map is read once, at the start; a change to it needs the watcher restarted. A change is a change in the
     core file's content with its surrounding space stripped, so a rewrite of the same name is not one, and
     neither is a pause in which the file is missing or empty. Each load is one call to the API that does not
-    wait for another tool to leave the port; if the port is in use the load is logged as `busy` and tried again
-    only when the core next changes. Every failure is logged, each once, and none ends the loop; only an
-    interrupt does.
+    wait for another tool to leave the port; if the port is in use the load is logged as `busy`. While the same core
+    runs, the loaded profile is checked at the polls CHECK_POLLS names, and loaded again if it is not the mapped one:
+    the unit can undo an early load, and a load that failed gets another try. After that nothing is done until the core
+    next changes. Every failure is logged, and none ends the loop; only an interrupt does.
 
     Args:
-        once: Act on the current core and return, instead of watching.
+        once: Act on the current core and return, instead of watching; nothing is checked afterwards.
         sleep: Called with POLL_S between looks at the core file; a test passes one that scripts the file.
 
     Returns:
@@ -179,6 +199,7 @@ def run(once: bool = False, sleep: Callable[[float], None] = time.sleep) -> int:
     """
     mapped = load_map(MAP)
     seen = None
+    polls = 0
     problem = ''
     while True:
         core, trouble = _core()
@@ -187,7 +208,12 @@ def run(once: bool = False, sleep: Callable[[float], None] = time.sleep) -> int:
         problem = trouble
         if core is not None and core != seen:
             seen = core
-            _act(core, mapped)
+            polls = 0
+            if core in mapped:
+                _act(core, mapped[core])
+        elif core in mapped and polls in CHECK_POLLS:
+            _check(core, mapped[core])
         if once:
             return 0
+        polls += 1
         sleep(POLL_S)

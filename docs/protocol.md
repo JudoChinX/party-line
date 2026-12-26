@@ -662,6 +662,10 @@ The unit was flashed from 1.99.26 to 1.99.34 (build `b1222b`, the same `struct` 
 - `mode`, `vmeas`, `osd2`, `sget`, `dv1`, `set get --all` and `set` ran through the package. `dv1` followed the menu from
   On to Off and back. Seven settings were written and read back, and the menu page showed the five of them it holds. The
   `vmeas` block of the 1080p input gave the same timing and mode number as before; the address in its header moved.
+- **A `prof load` just after a core change can be undone.** On 2026-12-25, going from a game to the menu, 3 of 12 loads
+  answered within about 1 s of the change were followed by the game's profile again, although each was answered
+  `prof load ok`. None of 21 loads answered 1.2 s or more after it was. That DV1 acts on the last of the game's video is
+  the likely reason; it was not measured.
 
 ## Not confirmed
 

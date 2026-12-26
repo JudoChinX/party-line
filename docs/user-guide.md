@@ -195,8 +195,10 @@ rt4k watch --once                 # act on the current core, then exit
 cat /tmp/party-line/watch.log     # what the watcher did
 ```
 
-If another command is using the port when a core starts, the log says `busy` and the profile is not loaded until the next
-core change.
+The RT4K can go back to the last game's profile just after the watcher has loaded one. So the watcher looks again about 4
+and 12 seconds after a core change, and loads its profile once more if the RT4K has another. The log then says
+`the unit has` that other profile. A profile you load by hand in those seconds is replaced as well. The two looks are also
+the only other tries when another command is using the port as a core starts and the log says `busy`.
 
 ## Troubleshooting
 

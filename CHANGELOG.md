@@ -12,6 +12,9 @@ carried since 2026-09-28.
 
 - The installer no longer says that the RT4K is not detected when its port has just been renamed. udev renames it a moment
   after the installer asks, and the installer now waits for that.
+- The watcher's profile now stays. The RT4K sometimes went back to the last game's profile just after the watcher had
+  loaded one, most often on the way back to the menu, and the log still said `ok`. The watcher now checks twice, about 4 and
+  12 seconds after a core change, and loads its profile again if the RT4K has another.
 
 ## [0.8.0] - 2026-12-25
 
