@@ -23,6 +23,12 @@ On 2026-12-24, on firmware 1.99.34, one notch of every row but the trims of thre
 and MiSTer Gen.) moved the same offset on the unit's own menu. Encoding was seen to have four values there, Off, Y/C
 Separate, Simple and Full; the changelog of the firmware has them on 1.99.26 too. Firmware 1.99.21 had two, Off and On,
 so a stored 1 is named wrongly there and 2 and 3 were not tried on it. No range was walked again.
+On 2026-12-29, on firmware 1.99.37, every settable row was written with a value of its own and the unit's menu showed
+it, or the menu was stepped on the row and moved the same offset; one notch of the four trims in the HDMI. 1080p mode
+did too. The choices of every row but Auto-Decimate were stepped through, which corrected two rows: RF Noise has seven
+levels, not four (the firmware's changelog has them from 1.99.14 on), and the third Comb Filter is 2-Line Comb. With
+Standard on PAL the menu has other names for Cycles/Line, 283.7516 Standard, 285 Mega Drive and 284.167 NES/SNES for 0
+to 2, and passes over 1-Line Comb. No range was walked again.
 A row's offset is where the setting lives in the live block that `peek` and `poke` reach, and its labels or its base and
 scale are what the unit's menu shows for the stored number.
 Values are little-endian.
@@ -212,13 +218,16 @@ SETTINGS = (
         9670,
         'u8',
         labels={0: '227.5 Standard', 1: '227.333 NES/SNES', 2: '228 Genesis'},
-        desc='Advanced -> Advanced CRT Effects -> Cycles/Line',
+        desc=(
+            'Advanced -> Advanced CRT Effects -> Cycles/Line (the names are those for NTSC; '
+            'for PAL the menu shows 283.7516 Standard, 285 Mega Drive and 284.167 NES/SNES)'
+        ),
     ),
     Setting(
         'advanced.crt_effects.composite.comb_filter',
         9671,
         'u8',
-        labels={0: 'Notch', 1: '1-Line Comb', 2: 'Adaptive Comb'},
+        labels={0: 'Notch', 1: '1-Line Comb', 2: '2-Line Comb'},
         desc='Advanced -> Advanced CRT Effects -> Comb Filter',
     ),
     Setting(
@@ -239,7 +248,7 @@ SETTINGS = (
         'advanced.crt_effects.composite.rf_noise',
         9674,
         'u8',
-        labels={0: 'Off', 1: 'Light', 2: 'Medium', 3: 'Heavy'},
+        labels={0: 'Off', 1: 'Faint', 2: 'Soft', 3: 'Light', 4: 'Medium', 5: 'Heavy', 6: 'Extreme'},
         desc='Advanced -> Advanced CRT Effects -> RF Noise',
     ),
     Setting(
