@@ -8,6 +8,8 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-29
+
 ### Added
 
 - Firmware 1.99.37: `set`, `osd2`, `sget`, `vmeas`, `mode` and `dv1` work on it, each measured on a unit.

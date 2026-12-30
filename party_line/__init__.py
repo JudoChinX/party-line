@@ -1,3 +1,3 @@
 """Control a RetroTINK 4K from the MiSTer it is scaling, over USB serial."""
 
-__version__ = '0.8.1'
+__version__ = '0.9.0'
