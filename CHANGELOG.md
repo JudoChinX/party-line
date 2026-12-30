@@ -8,6 +8,16 @@ carried since 2026-09-28.
 
 ## [Unreleased]
 
+### Added
+
+- Firmware 1.99.37: `set`, `osd2`, `sget`, `vmeas`, `mode` and `dv1` work on it, each measured on a unit.
+
+### Fixed
+
+- RF Noise has the seven levels of the RT4K's menu, `Off`, `Faint`, `Soft`, `Light`, `Medium`, `Heavy` and `Extreme`. Before,
+  it had four, and `Light`, `Medium` and `Heavy` set what the menu calls Faint, Soft and Light.
+- The third Comb Filter is called `2-Line Comb`, as on the RT4K's menu. `Adaptive Comb` is no longer taken.
+
 ## [0.8.1] - 2026-12-25
 
 ### Fixed

@@ -140,7 +140,7 @@ def test_an_unlabelled_stored_value_is_named_not_guessed(rt4k: FakeRT4K) -> None
 @pytest.mark.parametrize('version', [row.firmware for row in firmware.LAYOUTS], ids=lambda text: text)
 def test_a_read_and_a_write_work_on_every_firmware_with_a_measured_layout(rt4k: FakeRT4K, version: str) -> None:
     """Each firmware in the table reads and writes; the table is the three measured."""
-    assert [row.firmware for row in firmware.LAYOUTS] == ['1.99.21', '1.99.26', '1.99.34']
+    assert [row.firmware for row in firmware.LAYOUTS] == ['1.99.21', '1.99.26', '1.99.34', '1.99.37']
     rt4k.firmware = version
     _store(rt4k, BEZEL, 5)
     assert settings.read([BEZEL], 1.0).data == {'settings': {BEZEL: 'PVM'}}

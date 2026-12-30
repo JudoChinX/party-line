@@ -476,3 +476,9 @@ def test_a_value_over_the_cap_is_said_to_be_too_long(setting: catalog.Setting) -
     with pytest.raises(commands.ValidationError, match='the value is too long') as caught:
         catalog.encode(setting, 'x' * (catalog.MAX_INPUT_CHARS + 1))
     assert setting.name in str(caught.value)
+
+
+def test_rf_noise_has_the_seven_levels_of_the_menu() -> None:
+    """The levels stepped through on the unit's menu on firmware 1.99.37, in the order they are stored."""
+    setting = next(s for s in catalog.SETTINGS if s.name.endswith('.rf_noise'))
+    assert setting.labels == dict(enumerate(('Off', 'Faint', 'Soft', 'Light', 'Medium', 'Heavy', 'Extreme')))

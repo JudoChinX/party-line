@@ -10,7 +10,7 @@ the probe `ver`, and a staged firmware older than it is not flashed.
 
 The layout of the unit's input measurement (`vmeas`) was measured on firmware
 1.99.26, where the block is 224 bytes. On 1.99.34 the block of a 1080p input was
-read the same way and gave the same numbers. Its pixel clock field was
+read the same way and gave the same numbers, and so it was on 1.99.37. Its pixel clock field was
 confirmed by the rates it gives on three input modes (67.500 kHz and 60.000 Hz
 at 1080p; 15.746 kHz and 60.098 Hz, and 15.732 kHz and 60.045 Hz, on the two
 15 kHz modes) and is doubtful on the `MiSTer Gen.` mode, where it gives
@@ -30,7 +30,7 @@ from typing import Optional
 
 MAX_PART_DIGITS = 9
 MAX_PARTS = 4
-MEASURED_READS = ('1.99.26', '1.99.34')
+MEASURED_READS = ('1.99.26', '1.99.34', '1.99.37')
 MIN_PARTS = 2
 MIN_READ = (1, 99, 0)
 MIN_SHOT = (1, 99, 9)
@@ -95,8 +95,9 @@ LAYOUTS = (
     Layout('1.99.21', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
     Layout('1.99.26', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
     Layout('1.99.34', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
+    Layout('1.99.37', 'struct size=22876 poke_limit=22504 pad0=9696 ver=109', 22876, 22504),
 )
-# The same on both firmwares; another joins the list once it is measured.
+# The same on each firmware; another joins the list once it is measured.
 VMEAS_LAYOUTS = tuple(
     VmeasLayout(
         version,
@@ -112,7 +113,7 @@ VMEAS_LAYOUTS = tuple(
         vtotal=0x7A,
         pixel_clock=0x9C,
     )
-    for version in ('1.99.26', '1.99.34')
+    for version in ('1.99.26', '1.99.34', '1.99.37')
 )
 
 
